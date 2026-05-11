@@ -54,9 +54,7 @@ class ReportView(QWidget):
         self.search_input.textChanged.connect(self.on_search)
         filter_layout.addWidget(self.search_input)
 
-        spacer = QWidget()
-        spacer.setFixedWidth(20)
-        filter_layout.addSpacerItem(spacer)
+        filter_layout.addSpacing(20)
 
         self.sort_combo = QComboBox()
         self.sort_combo.setMinimumWidth(130)
