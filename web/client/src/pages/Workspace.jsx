@@ -8,6 +8,7 @@ import ChapterEditor from '../components/Editor/ChapterEditor';
 import AssistantSidebar from '../components/Assistant/Sidebar';
 import AssistantMark from '../components/Assistant/AssistantMark';
 import EmptyState from '../components/EmptyState';
+import { useHistoryAdvanced } from '../hooks/useHistoryAdvanced';
 import Resizer from '../components/Resizer';
 import { useIsNarrow } from '../hooks/useMediaQuery';
 import useColumnWidths, { LIMITS } from '../hooks/useColumnWidths';
@@ -37,6 +38,7 @@ export default function Workspace() {
   const { workId } = useParams();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  const [historyAdvanced] = useHistoryAdvanced();
   const {
     work,
     chapters,
@@ -473,7 +475,7 @@ export default function Workspace() {
       </button>
 
       <main className="ct-col-center">
-        {work?.template === 'history_thriller' && (
+        {work?.template === 'history_thriller' && historyAdvanced && (
           <div
             style={{
               display: 'flex',

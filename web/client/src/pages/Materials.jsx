@@ -33,6 +33,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import api from '../api/client';
 import EmptyState from '../components/EmptyState';
 import { useIsMobile } from '../hooks/useMediaQuery';
+import { useHistoryAdvanced } from '../hooks/useHistoryAdvanced';
 
 const { Text } = Typography;
 
@@ -75,6 +76,7 @@ function confidenceMeta(item) {
 export default function Materials() {
   const isMobile = useIsMobile();
   const navigate = useNavigate();
+  const [historyAdvanced] = useHistoryAdvanced();
   const [items, setItems] = useState([]);
   const [search, setSearch] = useState('');
   const [searching, setSearching] = useState(false);
@@ -496,14 +498,24 @@ export default function Materials() {
             >
               撤回（{activeSelected.length}）
             </Button>
-            <Button
-              size="small"
-              icon={<SafetyCertificateOutlined />}
-              disabled={!upgradeEligible.length}
-              onClick={openUpgrade}
-            >
-              升格为史实锚点（{upgradeEligible.length}）
-            </Button>
+            {historyAdvanced ? (
+              <Button
+                size="small"
+                icon={<SafetyCertificateOutlined />}
+                disabled={!upgradeEligible.length}
+                onClick={openUpgrade}
+              >
+                升格为史实锚点（{upgradeEligible.length}）
+              </Button>
+            ) : (
+              <Button
+                type="link"
+                size="small"
+                onClick={() => navigate('/settings?tab=history')}
+              >
+                锚点升格已收进设置
+              </Button>
+            )}
           </div>
         )}
       </div>

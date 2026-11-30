@@ -1,9 +1,94 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Empty, Select, Spin, Tabs, message } from 'antd';
+import {
+  Alert,
+  Button,
+  Card,
+  Empty,
+  List,
+  Select,
+  Spin,
+  Switch,
+  Tabs,
+  Tag,
+  Typography,
+  message,
+} from 'antd';
 import api from '../../api/client';
 import AnchorLibrary from './AnchorLibrary';
 import PendingQueue from './PendingQueue';
 import KnowledgeBoundaryPanel from '../Sidebar/KnowledgeBoundaryPanel';
+import { useHistoryAdvanced } from '../../hooks/useHistoryAdvanced';
+
+const PRE_DATA_NOTE =
+  '需要素材、锚点、背景事实才有输出：没有素材就没有锚点；背景事实目前没有自动写入路径，知情扫描会跳过，知识矩阵与证据链通常为空。锚点检查与设定压力测试都需要手动触发。';
+
+/**
+ * 设定压力测试。
+ *
+ * 入口只在设置页：它依赖已有设定与章节，且每次都会真实调用一次模型，
+ * 不适合放在写作页常驻按钮里。
+ */
+function PressureTest({ workId }) {
+  const [running, setRunning] = useState(false);
+  const [risks, setRisks] = useState(null);
+
+  const run = async () => {
+    if (!workId) return;
+    setRunning(true);
+    try {
+      const res = await api.post(`/pipeline/${workId}/risks/test`, {});
+      const list = Array.isArray(res.data?.risks) ? res.data.risks : [];
+      setRisks(list);
+      if (res.data?.notice) message.info(res.data.notice);
+      message.success(list.length ? `发现 ${list.length} 条可能风险` : '这次没有发现明显风险');
+    } catch (e) {
+      message.error(e.response?.data?.error || '压力测试失败');
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  return (
+    <Card
+      size="small"
+      title="设定压力测试"
+      extra={
+        <Button size="small" loading={running} disabled={!workId} onClick={run}>
+          运行测试
+        </Button>
+      }
+    >
+      <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 8 }}>
+        按当前设定与章节检查可能穿帮的地方。需要已有设定和章节；结果只作提示，不会自动改稿。
+      </Typography.Paragraph>
+      {risks === null ? (
+        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+          尚未运行。
+        </Typography.Text>
+      ) : risks.length === 0 ? (
+        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+          这次没有发现明显风险。
+        </Typography.Text>
+      ) : (
+        <List
+          size="small"
+          dataSource={risks}
+          renderItem={(risk) => (
+            <List.Item>
+              <div>
+                <Tag color="orange">{risk.category || '风险'}</Tag>
+                {risk.title}
+                {risk.earliest_break_chapter ? (
+                  <span className="ct-hint"> 最早第 {risk.earliest_break_chapter} 章</span>
+                ) : null}
+              </div>
+            </List.Item>
+          )}
+        />
+      )}
+    </Card>
+  );
+}
 
 /**
  * 设置页里的「历史悬疑」分区。
@@ -18,6 +103,7 @@ export default function HistorySettings({ initialWorkId }) {
   const [chapters, setChapters] = useState([]);
   const [chapterId, setChapterId] = useState('');
   const [tab, setTab] = useState('anchors');
+  const [advanced, setAdvanced] = useHistoryAdvanced();
 
   useEffect(() => {
     let alive = true;
@@ -78,10 +164,13 @@ export default function HistorySettings({ initialWorkId }) {
 
   if (!works.length) {
     return (
-      <Empty
-        image={Empty.PRESENTED_IMAGE_SIMPLE}
-        description="还没有启用「历史悬疑」模板的作品。到作品面板开启后，锚点库、待确认与知情边界会出现在这里。"
-      />
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <Alert type="info" showIcon message="这些能力依赖前置数据" description={PRE_DATA_NOTE} />
+        <Empty
+          image={Empty.PRESENTED_IMAGE_SIMPLE}
+          description="还没有启用「历史悬疑」模板的作品。到 设置 → 作品 展开「高级能力：历史悬疑」并设为「历史悬疑」后，锚点库、待确认与知情边界会出现在这里。"
+        />
+      </div>
     );
   }
 
@@ -96,9 +185,11 @@ export default function HistorySettings({ initialWorkId }) {
           options={works.map((w) => ({ value: w.id, label: w.title }))}
         />
         <span className="ct-hint" style={{ margin: 0 }}>
-          这些内容偶尔配置一次，所以放在设置里；写作页只留一行边界提示。
+          这些内容偶尔配置一次，所以放在设置里；写作页上的入口默认收起。
         </span>
       </div>
+
+      <Alert type="info" showIcon message="这些能力依赖前置数据" description={PRE_DATA_NOTE} />
 
       <Tabs
         activeKey={tab}
@@ -137,6 +228,38 @@ export default function HistorySettings({ initialWorkId }) {
                   chapter={chapter}
                   templateEnabled
                 />
+              </div>
+            ),
+          },
+          {
+            key: 'advanced',
+            label: '高级能力',
+            children: (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 720 }}>
+                <Alert type="info" showIcon message="这些能力依赖前置数据" description={PRE_DATA_NOTE} />
+
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 12,
+                    padding: '10px 0',
+                    borderTop: '1px solid var(--border-faint)',
+                    borderBottom: '1px solid var(--border-faint)',
+                  }}
+                >
+                  <div>
+                    <div style={{ fontSize: 14 }}>在素材库与写作页显示高级入口</div>
+                    <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>
+                      默认关闭。开启后素材页出现「升格为史实锚点」，写作页显示本章知情边界入口；
+                      模板入口始终可在 设置 → 作品 的高级能力里展开。
+                    </div>
+                  </div>
+                  <Switch checked={advanced} onChange={setAdvanced} />
+                </div>
+
+                <PressureTest workId={workId} />
               </div>
             ),
           },

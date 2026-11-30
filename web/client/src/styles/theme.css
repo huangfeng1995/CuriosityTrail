@@ -6412,3 +6412,45 @@ body.ct-resizing * {
   color: var(--text-primary);
   text-decoration: underline;
 }
+
+/* 设置里的高级能力折叠：默认收起，避免把依赖前置数据的入口当成默认能力。 */
+.ct-advanced-details {
+  margin: 8px 0 16px;
+  padding: 0 12px;
+  border: 1px solid var(--border-faint);
+  border-radius: 8px;
+}
+
+.ct-advanced-details > summary {
+  padding: 10px 0;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  list-style: none;
+}
+
+.ct-advanced-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.ct-advanced-details > summary::before {
+  content: '▸';
+  display: inline-block;
+  margin-right: 6px;
+  transition: transform 0.15s ease;
+}
+
+.ct-advanced-details[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.ct-advanced-details-body {
+  padding: 0 0 8px 16px;
+}
+
+.ct-advanced-details-note {
+  margin: 0 0 8px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-tertiary);
+}
