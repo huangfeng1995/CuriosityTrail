@@ -131,7 +131,7 @@ export default function Login({ isDark = false }) {
           </Form.Item>
 
           <Form.Item style={{ marginBottom: 16 }}>
-            <div style={{ display: 'flex', gap: 10 }}>
+            <div className="ct-login-code-row">
               <Form.Item
                 name="code"
                 noStyle
@@ -150,10 +150,10 @@ export default function Login({ isDark = false }) {
               </Form.Item>
               <Button
                 size="large"
+                className="ct-login-code-btn"
                 onClick={handleSendCode}
                 loading={sending}
                 disabled={countdown > 0}
-                style={{ flexShrink: 0 }}
               >
                 {countdown > 0 ? `${countdown} 秒后重发` : '获取验证码'}
               </Button>

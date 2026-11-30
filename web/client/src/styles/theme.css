@@ -3925,6 +3925,65 @@ body.ct-resizing * {
   color: var(--text-primary);
   letter-spacing: 0.14em;
 }
+/* 验证码一行：输入框吃掉剩余宽度，按钮按「60 秒后重发」定宽。
+   之前按钮宽度跟着文案变，倒计时一开就把输入框挤窄 10px。 */
+.ct-login-code-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.ct-login-code-row > .ant-input-affix-wrapper {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.ct-login-code-btn {
+  flex: 0 0 auto;
+  min-width: 106px;
+}
+/* 登录页提示条：antd 默认蓝/粉底，在纸色卡片里像贴了一张贴纸。
+   开发模式提示走泥金，失败提示走朱砂。 */
+.ct-login .ant-alert {
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 12.5px;
+}
+.ct-login .ant-alert-info {
+  background: var(--gold-dim);
+  border-color: var(--border);
+}
+.ct-login .ant-alert-info .ant-alert-icon {
+  color: var(--gold);
+}
+.ct-login .ant-alert-error {
+  background: var(--cinnabar-dim);
+  border-color: var(--cinnabar-dim);
+}
+.ct-login .ant-alert-error .ant-alert-icon {
+  color: var(--cinnabar);
+}
+.ct-login .ant-alert-message {
+  color: var(--text-secondary);
+}
+/* 复选框：antd 默认白底 + 亮蓝勾选。浅色下白底还看得过去，
+   暮墨主题里就是一块刺眼的白方块；勾选的蓝也和朱砂主操作打架。 */
+.ct-login .ant-checkbox-inner {
+  background: var(--bg-container);
+  border-color: var(--border-strong);
+}
+.ct-login .ant-checkbox-wrapper:hover .ant-checkbox-inner {
+  border-color: var(--border-strong) !important;
+}
+.ct-login .ant-checkbox-checked .ant-checkbox-inner {
+  background: var(--cinnabar) !important;
+  border-color: var(--cinnabar) !important;
+}
+/* 校验错误：antd 默认 14px 亮红，比 13px 的控件字还大，
+   红色也不是朱砂那一档；收到 12.5px，和提示条同一档。 */
+.ct-login .ant-form-item-explain-error {
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--cinnabar) !important;
+}
 
 /* ============================================================
    页面头 / 书架
@@ -4132,6 +4191,20 @@ body.ct-resizing * {
 .ant-input-number-input::placeholder,
 .ant-input-affix-wrapper input::placeholder {
   color: var(--text-quaternary) !important;
+}
+/* Chrome 自动填充会给输入框刷一层淡蓝底（rgb(232,240,254)），
+   并把文字强制成黑；在纸色主题里就是登录页截图里那块蓝。
+   带前缀图标的输入框，蓝色只盖住内层 input，所以看起来像框里又套了一个框。
+   用与底色同色的内阴影盖掉，文字和光标拉回主题色（深浅主题都成立）。 */
+.ant-input:-webkit-autofill,
+.ant-input:-webkit-autofill:hover,
+.ant-input:-webkit-autofill:focus,
+.ant-input:-webkit-autofill:active,
+textarea.ant-input:-webkit-autofill {
+  -webkit-box-shadow: 0 0 0 1000px var(--bg-container) inset !important;
+  -webkit-text-fill-color: var(--text-primary) !important;
+  caret-color: var(--text-primary);
+  transition: background-color 9999s ease-in-out 0s;
 }
 .ant-input-number-handler-wrap {
   background: var(--bg-hover) !important;
@@ -4414,6 +4487,13 @@ body.ct-resizing * {
   height: var(--btn-h) !important;
   padding-block: 4px !important;
   font-size: var(--fs-ui) !important;
+}
+/* 带前缀/后缀的大号输入框：外框已经是 32px（含 1px 边 + 上下各 4px 内边距），
+   内层 input 再吃同一个 height，就会以 32px 高塞进 22px 的内容盒、
+   向下溢出 5px 盖住外框底边——「框里套框」。内层只占满内容盒。 */
+.ant-input-affix-wrapper-lg > .ant-input {
+  height: 100% !important;
+  padding-block: 0 !important;
 }
 .ant-select-item {
   font-size: var(--fs-ui) !important;
