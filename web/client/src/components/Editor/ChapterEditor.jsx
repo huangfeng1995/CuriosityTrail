@@ -17,7 +17,7 @@ import api from '../../api/client';
 import { createBlock, countChars } from './blocks';
 import { assessRewrite } from './writebackGuard';
 import { diffInline, renderDiff } from './inlineDiff';
-import { collectCriticFindings, REASON_LABEL } from '../Assistant/findings';
+import { collectCriticFindings } from '../Assistant/findings';
 import { countBlockWords, formatWords } from '../../utils/wordCount';
 
 // 与 services/agent/planGrounding.js 的 MIN_OUTLINE_CHARS_FOR_PLAN 保持一致
@@ -152,6 +152,9 @@ export default function ChapterEditor() {
     const map = new Map();
     criticFindings.forEach((finding) => {
       if (finding.status !== 'located') return;
+      // 已处理的意见不再回正文：它们要么已经改完，要么原文已被改到对不上，
+      // 再挂一个号码就是「处理完了还在催办」。号码只留给待办的意见。
+      if (finding.handled) return;
       // 采纳过的意见仍留在沟槽里（号码要跟侧栏对得上），
       // 但标记成已验证，正文不再整块标黄——改完的段落不该继续像待办。
       const item = { ...finding, adopted: adoptedFindingKeys.has(finding.key) };
@@ -160,17 +163,6 @@ export default function ChapterEditor() {
     });
     return map;
   }, [criticFindings, adoptedFindingKeys]);
-
-  // 当前正在核对的那条意见。章节头的定位条靠它常驻显示，
-  // 这样正文滚走以后，作者仍然知道刚才看的是哪一句。
-  // 只认定位成功的：改稿后这条可能已失效（marker=0），不能再当作「正在核对第几条」。
-  const activeFinding = useMemo(
-    () =>
-      criticFindings.find(
-        (finding) => finding.key === activeFindingKey && finding.status === 'located'
-      ) || null,
-    [criticFindings, activeFindingKey]
-  );
 
   // 侧栏点一条意见 → 滚到正文对应句并高亮。
   // 滚动交给 Block 里的镜像层：那里才知道句子落在块内第几行。
@@ -211,10 +203,6 @@ export default function ChapterEditor() {
         detail: { messageId: finding.messageId, findingKey: finding.key },
       })
     );
-  }, []);
-
-  const refocusFinding = useCallback(() => {
-    setFindingFocusSeq((n) => n + 1);
   }, []);
 
   // 侧栏选中/取消某张卡片：按命中的词给正文标黄。
@@ -950,48 +938,6 @@ export default function ChapterEditor() {
           ) : null}
         </div>
       </header>
-
-      {/* 审稿定位条：正文滚走以后，这条仍然告诉作者
-          「现在核对的是第几条、落在哪一句」，点一下能再滚回去。
-          整段级意见（原文对不上、退化成整段）在这里明确标注。 */}
-      {activeFinding && (
-        <div
-          className={`ct-finding-focus-bar${
-            activeFinding.precision === 'block' ? ' is-block-level' : ''
-          }`}
-        >
-          <span className="ct-finding-focus-no">{activeFinding.marker}</span>
-          <span className="ct-finding-focus-text">
-            {activeFinding.precision === 'block' ? (
-              <>
-                整段级意见
-                {activeFinding.reason
-                  ? ` · ${REASON_LABEL[activeFinding.reason] || activeFinding.reason}`
-                  : ''}
-                {activeFinding.quote ? `：${activeFinding.quote}` : ''}
-              </>
-            ) : (
-              <>原文：{activeFinding.quote}</>
-            )}
-          </span>
-          <button
-            type="button"
-            className="ct-finding-focus-action"
-            onClick={refocusFinding}
-          >
-            回到该句
-          </button>
-          <button
-            type="button"
-            className="ct-finding-focus-close"
-            onClick={() => setActiveFindingKey('')}
-            aria-label="关闭审稿定位"
-            title="关闭定位"
-          >
-            ×
-          </button>
-        </div>
-      )}
 
       {/* 卡片定位提示条。作者从左侧点了某张卡后，得知道"现在标的是谁、
           本章有没有"，否则正文突然一片黄会让人莫名其妙。 */}

@@ -208,7 +208,12 @@ export default function ActionCard({
   }, [adoptedFindingKeys]);
 
   // 已清除的不再参与对账、勾选与采纳。
-  const visibleFindings = findings.filter((finding) => !clearedKeys.has(finding.key));
+  // 已处理（handled）的同样退出列表：采纳成功、写手改完正文后，
+  // 这些意见的原文多半已对不上，继续按「失效」挂着会让作者以为还没处理。
+  const visibleFindings = findings.filter(
+    (finding) => !clearedKeys.has(finding.key) && !finding.handled
+  );
+  const handledCount = findings.filter((finding) => finding.handled).length;
   const locatedFindings = visibleFindings.filter((finding) => finding.status === 'located');
   const otherFindings = visibleFindings.filter((finding) => finding.status !== 'located');
   const staleCount = otherFindings.filter((finding) => finding.status === 'stale').length;
@@ -501,7 +506,7 @@ export default function ActionCard({
         </div>
       )}
 
-      {visibleFindings.length > 0 && (
+      {visibleFindings.length > 0 ? (
         <div className="ct-finding-list">
           {/* 两侧对账：列表有几条、真正进了正文沟槽几处。
               未编号的（失效/未定位）单独报，和正文编号口径一致。 */}
@@ -547,7 +552,13 @@ export default function ActionCard({
             </Button>
           </div>
         </div>
-      )}
+      ) : handledCount > 0 ? (
+        // 全部意见都已按采纳结果改完：不再保留可点的意见列表，
+        // 只留一行状态，证明这轮审稿来过、已经处理。
+        <div className="ct-finding-done" role="status">
+          本轮审稿意见已处理 {handledCount} 条
+        </div>
+      ) : null}
     </div>
   );
 }

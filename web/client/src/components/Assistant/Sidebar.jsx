@@ -1209,6 +1209,47 @@ export default function AssistantSidebar() {
           result.keys.forEach((key) => next.add(key));
           return next;
         });
+
+        // 已处理的意见要跟着作者走：本地先收起，再回写服务端。
+        //
+        // 只记在内存里不够——刷新/换设备后「已采纳」一丢，写手改过的
+        // 原文又对不上，前端只能把它们重新算成「失效」并长期挂在面板上。
+        // 先把 handled 写进消息（视图立即收），再按消息逐条落库。
+        const handledByMessage = new Map();
+        findings.forEach((finding) => {
+          if (!finding?.messageId || !finding?.id) return;
+          if (!handledByMessage.has(finding.messageId)) {
+            handledByMessage.set(finding.messageId, []);
+          }
+          handledByMessage.get(finding.messageId).push(finding.id);
+        });
+
+        handledByMessage.forEach((ids, messageId) => {
+          const msg = messages.find((m) => m.id === messageId);
+          if (msg && Array.isArray(msg.findings)) {
+            const wanted = new Set(ids.map(String));
+            const nextFindings = msg.findings.map((finding) =>
+              finding && wanted.has(String(finding.id))
+                ? { ...finding, handled: true }
+                : finding
+            );
+            dispatch({
+              type: 'message/update',
+              id: messageId,
+              patch: { findings: nextFindings },
+            });
+          }
+
+          fetch(`/api/ai/messages/${messageId}/findings/handled`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify({ ids }),
+          }).catch(() => {
+            // 回写失败不回滚本地收起：本轮已经改完，先让作者看到结果。
+            // 代价是刷新后可能重新出现——那也比「改完了还在催办」要轻。
+          });
+        });
       } else if (result.sent) {
         toast.warning('这次没有改成，请再试一次');
       }
@@ -1220,7 +1261,7 @@ export default function AssistantSidebar() {
       );
       return result;
     },
-    [send, sending, toast, blocks, work, chapter, updateBlock]
+    [send, sending, toast, blocks, work, chapter, updateBlock, messages, dispatch]
   );
 
   /** 侧栏意见 → 正文：滚到对应块并高亮。 */

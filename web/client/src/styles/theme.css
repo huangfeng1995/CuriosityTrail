@@ -1973,21 +1973,6 @@ body.ct-resizing * {
   margin: 0 2px;
 }
 
-/* ---------- 审稿定位条 ---------- */
-/* 正文滚走以后，章节头下方的这条仍显示当前核对第几条、哪一句。
-   整段级意见（原文对不上、退化为整段）用另一档底色明确区分。 */
-.ct-finding-focus-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 32px;
-  background: var(--gold-dim);
-  border-bottom: 1px solid var(--border-faint);
-  font-size: 12.5px;
-  color: var(--text-secondary);
-  flex-shrink: 0;
-}
-
 /* ---------- 卡片定位提示条 ---------- */
 /* 侧栏选中某张卡后出现在章节头下方：告诉作者正在标谁、本章命中几段。 */
 .ct-card-highlight-bar {
@@ -2001,52 +1986,6 @@ body.ct-resizing * {
   font-size: 12.5px;
   color: var(--text-secondary);
   flex-shrink: 0;
-}
-.ct-finding-focus-bar.is-block-level {
-  background: var(--amber-dim);
-}
-.ct-finding-focus-no {
-  flex: none;
-  min-width: 20px;
-  height: 20px;
-  padding: 0 5px;
-  border-radius: 999px;
-  background: var(--gold);
-  color: #fff;
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-.ct-finding-focus-text {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ct-finding-focus-action,
-.ct-finding-focus-close {
-  flex: none;
-  padding: 0;
-  border: none;
-  background: none;
-  color: var(--accent);
-  font-family: inherit;
-  font-size: 12.5px;
-  cursor: pointer;
-}
-.ct-finding-focus-action:hover {
-  text-decoration: underline;
-}
-.ct-finding-focus-close {
-  font-size: 16px;
-  line-height: 1;
-  color: var(--text-quaternary);
-}
-.ct-finding-focus-close:hover {
-  color: var(--text-secondary);
 }
 .ct-card-highlight-close {
   background: none;
@@ -3451,6 +3390,15 @@ body.ct-resizing * {
 }
 .ct-finding-audit-ok {
   color: var(--bamboo);
+}
+/* 整轮意见都处理完：交互整体收起，只留一行状态，
+   不再有可点的序号、勾选框与对账行。 */
+.ct-finding-done {
+  margin-top: 2px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--border-faint);
+  font-size: var(--fs-micro);
+  color: var(--text-tertiary);
 }
 .ct-finding {
   display: flex;

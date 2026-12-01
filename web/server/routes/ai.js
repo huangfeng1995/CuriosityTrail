@@ -9,6 +9,7 @@
  *   POST /api/ai/prompts/:roleKey  保存提示词覆盖
  *   DELETE /api/ai/prompts/:roleKey 恢复默认
  *   POST /api/ai/messages/:messageId/remember  把一条消息记入长期记忆
+ *   POST /api/ai/messages/:messageId/findings/handled  标记审稿意见已处理
  *   GET  /api/ai/conversations            历史对话列表
  *   GET  /api/ai/conversations/:id/messages  一条历史对话的消息
  */
@@ -4018,6 +4019,67 @@ router.post('/messages/:messageId/remember', async (req, res) => {
     }
 
     res.json({ ok: true, messageId });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 审稿意见的已处理标记
+//
+// 审稿意见原本只存在消息 payload 里，没有任何生命周期字段：
+// 作者采纳、写手把原句改掉之后，前端按「原文找不到」重新算成失效，
+// 刷新一次「已采纳」的本地状态还会丢，于是失效标记与对账行会一直挂着。
+// 这里只补一个 handled 标记：采纳成功后由前端回写，GET 消息时原样带回。
+// ---------------------------------------------------------------------------
+
+router.post('/messages/:messageId/findings/handled', async (req, res) => {
+  const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String) : [];
+
+  try {
+    if (!ids.length) {
+      return res.status(400).json({ error: '缺少意见 id' });
+    }
+
+    // 归属校验写进 SQL：别人的消息一律当作不存在
+    const row = await get(
+      `SELECT m.id, m.payload
+         FROM messages m
+         JOIN conversations c ON c.id = m.conversation_id
+        WHERE m.id = ? AND c.user_id = ?`,
+      [req.params.messageId, req.userId]
+    );
+    if (!row) {
+      return res.status(404).json({ error: '消息不存在' });
+    }
+
+    let payload = null;
+    try {
+      payload = row.payload ? JSON.parse(row.payload) : null;
+    } catch (e) {
+      payload = null;
+    }
+    if (!payload || !Array.isArray(payload.findings)) {
+      return res.status(404).json({ error: '这条消息没有审稿意见' });
+    }
+
+    const wanted = new Set(ids);
+    let changed = 0;
+    payload.findings = payload.findings.map((finding) => {
+      if (!finding || !wanted.has(String(finding.id))) return finding;
+      if (finding.handled === true) return finding;
+      changed += 1;
+      return { ...finding, handled: true };
+    });
+
+    if (changed) {
+      await run('UPDATE messages SET payload = ? WHERE id = ?', [
+        JSON.stringify(payload),
+        row.id,
+      ]);
+    }
+
+    res.json({ ok: true, handled: changed, findings: payload.findings });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

@@ -325,6 +325,35 @@ test('collectCriticFindings: 失效意见不占正文编号', () => {
   );
 });
 
+test('collectCriticFindings: 已处理意见不占号，保留 handled 供整块收起', () => {
+  const messages = [
+    {
+      id: 'a1',
+      role: 'assistant',
+      roleKey: 'critic',
+      action: 'comment',
+      findings: [
+        { id: 'f1', blockId: 'b2', quote: '陈默把伞收了', text: '已处理。', handled: true },
+        { id: 'f2', blockId: 'b1', quote: '林叙把灯芯挑亮', text: '仍待处理。' },
+        // 已处理且原文已被改掉：也不该再以「失效」出现在编号里
+        { id: 'f3', blockId: 'b2', quote: '这句已经被删掉了', text: '已处理。', handled: true },
+      ],
+    },
+  ];
+
+  const list = collectCriticFindings(messages, blocks);
+  // 只有 f2 拿号；两条 handled 排在后面且 marker=0
+  assert.deepEqual(
+    list.map((f) => f.marker),
+    [1, 0, 0]
+  );
+  assert.deepEqual(
+    list.map((f) => f.id),
+    ['f2', 'f1', 'f3']
+  );
+  assert.equal(list.filter((f) => f.handled).length, 2);
+});
+
 // ---------------------------------------------------------------------------
 // 采纳指令
 // ---------------------------------------------------------------------------

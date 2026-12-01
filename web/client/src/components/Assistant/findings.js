@@ -195,7 +195,7 @@ export function locateFindings(blocks, findings) {
     const text = String(item.text || '').trim();
     const needle = toNeedle(quote);
 
-    const base = { id, quote, text };
+    const base = { id, quote, text, handled: item.handled === true };
     const claimedId = String(item.blockId || '').trim();
     const claimedIndex = claimedId ? list.findIndex((b) => b && b.id === claimedId) : -1;
     const degradeToBlock = (reason) => {
@@ -271,6 +271,10 @@ export function locateFindings(blocks, findings) {
  *     同一段上的多条意见因此拿到相邻号码，沟槽可以并列显示成「1·2」。
  *   - 只有真正落到正文的意见才占号；未定位与失效（引文已被删改）
  *     不占号，单独归入「全章 · 未定位」，号码序列不跳号、不掺水。
+ *   - 已处理（handled，采纳成功后回写）的意见也不再占号：
+ *     它们要么已经改完、要么被写手改到原文对不上，继续编号只会让
+ *     沟槽和侧栏留下「已处理还在催办」的错觉。它们只保留在数据里，
+ *     供卡片显示「已处理 N 条」后整块收起。
  *   - 侧栏列表与正文沟槽读的是同一份 marker，不再各编各的。
  */
 export function collectCriticFindings(messages, blocks) {
@@ -292,8 +296,11 @@ export function collectCriticFindings(messages, blocks) {
     });
   });
 
+  const open = raw.filter((finding) => !finding.handled);
+  const handled = raw.filter((finding) => finding.handled);
+
   const position = (finding) => (finding.range ? finding.range.start : Number.MAX_SAFE_INTEGER);
-  const located = raw
+  const located = open
     .filter((finding) => finding.status === 'located')
     .sort(
       (a, b) =>
@@ -302,11 +309,11 @@ export function collectCriticFindings(messages, blocks) {
         a.msgOrder - b.msgOrder ||
         a.findingOrder - b.findingOrder
     );
-  const unnumbered = raw.filter((finding) => finding.status !== 'located');
+  const unnumbered = open.filter((finding) => finding.status !== 'located');
 
-  return [...located, ...unnumbered].map((finding, i) => ({
+  return [...located, ...unnumbered, ...handled].map((finding, i) => ({
     ...finding,
-    // 0 表示「没有正文编号」：面板把它归到全章组，沟槽也不会画它。
+    // 0 表示「没有正文编号」：面板把它归到全章组或已处理组，沟槽也不会画它。
     marker: i < located.length ? i + 1 : 0,
   }));
 }
