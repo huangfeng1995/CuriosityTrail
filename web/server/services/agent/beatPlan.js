@@ -92,8 +92,14 @@ const MAX_PARAGRAPHS = 12;
 const MIN_TOTAL_PARAGRAPHS = 20;
 const MAX_TOTAL_PARAGRAPHS = 80;
 
-/** 范文口径的全章目标字数（仅用于把份额换算成每拍目标字数）。 */
-const CHAPTER_TARGET_CHARS = 5000;
+/**
+ * 范文口径的全章目标纯汉字数（不含标点）。
+ *
+ * measure.py 实测 sample.md：countWords 5047，其中纯汉字 4433。
+ * targetChars 是纯汉字，所以这里必须用 4433；拿 5000 当纯汉字目标会让
+ * 每章稳定写到 5700 个 countWords，人名/对白密度被多出来的分母摊薄。
+ */
+const CHAPTER_TARGET_CJK = 4433;
 /**
  * 对白承载比例。
  *
@@ -120,10 +126,12 @@ function normalizeDialoguePercent(value) {
  * 范文段均字数（docs/superpowers/baseline/measure.py 实测 sample.md）。
  *
  * 段落数必须由目标字数反推，而不是让模型凭感觉给 3–12 段：
- * 5000 字的章节约 45 段，和范文的 45 段一致。写死 112 也避免
- * 「计划 26 段、正文 6328 字」这种平均 243 字一段的交付。
+ * 范文 45 段 / 5047 countWords，段均 112.16；纯汉字段均 4433/45 ≈ 98.5。
+ * targetChars 是纯汉字，所以按 98.5 折算，不能拿含标点的 112 去除——
+ * 那会把每拍段数低估约 13%，写手只能把段拉长。
  */
 const SAMPLE_MEAN_CHARS = 112.16;
+const SAMPLE_MEAN_CJK = 98.5;
 
 /** 空钩子话术，出现即判不合格 */
 const EMPTY_HOOKS = ['且听下回分解', '欲知后事', '下回分解'];
@@ -207,10 +215,10 @@ function applyTargetChars(beats) {
   for (const beat of beats) {
     const share = Number(beat.wordShare);
     if (!Number.isFinite(share)) continue;
-    beat.targetChars = Math.round((share / 100) * CHAPTER_TARGET_CHARS);
+    beat.targetChars = Math.round((share / 100) * CHAPTER_TARGET_CJK);
     const desired = Math.min(
       MAX_PARAGRAPHS,
-      Math.max(MIN_PARAGRAPHS, Math.round(beat.targetChars / SAMPLE_MEAN_CHARS))
+      Math.max(MIN_PARAGRAPHS, Math.round(beat.targetChars / SAMPLE_MEAN_CJK))
     );
     beat.targetParagraphs = desired;
     // 差 1 段属于模型正常的取整抖动，不必推翻它；差 2 段以上才说明
@@ -301,12 +309,12 @@ function 只能取以下六类，且全章六类必须各出现至少一次（�
 - departure：上车出城/启程离场。
 function 按事件语义判，不许按关键词猜：判断依据写进 functionReason，一句话说明「谁在场、发生什么、改变了什么」。
 错误示例：把雪地猎鹿的开场拍写成 departure、把门前告别写成 departure、把回城身世并进过渡拍。
-单章是 5000 字量级的长章：每拍 3–12 段，且全章合计必须落在 20–80 段之间（长章大致 35–65 段即可，
+单章是范文 5047 个 countWords（含标点）量级的长章，其中纯汉字约 4433：每拍 3–12 段，且全章合计必须落在 20–80 段之间（长章大致 35–65 段即可，
 不必凑固定段数）；单拍上限与全章总区间同时生效，不能只满足其中一个。
 paragraphs 是这一拍的段落数，硬上限 12；targetChars 是这一拍的目标纯汉字数（不含标点），
 wordShare 是这一拍占全章正文的百分比。范文实测配比（纯汉字）：
 opening 9%、discussion 25%、identity 16%、father 25%、farewell 18%、departure 7%，允许 ±5pp。
-targetChars 与 wordShare 要能对上：targetChars ≈ wordShare × 5000 / 100。
+targetChars 与 wordShare 要能对上：targetChars ≈ wordShare × 4433 / 100。
 身世只占 16%：范文把籍贯、父亲、寄养旧事拆进回城路上与府门口的对话里穿插交代（6 段），
 不单独集中铺陈成长篇回忆；议论才是第二长拍（25%），靠一来一回的信息交换推进。
 回城/身世这一拍不能并进过渡拍，目标份额低于 16% 会被判不合格。

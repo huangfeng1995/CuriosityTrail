@@ -2719,7 +2719,7 @@ router.post('/chat', async (req, res) => {
       // 目标必须是该拍的计划汉字数（targetChars），不是 wordShare 百分比：
       // B3 的 30 表示 30%，拿它乘 0.85 永远小于实际字数，扩写会判不触发。
       const shortShotRows = segmentWriter.findShortShots(beatPlan, wordSharesReport);
-      // 全章不足 5000 时即使每拍都「刚好达标」也要真跑扩写：
+      // 全章不足范文实测的 5047 个 countWords 时即使每拍都「刚好达标」也要真跑扩写：
       // 旧逻辑只按单拍 85% 触发，4735 字可以一拍都不扩，最后靠起稿定输赢。
       const chapterShotRows = segmentWriter.findChapterDeficitShots(beatPlan, wordSharesReport);
       const shotMap = new Map();
@@ -3119,11 +3119,12 @@ router.post('/chat', async (req, res) => {
       );
     }
 
+    const shapeGateProse =
+      ['replace', 'append', 'insert'].includes(payload.action) && !payload.parseFailed;
+
     // 短句过多时先做无损修补：整组重写一旦砍字超过 15% 就被 85% 守卫回滚，
     // 缺口原样留下。按句边界合并两个相邻短句既不改词、不删信息，也不动段数。
     let shapeRepair = null;
-    const shapeGateProse =
-      ['replace', 'append', 'insert'].includes(payload.action) && !payload.parseFailed;
     if (beatPlan && shapeGateProse && shapeCheck && shapeCheck.applicable) {
       const beforeDelivery = segmentWriter.evaluateShapeDelivery(shapeCheck);
       if (beforeDelivery.blocking.some((row) => row.kind === 'short_sentence')) {

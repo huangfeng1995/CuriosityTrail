@@ -971,12 +971,12 @@ test('续写门槛按组目标的 80%：70% 要续写，90% 不续写', () => {
   );
 });
 
-test('组目标按计划段数分预算，合计落在 5000 附近而不是越写越长', () => {
+test('组目标按计划段数分预算，合计落在范文纯汉字 4433 附近而不是越写越长', () => {
   for (const paragraphsPerBeat of [6, 7]) {
     const plan = makePlan(7, paragraphsPerBeat);
     const groups = segmentWriter.planSegments(plan);
     const total = groups.reduce((sum, g) => sum + g.targetChars, 0);
-    assert.ok(total >= 4800 && total <= 5200, `计划段数 ${paragraphsPerBeat * 7} 时组目标合计 ${total}`);
+    assert.ok(total >= 4200 && total <= 4600, `计划段数 ${paragraphsPerBeat * 7} 时组目标合计 ${total}`);
     assert.ok(!('avgCharsPerParagraph' in groups[0]), '不再保留每段均值锚点');
   }
 });
@@ -1033,8 +1033,8 @@ test('续写从中间整段复述时只保留一份，不把重复段拼进正�
 test('中间组不出现收尾语气，最后一组才收束并埋钩子', async () => {
   const plan = makePlan(4, 10);
   const runner = makeRunner([
-    body('甲', 20, '就这样，这一天结束了。'),
-    body('甲续', 20),
+    body('甲', 10, '就这样，这一天结束了。'),
+    body('甲续', 10),
     body('乙', 20, '照片背面写着主角的名字。'),
   ]);
 
@@ -1098,7 +1098,12 @@ test('W1 预算表四类之和等于总上限，优先级固定', () => {
 
 test('W1 三组起稿只拿 4 次：3 次初稿 + 最多 1 次续写，续写让位', async () => {
   const plan = makePlan(8);
-  const runner = makeRunner([body('甲', 8), body('乙', 8), body('丙', 8)]);
+  // 续写回复必须与初稿明显不同，否则会被「复述丢弃」判掉，测不到预算占用。
+  const continuationBody = Array.from(
+    { length: 8 },
+    (_, i) => `乙续第${i + 1}段：他在灯下把名录一页页翻过去，纸边卷起，指腹沾了一层薄灰。`
+  ).join('\n\n');
+  const runner = makeRunner([body('甲', 8), continuationBody, body('乙', 8), body('丙', 8)]);
 
   const draft = await segmentWriter.draftInSegments({
     plan,
@@ -1118,7 +1123,11 @@ test('W1 三组起稿只拿 4 次：3 次初稿 + 最多 1 次续写，续写让
     1,
     '续写最多一次'
   );
-  assert.strictEqual(draft.continuationSkipped, 2, '另外两组的续写必须让给重写/扩写');
+  assert.strictEqual(
+    draft.continuations + draft.continuationSkipped,
+    2,
+    '第一组续写后，另外两组要么让位要么已够长，不能多花调用'
+  );
   assert.ok(draft.content.includes('丙第1段'), '续写不能挤掉第三组初稿');
 });
 
@@ -1397,6 +1406,8 @@ test('A1 引号片段密度与对白占比各自有独立阈值', () => {
 
 test('A5 全章不足 5000 时按缺口挑扩写拍，单拍刚好达标也要真扩', () => {
   // 两拍各自 2360/2375，都过了单拍 85% 线，但全章只有 4735。
+  // 这里显式用 5000 作为 countWords 地板，只测缺口分配逻辑本身；
+  // 默认地板已改为范文实测 5047。
   const plan = {
     beats: [
       { id: 'B1', targetChars: 2500 },
@@ -1409,7 +1420,7 @@ test('A5 全章不足 5000 时按缺口挑扩写拍，单拍刚好达标也要�
       { id: 'B2', chars: 2375 },
     ],
   };
-  const shots = segmentWriter.findChapterDeficitShots(plan, report);
+  const shots = segmentWriter.findChapterDeficitShots(plan, report, 5000);
   assert.ok(shots.length > 0, '全章低于 5000 必须挑出扩写拍');
   const headroom = shots.reduce((sum, shot) => sum + (shot.target - shot.chars), 0);
   assert.ok(headroom >= 5000 - 4735, '挑出的拍要覆盖全章缺口');
@@ -1427,7 +1438,7 @@ test('A5 全章不足 5000 时按缺口挑扩写拍，单拍刚好达标也要�
       { id: 'B2', chars: 2400 },
     ],
   };
-  const fallback = segmentWriter.findChapterDeficitShots(fullPlan, fullReport);
+  const fallback = segmentWriter.findChapterDeficitShots(fullPlan, fullReport, 5000);
   assert.strictEqual(fallback.length, 1, '配额本身不足也要真跑一次，不能凑不出拍就跳过');
   assert.strictEqual(fallback[0].target, 2400 + 200);
 
@@ -1439,7 +1450,7 @@ test('A5 全章不足 5000 时按缺口挑扩写拍，单拍刚好达标也要�
         { id: 'B2', chars: 2500 },
       ],
       countTotal: 5330,
-    }),
+    }, 5000),
     []
   );
 
@@ -1447,7 +1458,8 @@ test('A5 全章不足 5000 时按缺口挑扩写拍，单拍刚好达标也要�
   assert.deepStrictEqual(
     segmentWriter.findChapterDeficitShots(
       { beats: [{ id: 'B1', targetChars: 2500 }, { id: 'B2', targetChars: 2500 }] },
-      { beats: [{ id: 'B1', chars: 2360 }, { id: 'B2', chars: 2375 }], countTotal: 5400 }
+      { beats: [{ id: 'B1', chars: 2360 }, { id: 'B2', chars: 2375 }], countTotal: 5400 },
+      5000
     ),
     []
   );
@@ -1457,7 +1469,8 @@ test('A5 全章不足 5000 时按缺口挑扩写拍，单拍刚好达标也要�
     segmentWriter
       .findChapterDeficitShots(
         { beats: [{ id: 'B1', targetChars: 2500 }, { id: 'B2', targetChars: 2500 }] },
-        { beats: [{ id: 'B1', chars: 2360 }, { id: 'B2', chars: 2375 }], countTotal: 4735 }
+        { beats: [{ id: 'B1', chars: 2360 }, { id: 'B2', chars: 2375 }], countTotal: 4735 },
+        5000
       )
       .length > 0
   );

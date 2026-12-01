@@ -716,9 +716,10 @@ test('篇幅配比：按 function 给出目标字数，wordShares 输出实值�
     result.plan.beats.map((b) => b.wordShare),
     [9, 25.2, 16.2, 24.6, 18.4, 6.7]
   );
+  // targetChars 是纯汉字：范文实测纯汉字 4433（countWords 5047）。
   assert.deepStrictEqual(
     result.plan.beats.map((b) => b.targetChars),
-    [450, 1260, 810, 1230, 920, 335]
+    [399, 1117, 718, 1091, 816, 297]
   );
 
   // 按计划段数写等长段落，实际份额应落在目标 ±5pp 内。
@@ -1258,10 +1259,10 @@ test('大纲提示词：要求 4–8 拍与每拍目标/阻碍/转折/代价', (
 });
 
 
-test('大纲模式：段数按目标字数 ÷ 范文段均 112 反推', () => {
-  // 这是 HP14 验收里「计划 26 段、正文 6328 字」的回归：
-  // 份额 26.9/23.1/30.8/19.2 对应 1345/1155/1540/960 字，
-  // 按 112 字/段应是 12/10/14/9；单拍上限 12 把第三拍压到 12，共 43 段。
+test('大纲模式：段数按目标纯汉字 ÷ 范文纯汉字段均 98.5 反推', () => {
+  // 这是 HP14 验收里「计划 26 段、正文 6328 字」的回归。
+  // 份额按范文纯汉字 4433 折算，段数按 4433/45≈98.5 字/段反推；
+  // 单拍上限 12 把第三拍压到 12，共 43 段。
   const plan = makePlan();
   const shares = [26.9, 23.1, 30.8, 19.2];
   plan.beats.forEach((beat, index) => {
@@ -1274,7 +1275,7 @@ test('大纲模式：段数按目标字数 ÷ 范文段均 112 反推', () => {
   assert.strictEqual(result.ok, true, (result.errors || []).join('；'));
   assert.deepStrictEqual(
     result.plan.beats.map((beat) => beat.targetChars),
-    [1345, 1155, 1540, 960]
+    [1192, 1024, 1365, 851]
   );
   assert.deepStrictEqual(
     result.plan.beats.map((beat) => beat.paragraphs),

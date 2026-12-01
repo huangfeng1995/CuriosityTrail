@@ -22,12 +22,21 @@ const MAX_BEATS_PER_GROUP = 3;
 /**
  * 全章目标字数与每段目标。
  *
- * 全章只保留一个软体量：约 5000 字（4800–5600 都算长章量级）。
- * 段落长度不设锚点，随叙事节奏长短交替；组目标只是"这一组大概写多少"，
- * 不再反推每段均值——那个锚点会把模型一路带往上限。
- * 注意 countWords 含标点，字数口径必须写明「含标点」。
+ * 单位必须分开，混用会系统性写长：
+ *   - 范文实测（docs/superpowers/baseline/measure.py）：5047 个 countWords
+ *     （含标点），其中纯汉字 4433 个。
+ *   - 拍目标 targetChars 是「纯汉字」，所以用 4433；
+ *   - 全章下限、扩写闸门按作者在编辑器里看到的字数，所以用 5047。
+ *
+ * 旧实现只有 5000 一个数，既当纯汉字目标又当 countWords 地板：
+ * 交付稳定落在 5700 字上下（比范文长 13%），人名/对白/段落的密度分母
+ * 也跟着变大，指标看起来处处偏低。这里按实测值拆成两个常量，不改任何
+ * 验收阈值。
  */
-const TARGET_CHAPTER_CHARS = 5000;
+const SAMPLE_CHAPTER_WORDS = 5047;
+const SAMPLE_CHAPTER_CJK = 4433;
+const TARGET_CHAPTER_CHARS = SAMPLE_CHAPTER_WORDS;
+const TARGET_CHAPTER_CJK = SAMPLE_CHAPTER_CJK;
 
 /** 安全上限：只防跑飞（7000 以上），正常写作不会触发截断。 */
 const MAX_CHAPTER_CHARS = 7000;
@@ -593,7 +602,8 @@ function planSegments(plan) {
     0
   );
   // 组目标只按"这一组占全章计划段数的比例"分预算，不再反推每段均值。
-  const charsPerPlannedParagraph = TARGET_CHAPTER_CHARS / Math.max(1, plannedParagraphs);
+  // 用纯汉字目标（4433）分配，因为 targetChars 的口径是纯汉字。
+  const charsPerPlannedParagraph = TARGET_CHAPTER_CJK / Math.max(1, plannedParagraphs);
 
   const groups = [];
   let cursor = 0;
@@ -644,7 +654,7 @@ function beatTargetChars(beat) {
   if (Number.isFinite(explicit) && explicit > 0) return Math.round(explicit);
   const share = Number(beat && beat.wordShare);
   if (Number.isFinite(share) && share > 0) {
-    return Math.round((share / 100) * TARGET_CHAPTER_CHARS);
+    return Math.round((share / 100) * TARGET_CHAPTER_CJK);
   }
   return 0;
 }
@@ -763,7 +773,7 @@ function groupQuotaBlock(beats) {
     .filter((beat) => beat && beat.id)
     .map((beat) => {
       const share = Number(beat.wordShare);
-      const target = Number(beat.targetChars) || (share ? Math.round(share * 50) : 0);
+      const target = Number(beat.targetChars) || (share ? Math.round((share / 100) * TARGET_CHAPTER_CJK) : 0);
       const paras = Number(beat.paragraphs) || 0;
       const low = target ? Math.round(target * 0.85) : 0;
       const range = paras ? `段数 ${Math.max(1, paras - 2)}–${paras + 2} 段` : '按计划段数';
@@ -4040,6 +4050,7 @@ function segmentBadge(degraded, exhaustedBy = '') {
 module.exports = {
   MAX_BEATS_PER_GROUP,
   TARGET_CHAPTER_CHARS,
+  TARGET_CHAPTER_CJK,
   MAX_CHAPTER_CHARS,
   MAX_SEGMENT_CALLS,
   SEGMENT_CALL_BUDGET,
