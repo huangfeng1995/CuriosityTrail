@@ -1376,6 +1376,12 @@ router.post('/chat', async (req, res) => {
         if (planOut.plan) {
           beatPlan = planOut.plan;
           const planNotes = [];
+          // 大纲模式下把 brief 的核心 loss 固定到 B1，避免第 1 组被写成
+          // 上山准备/收猎物/政治议论，核心选择却没有落点。
+          if (planMode === 'outline' && brief) {
+            const forced = planBrief.forceOpeningLoss(beatPlan, brief);
+            if (forced) planNotes.push(`opening_loss_forced:${forced.id}`);
+          }
           if (!reusedPlan && beatPlan.salvaged) {
             // R4：结构校验失败时按「最接近合法」的版本交付，但必须记账缺什么。
             planNotes.push(

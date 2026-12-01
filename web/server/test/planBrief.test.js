@@ -17,6 +17,7 @@ const {
   validatePlanBrief,
   formatPlanBrief,
   briefCoverage,
+  forceOpeningLoss,
   withholdDegradedNote,
   briefMissingNotice,
   briefWriterBlock,
@@ -1653,4 +1654,62 @@ test('缺拍提示说明缺哪类拍与影响，没有缺项时为空', () => {
   assert.match(notice, /影响：.*施压方.*；.*代价没有落到具体损失/);
   assert.match(notice, /忽略继续/);
   assert.strictEqual(briefMissingNotice([]), '');
+});
+
+test('forceOpeningLoss：把 slot=opening 的 loss 写成 B1 目标，旧目标降为前置信息', () => {
+  const plan = {
+    beats: [
+      {
+        id: 'B1',
+        type: '行动',
+        goal: '杨平与司马懿上山收猎物',
+        obstacle: '日头偏西，城门将闭',
+        cost: '空手而归',
+        infoGain: '山道上只有旧蹄印',
+        entities: [],
+      },
+      {
+        id: 'B2',
+        type: '转折',
+        goal: '发现母鹿',
+        obstacle: '母鹿带着崽',
+        cost: '错失射猎时机',
+        infoGain: '母鹿钻进栎树林',
+        entities: [],
+      },
+    ],
+  };
+  const brief = {
+    items: [
+      { id: 'L2', kind: 'loss', text: '交出犀角弓', keywords: ['犀角弓'], slot: 'farewell' },
+      {
+        id: 'L1',
+        kind: 'loss',
+        text: '杨平在山中放走母鹿，收弓不射',
+        keywords: ['母鹿', '放走'],
+        slot: 'opening',
+      },
+    ],
+  };
+
+  const forced = forceOpeningLoss(plan, brief);
+  assert.deepStrictEqual(forced, { id: 'B1', text: '杨平在山中放走母鹿，收弓不射' });
+  assert.match(plan.beats[0].goal, /本章核心选择：杨平在山中放走母鹿，收弓不射/);
+  assert.match(plan.beats[0].infoGain, /前置：杨平与司马懿上山收猎物/);
+  assert.ok(plan.beats[0].entities.includes('母鹿'), '关键词要进本拍实体，供实体接地复用');
+
+  const coverage = briefCoverage(brief, plan);
+  assert.ok(coverage.covered.includes('L1'), '核心 loss 必须被判覆盖');
+  assert.ok(!coverage.missing.some((item) => item.id === 'L1'));
+
+  // 幂等：再跑一次不重复追加。
+  const goalBefore = plan.beats[0].goal;
+  assert.strictEqual(forceOpeningLoss(plan, brief), null);
+  assert.strictEqual(plan.beats[0].goal, goalBefore);
+});
+
+test('forceOpeningLoss：没有 loss 时不动 B1', () => {
+  const plan = { beats: [{ id: 'B1', goal: '赶路', obstacle: '天黑', cost: '露宿', infoGain: '', entities: [] }] };
+  assert.strictEqual(forceOpeningLoss(plan, { items: [{ id: 'E1', kind: 'evidence', text: '符传形制' }] }), null);
+  assert.strictEqual(plan.beats[0].goal, '赶路');
 });

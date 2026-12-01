@@ -131,6 +131,8 @@ const BRIEF_PROMPT = `你是章节分场 brief 规划器。只输出一个 JSON 
 "invariants":[{"key":"age|hometown|fosterStartAge|fosterYears|keyItemOwner","value":"正文里该怎么说，如十八岁/河内获嘉/十一年","numeric":18,"unit":"岁|年","keywords":["正文里能逐字命中的定位词"],"source":"人物卡|设定|素材|背景事实","inferred":false}]}
 六类含义：
 - loss：不可逆损失/交出物/说出口的话/做出的决定。必须具体到物，如「交出犀角弓」。
+  如果是本章第一场戏里主角做出的核心选择/损失（例如放走猎物、当场拒绝、交出关键物），
+  slot 必须写 opening；系统会把它固定到 B1，写手不得用上山准备/收猎物/议论代替开场。
 - mustPresent：关键人物必须到场，尤其长辈、托付人、见证人。写清是谁、来做什么。
   只有「把主角托付给他人、或养父/师父等长辈在告别时交付」的场景，才加 "handover":true，
   表示此人必须当场交付一句可引用的话或一件物；人物只是到场、只是接走主角，不要加。
@@ -794,6 +796,50 @@ function withholdSceneBeats(item, beats) {
   }
   const terms = Array.from(seen.entries()).find(([, info]) => info.len === best);
   return { beats: Array.from(beatSet).map((index) => list[index]), term: terms ? terms[0] : '' };
+}
+
+/**
+ * 把本章的核心损失/选择固定到 B1。
+ *
+ * 实测发现：写手会把第 1 组写成「上山准备 / 收猎物 / 政治议论」，
+ * 而 brief 里的 loss 项（例：放走母鹿）在节拍表里根本没有落点。
+ * 这不是写手不听话，是 B1 的目标本身不含核心选择。
+ *
+ * 这里不新增调用，也不重排全部节拍：取第一条 loss（优先 slot=opening），
+ * 直接写成 B1.goal，并把旧目标降为 B1 的前置信息。这样：
+ *   - brief 覆盖能命中，不再触发无效重排；
+ *   - 写手拿到的 B1 就是核心选择，不需要自己在准备/议论里挑开场。
+ *
+ * @param {Object} plan 已校验的节拍表（会被原地修改）
+ * @param {Object} brief 分场 brief
+ * @returns {{id: string, text: string}|null}
+ */
+function forceOpeningLoss(plan, brief) {
+  const beats = plan && Array.isArray(plan.beats) ? plan.beats : [];
+  const items = (brief && Array.isArray(brief.items) ? brief.items : []).filter(
+    (item) => item && item.kind === 'loss' && text(item.text)
+  );
+  if (!beats.length || !items.length) return null;
+
+  const core = items.find((item) => item.slot === 'opening') || items[0];
+  const goal = text(core.text);
+  const b1 = beats[0];
+  if (!b1 || b1.coreChoice === goal) return null;
+
+  const previousGoal = text(b1.goal);
+  b1.coreChoice = goal;
+  b1.goal = `本章核心选择：${goal}`;
+  // 旧目标（上山/赶路）不能丢，降为这一拍的前置信息，由写手压进动作里。
+  if (previousGoal && !previousGoal.includes(goal)) {
+    const info = text(b1.infoGain);
+    b1.infoGain = info ? `前置：${previousGoal}；${info}` : `前置：${previousGoal}`;
+  }
+  // 让后续的实体/关键词覆盖能命中这一拍。
+  const terms = [goal, ...(Array.isArray(core.keywords) ? core.keywords : [])]
+    .map((term) => text(term))
+    .filter(Boolean);
+  b1.entities = Array.from(new Set([...(Array.isArray(b1.entities) ? b1.entities : []), ...terms]));
+  return { id: b1.id, text: goal };
 }
 
 function briefCoverage(brief, plan) {
@@ -2053,6 +2099,7 @@ module.exports = {
   briefCoverage,
   withholdDegradedNote,
   briefMissingNotice,
+  forceOpeningLoss,
   openingOpponentCoverage,
   openingBeat,
   briefWriterBlock,
