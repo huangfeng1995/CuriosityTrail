@@ -2766,3 +2766,42 @@ test('形态缺口描述写清实际值、阈值与差多少', () => {
   assert.match(detail, /对白占比 12\.9%（下限 14\.4%，差 1\.5pp，约 380 字引语）/);
   assert.match(detail, /比喻密度 2\.56 处\/千字（上限 2\.1，多 0\.46）/);
 });
+
+test('开头契约只出现在第 1 组，后组不重复要求重写开头', () => {
+  const plan = makePlan(6);
+  const groups = segmentWriter.planSegments(plan);
+  const first = segmentWriter.buildSegmentInstruction({ plan, group: groups[0], groups });
+  assert.match(first, /开头契约（只对第 1 组）/);
+  assert.match(first, /第一段第一句必须是主角的具体动作/);
+  assert.match(first, /前 5 段内要完成一次选择/);
+  assert.match(first, /核心选择拍必须落在第 1 组/);
+  assert.match(first, /前 8 段最多一段个人背景/);
+
+  const second = segmentWriter.buildSegmentInstruction({ plan, group: groups[1], groups });
+  assert.doesNotMatch(second, /开头契约/);
+});
+
+test('第 1 组因形态重写时仍带开头契约，后续组不带', () => {
+  const plan = makePlan(4);
+  const groups = segmentWriter.planSegments(plan);
+  const base = {
+    plan,
+    groups,
+    tail: '',
+    nextHead: '',
+    brief: null,
+  };
+  const first = segmentWriter.buildBeatRewriteInstruction({
+    ...base,
+    group: groups[0],
+    problemIds: [groups[0].beatIds[0]],
+  });
+  assert.match(first, /开头契约（只对第 1 组）/);
+
+  const second = segmentWriter.buildBeatRewriteInstruction({
+    ...base,
+    group: groups[1],
+    problemIds: [groups[1].beatIds[0]],
+  });
+  assert.doesNotMatch(second, /开头契约/);
+});
