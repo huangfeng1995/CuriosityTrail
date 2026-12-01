@@ -13,7 +13,9 @@ import { ChevronRight, ChevronDown } from 'lucide-react';
  * 一次判错就摧毁对整套巡检能力的信任。
  */
 export default function ToolPanel({ trace = [] }) {
-  const [open, setOpen] = useState(false);
+  // 资料员问答默认展开：作者要能直接看到「问了什么、给了什么」，
+  // 而不是先看到一个折叠条再自己点开。其它工具仍保持收起。
+  const [open, setOpen] = useState(() => trace.some((t) => t.tool === 'researcher'));
 
   if (!trace.length) return null;
 

@@ -1951,4 +1951,6 @@ module.exports = {
   beatBadge,
   generateBeatPlan,
   checkBeatCoverage,
+  groundCorpus,
+  namedGrounded,
 };

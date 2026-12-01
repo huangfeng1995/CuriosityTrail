@@ -60,8 +60,13 @@ let db = new sqlite3.Database(config.dbPath);
  *              `DROP TABLE shape_repairs; PRAGMA user_version = 20;`
  *              再把服务端退回上一版。消息 payload 里多出的 shapeRepair
  *              字段旧前端会忽略，不影响正文。
+ * 版本 21 → 22：写手开写前向资料员取材（research_items）。只存通过实体接地
+ *              校验的专名及其出处，按作品复用；新表只增不改，老库建空表即可。
+ *              回滚方式：旧代码不读这张表，但会拒绝启动更高的 user_version，
+ *              需恢复升级前备份，或 `DROP TABLE research_items; PRAGMA user_version = 21;`
+ *              后再退回上一版。
  */
-const SCHEMA_VERSION = 21;
+const SCHEMA_VERSION = 22;
 
 /**
  * 版本号之前的老库遗留表。
@@ -760,6 +765,28 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_shape_repairs_active
   ON shape_repairs(chapter_id) WHERE status IN ('pending','running');
 CREATE INDEX IF NOT EXISTS idx_shape_repairs_message
   ON shape_repairs(message_id);
+
+-- 资料员取材：写手开写前要到的具名素材。
+--
+-- 只存通过实体接地校验的专名（人物卡/设定/素材/情节卡/大纲里逐字出现），
+-- 每条带出处与原文摘句。按 (user_id, work_id, name) 去重：
+-- 同一部作品里同一个专名只留一条，后续章节直接复用，不重复问资料员。
+CREATE TABLE IF NOT EXISTS research_items (
+  id          TEXT PRIMARY KEY,
+  user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  work_id     TEXT NOT NULL REFERENCES works(id) ON DELETE CASCADE,
+  chapter_id  TEXT NOT NULL DEFAULT '',
+  name        TEXT NOT NULL,
+  kind        TEXT NOT NULL,
+  source      TEXT NOT NULL DEFAULT '',
+  evidence    TEXT NOT NULL DEFAULT '',
+  use_for     TEXT NOT NULL DEFAULT '',
+  created_at  TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_research_items_unique
+  ON research_items(user_id, work_id, name);
+CREATE INDEX IF NOT EXISTS idx_research_items_chapter
+  ON research_items(chapter_id);
 
 `;
 

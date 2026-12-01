@@ -46,8 +46,10 @@ const {
   beatBadge,
   checkWordShares,
   DANGER_TYPE,
+  groundCorpus,
 } = require('../services/agent/beatPlan');
 const planBrief = require('../services/agent/planBrief');
+const researchPull = require('../services/agent/researchPull');
 const planStore = require('../services/agent/planStore');
 const backgroundFacts = require('../services/pipeline/backgroundFacts');
 const referenceAnchor = require('../services/agent/referenceAnchor');
@@ -63,6 +65,10 @@ const router = express.Router();
 
 /** 分场 brief 上限：只做清单，不写正文，30s 足够 */
 const BRIEF_TIMEOUT_MS = 30000;
+/** 资料员取材上限：只做对照与摘录，30s 足够；超时即跳过，不阻塞写作 */
+const RESEARCH_TIMEOUT_MS = 30000;
+/** 资料员取材开关：默认开。设为 off 可跑同代码的「无取材」对照。 */
+const RESEARCH_PULL_ENABLED = process.env.RESEARCH_PULL !== 'off';
 /** 规划步上限：超时即降级直写，不重试 */
 const PLAN_TIMEOUT_MS = 45000;
 /**
@@ -1122,6 +1128,10 @@ router.post('/chat', async (req, res) => {
     let reusedPlan = null;
     let brief = null;
     let briefCoverageResult = null;
+    // 写手 → 资料员：本章取到的具名素材与调用记账。
+    let research = null;
+    let researchCalls = 0;
+    let researchSkipReason = '';
     let backgroundFactRows = [];
     // 人物卡里的姓名/别名：分段起稿的前情账本要用它区分「在场人物」与道具。
     let planCharacterNames = [];
@@ -1326,6 +1336,128 @@ router.post('/chat', async (req, res) => {
           // brief 已经原样拼进规划提示词，里面的器物/动作就是规划器的给定输入。
           // 接地语料必须同步包含它，否则规划器照着 brief 写出的实体反而被判「无出处」。
           planGround.brief = brief;
+
+          // ---- 写手 → 资料员：开写前取材 ----
+          //
+          // 写手先问这一章缺哪些具名东西（配角、地名/官署、制度词、道具），
+          // 资料员只从已有材料里取，每条带出处；找不到就明说没有。
+          // 预算：每章最多 1 次资料员模型调用，请求由 brief 机械生成（不占调用）；
+          // 复用拍表、没有大纲、本章已取过素材都不再调用。
+          if (brief && brief.items.length && !roundSignal.aborted) {
+            const researchStartedAt = Date.now();
+            try {
+              const cached = await researchPull.loadCachedResearch({
+                userId: req.userId,
+                workId,
+                chapterId,
+              });
+              const gate = researchPull.researchGate({
+                planningEnabled: planningEnabled && RESEARCH_PULL_ENABLED,
+                reusedPlan: false,
+                planMode,
+                brief,
+                cachedForChapter: cached.forChapter,
+              });
+
+              if (!gate.run && gate.reason !== 'cached_chapter') {
+                researchSkipReason = gate.reason;
+              } else {
+                const request = researchPull.buildResearchRequest({
+                  brief,
+                  outline: planGround.outline,
+                  cached: cached.all,
+                });
+
+                let outcome = null;
+                let reason = '';
+                let usage = null;
+
+                if (gate.run) {
+                  researchCalls = 1;
+                  send({ type: 'tool_start', tool: 'researcher', label: '资料员：本章素材' });
+                  send({ type: 'agent_thinking', label: '资料员正在核对本章素材出处' });
+                  const reply = await researchPull.generateResearchReply({
+                    provider,
+                    systemPrompt: planContext.messages[0].content,
+                    request,
+                    options: {
+                      temperature: 0.3,
+                      model: role?.model && name === 'deepseek' ? role.model : undefined,
+                      thinking: 'disabled',
+                      signal: AbortSignal.any([
+                        roundSignal,
+                        AbortSignal.timeout(RESEARCH_TIMEOUT_MS),
+                      ]),
+                    },
+                  });
+                  reason = reply.reason || '';
+                  usage = reply.usage || null;
+                  if (reply.parsed) {
+                    outcome = researchPull.validateResearchReply(reply.parsed, {
+                      corpus: groundCorpus(planGround),
+                      cachedNames: cached.all.map((item) => item.name),
+                    });
+                  }
+                } else {
+                  // 同一章重跑：直接复用上次落库的条目，0 次模型调用。
+                  outcome = { items: cached.forChapter, rejected: [], missing: [] };
+                }
+
+                const freshItems = outcome ? outcome.items : [];
+                const freshNames = new Set(freshItems.map((item) => item.name));
+                research = {
+                  request,
+                  items: freshItems,
+                  // 往章取过、本章没重新列出的条目继续复用，避免每章重问同一批。
+                  reusable: gate.reason === 'cached_chapter'
+                    ? []
+                    : cached.all
+                        .filter((item) => !freshNames.has(item.name))
+                        .slice(0, 8),
+                  missing: outcome ? outcome.missing : [],
+                  rejected: outcome ? outcome.rejected : [],
+                  calls: researchCalls,
+                  cached: gate.reason === 'cached_chapter',
+                  reason: outcome ? reason : (reason || 'no_result'),
+                  durationMs: Date.now() - researchStartedAt,
+                  usage,
+                };
+
+                // 本章重跑直接命中的缓存已经在库里，不再重复写。
+                if (outcome && outcome.items.length && !research.cached) {
+                  research.saved = await researchPull.persistResearchItems({
+                    userId: req.userId,
+                    workId,
+                    chapterId,
+                    items: outcome.items,
+                  });
+                }
+                // 新取到的与往章可复用的都交给规划器/写手；
+                // 只有「没有」没有可用名字时不必占提示词。
+                if (research.items.length || research.reusable.length) {
+                  const block = researchPull.researchWriterBlock(research);
+                  if (block) briefSystemPrompt += `\n\n---\n\n${block}`;
+                }
+
+                research.toolEntry = researchPull.researchToolEntry(research);
+                if (research.toolEntry) send({ type: 'tool_done', ...research.toolEntry });
+
+                console.log(
+                  JSON.stringify({
+                    event: 'ai_research',
+                    traceId,
+                    userId: req.userId,
+                    role: roleKey,
+                    chapterId,
+                    ...researchPull.researchSummary(research),
+                  })
+                );
+              }
+            } catch (err) {
+              console.error('[ai] 资料员取材失败，按已有材料写作:', err.message);
+              researchSkipReason = 'error';
+            }
+          }
 
           console.log(
             JSON.stringify({
@@ -1623,6 +1755,19 @@ router.post('/chat', async (req, res) => {
           planDegraded = planOut.reason || 'failed';
         }
 
+        // 资料员取到的素材也交给写手：放在节拍表与 brief 之后，
+        // 写手先知道「必须发生什么」，再知道「有哪些有出处的名字可用」。
+        if (research) {
+          const researchText = researchPull.researchWriterBlock(research);
+          if (researchText) chatMessages[0].content += `\n\n---\n\n${researchText}`;
+          // 取材失败要让复盘看得到；没有大纲/无 brief 属于正常跳过，不记降级。
+          if (research.reason && research.reason !== 'aborted') {
+            planDegraded = [planDegraded, `researcher:${research.reason}`]
+              .filter(Boolean)
+              .join('|');
+          }
+        }
+
         console.log(
           JSON.stringify({
             event: 'ai_plan',
@@ -1642,6 +1787,12 @@ router.post('/chat', async (req, res) => {
             plotCards: plotCardRows.length,
             pipeline: pipelineEnabled,
             reused: Boolean(reusedPlan),
+            researchCalls,
+            researchBudget: researchPull.MAX_CALLS_PER_CHAPTER,
+            researchItems: research ? research.items.length : 0,
+            researchRejected: research ? research.rejected.length : 0,
+            researchMissing: research ? research.missing.length : 0,
+            researchSkip: research ? research.reason : researchSkipReason,
             previousMainType,
             dangerBeats: beatPlan
               ? beatPlan.beats.filter((beat) => beat.type === DANGER_TYPE).map((beat) => beat.id)
@@ -3716,6 +3867,38 @@ router.post('/chat', async (req, res) => {
       }
     }
 
+    // 资料员取材结果随消息落库：
+    //   - payload.skills 里放过程条，重载对话仍能看到「问了什么、给了什么」；
+    //   - payload.research 留结构化复盘（调用数、耗时、拒绝项）。
+    // 放在最后一次重写之后，避免中途替换 payload 时把这块冲掉。
+    if (research) {
+      payload.research = {
+        calls: research.calls,
+        cached: Boolean(research.cached),
+        reason: research.reason || '',
+        durationMs: research.durationMs || 0,
+        saved: research.saved || 0,
+        items: research.items.map((item) => ({
+          name: item.name,
+          kind: item.kind,
+          source: item.source,
+          evidence: item.evidence,
+          useFor: item.useFor,
+        })),
+        reusable: (research.reusable || []).map((item) => ({
+          name: item.name,
+          kind: item.kind,
+          source: item.source,
+        })),
+        missing: research.missing,
+        rejected: research.rejected,
+      };
+      const entry = research.toolEntry || researchPull.researchToolEntry(research);
+      if (entry) {
+        payload.skills = Array.isArray(payload.skills) ? [...payload.skills, entry] : [entry];
+      }
+    }
+
     await run(
       `INSERT INTO messages (id, conversation_id, role, content, role_key, action, payload, citations, created_at, status)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'complete')`,
@@ -3773,6 +3956,8 @@ router.post('/chat', async (req, res) => {
       planDegraded: payload.planDegraded || '',
       planBrief: payload.planBrief || null,
       beatPlan: payload.beatPlan || null,
+      // 资料员取材：调用数、耗时、可用项与拒绝项（前端可只用于复盘）。
+      research: payload.research || null,
       wordShares: payload.wordShares || null,
       briefCoverage: payload.briefCoverage || null,
       mustReveal: payload.mustReveal || null,
