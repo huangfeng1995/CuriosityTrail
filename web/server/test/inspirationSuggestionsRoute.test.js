@@ -34,7 +34,9 @@ test('GET /api/inspirations/suggestions/options 返回六维清单', async () =>
   assert.strictEqual(res.status, 200);
   const body = await res.json();
   assert.strictEqual(body.dimensions.length, 6);
-  assert.strictEqual(body.defaultCount, 2);
+  assert.strictEqual(body.defaultCount, 3);
+  assert.strictEqual(body.minCount, 1);
+  assert.strictEqual(body.maxCount, 5);
   assert.ok(body.dimensions.every((d) => d.key && d.label && d.description));
 });
 

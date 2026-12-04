@@ -18,12 +18,17 @@ const aiConfig = require('./aiConfig');
 const { resolveProvider } = require('./providers');
 const { parseModelJson } = require('./agent/parse');
 
-/** 单个维度最少/最多给几条 */
+/** 本次生成（所有维度合计）最少/最多给几条 */
 const MIN_COUNT = 1;
-const MAX_COUNT = 3;
-const DEFAULT_COUNT = 2;
-/** 综合模式一次最多给几个维度 */
+const MAX_COUNT = 5;
+const DEFAULT_COUNT = 3;
+/** 综合模式一次最多给几个维度，以及每个维度最多给几条 */
 const MAX_GROUPS = 3;
+const MAX_GROUP_PROMPTS_COMPREHENSIVE = 2;
+/** 中文连续二元组 Dice 相似度达到该值时视为同一建议换皮 */
+const PROMPT_SIMILARITY_DICE_THRESHOLD = 0.8;
+/** 5 条较长 JSON 也不能因 token 上限被截断 */
+const MAX_TOKENS = 2600;
 /** 单次生成超时。灵感不是关键路径，超时就放弃，让作者重试。 */
 const DEFAULT_TIMEOUT_MS = 25000;
 const MAX_EXCLUDE = 30;
@@ -101,21 +106,24 @@ const SYSTEM_PROMPT = `你是小说创作的方向设计师。作者不缺形容
 ## 六个固定维度
 ${DIMENSION_BLOCK}
 
-## 硬要求
-1. 每条提示必须绑定上下文里的具体人物、设定、情节卡或大纲细节，并在 anchor 字段写出所绑定实体的原名。
-2. 每条提示要包含一个可执行的动作或选择，以及它带来的不可逆后果。不要写「加强冲突」「多写细节」这类空话。
-3. 每条 30-260 字，2-4 句。只给方向，不写正文，不替作者决定结局。
-4. reason 用 20 字以内说明「为什么此刻可用」，要指向具体前情，不要复述提示。
+## 数量与选择
+- 本次总共最多 N 条，不是每个维度 N 条；N 由用户消息给出，所有 groups 的 prompts 合计不得超过 N。
+- 综合模式只选当前章节最相关的 1-3 个维度，不必凑满 3 个；每个维度最多 2 条，并给其他相关维度留额度。
+- 指定维度只输出该维度，可以使用本次剩余的全部额度。
+- 宁可少给，不要凑数。没有足够合格方向时可以只给 1 条或留空 groups，不要为了达到 N 输出弱条。
+
+## 质量硬要求
+1. 每条必须承接当前章节大纲、本章正文结尾、上一章结尾或未完成情节卡中的具体事实或关系；anchor 写所绑定实体的原名，reason 必须点明接的是哪一条具体前情，不能只写「推进剧情」「制造冲突」。
+2. 每条要写清一个改变当前局面的具体动作或选择，以及它的代价或后果。不要只把人物名套进通用写作建议，也不要写「加强冲突」「多写细节」这类空话。
+3. 同一批提示不得只是重复同一个冲突再换一层皮；彼此必须改变不同的关系、信息或行动局面。也不要与「已出现过的提示」近义重复。
+4. 每条 30-260 字，2-4 句。只给方向，不写正文，不替作者决定结局。
 5. 历史细节只能使用上下文给出的锚点或设定；没有依据就不要写具体史实。
-6. 不要与「已出现过的提示」重复。
-7. 严格输出 JSON，不要 markdown 代码块，不要任何额外文字。
+6. 严格输出 JSON，不要 markdown 代码块，不要任何额外文字。
 
 ## 输出格式
-{"groups":[{"dimension":"motivation","prompts":[{"text":"具体方向","anchor":"上下文里的实体原名","reason":"接哪条前情"}]}]}
+{"groups":[{"dimension":"motivation","prompts":[{"text":"具体方向","anchor":"上下文里的实体原名","reason":"接哪条具体前情"}]}]}
 
-- 综合模式：从六个维度里挑 3 个与当前章节最相关的，每个维度给指定条数。
-- 指定维度：只输出该维度，给指定条数。
-- 每个 prompt 的 anchor 必须是上下文里出现过的实体原名。`;
+每个 prompt 的 anchor 必须是上下文里出现过的实体原名。`;
 
 function clip(text, limit) {
   const value = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
@@ -127,10 +135,56 @@ function oneLine(text) {
   return String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
 }
 
+function normalizePromptText(text, limit = 80) {
+  const normalized = String(text || '').replace(
+    /[\s\u3000。，、；：！？,.!?;:'"“”‘’—…（）()【】\[\]《》<>·]/g,
+    ''
+  );
+  return limit > 0 ? normalized.slice(0, limit) : normalized;
+}
+
 function normalizeForCompare(text) {
-  return String(text || '')
-    .replace(/[\s\u3000。，、；：！？,.!?;:'"“”‘’—…（）()【】\[\]《》<>·]/g, '')
-    .slice(0, 80);
+  return normalizePromptText(text, 80);
+}
+
+/** 相似度比较使用全文，避免前 80 字相同、后半句换皮的漏判。 */
+function normalizeForSimilarity(text) {
+  return normalizePromptText(text, 0);
+}
+
+function promptBigrams(text) {
+  const normalized = normalizeForSimilarity(text);
+  if (!normalized) return new Set();
+  if (normalized.length === 1) return new Set([normalized]);
+  const bigrams = new Set();
+  for (let i = 0; i < normalized.length - 1; i += 1) {
+    bigrams.add(normalized.slice(i, i + 2));
+  }
+  return bigrams;
+}
+
+function diceFromBigrams(left, right) {
+  if (!left.size || !right.size) return 0;
+  let overlap = 0;
+  for (const gram of left) {
+    if (right.has(gram)) overlap += 1;
+  }
+  return (2 * overlap) / (left.size + right.size);
+}
+
+/** 中文连续二元组 Dice 系数；完全相同为 1，无交集为 0。 */
+function diceCoefficient(leftText, rightText) {
+  return diceFromBigrams(promptBigrams(leftText), promptBigrams(rightText));
+}
+
+function isSimilarPrompt(leftText, rightText) {
+  return diceCoefficient(leftText, rightText) >= PROMPT_SIMILARITY_DICE_THRESHOLD;
+}
+
+function isSimilarToAny(candidateBigrams, previousBigrams) {
+  return previousBigrams.some(
+    (existing) => diceFromBigrams(candidateBigrams, existing) >= PROMPT_SIMILARITY_DICE_THRESHOLD
+  );
 }
 
 function clampCount(value) {
@@ -384,15 +438,16 @@ async function buildContext({ work, chapter = null, userId = '' } = {}) {
   return { text: lines.join('\n'), knownAnchors };
 }
 
-function buildMessages({ contextText, dimension, count, dimensions, exclude }) {
+function buildMessages({ contextText, dimension, count, dimensions = [], exclude = [] }) {
+  const totalCount = clampCount(count);
   const dimensionText = dimension
     ? `指定维度：${dimension}｜${BY_KEY.get(dimension).label}`
-    : `综合模式：从可用维度中挑 ${MAX_GROUPS} 个与当前章节最相关的维度`;
+    : '综合模式：只选当前章节最相关的 1-3 个维度，不必凑满 3 个；每个维度最多 2 条';
   const enabledText = dimensions.length
     ? `可用维度：${dimensions.map((key) => `${key}｜${BY_KEY.get(key).label}`).join('；')}`
     : `可用维度：全部六个`;
   const excludeText = exclude.length
-    ? `## 已出现过的提示（不要重复）\n${exclude
+    ? `## 已出现过的提示（不要重复或近义换皮）\n${exclude
         .slice(0, MAX_EXCLUDE)
         .map((item, index) => `${index + 1}. ${clip(item, 160)}`)
         .join('\n')}`
@@ -404,7 +459,8 @@ function buildMessages({ contextText, dimension, count, dimensions, exclude }) {
     '## 本次生成',
     dimensionText,
     enabledText,
-    `每个维度 ${count} 条。`,
+    `本次总共最多 ${totalCount} 条，不是每个维度 ${totalCount} 条；所有 groups 的 prompts 合计不得超过 ${totalCount} 条。`,
+    '宁可少给，不要凑数；只保留真正承接当前前情、有具体动作与代价的合格方向。',
     excludeText,
     '只输出 JSON。',
   ]
@@ -456,26 +512,36 @@ function parseSuggestions(raw, options = {}) {
   if (!parsed || !Array.isArray(parsed.groups)) return [];
 
   const requested = normalizeDimension(dimension);
-  const allowed = new Set(dimensions.length ? dimensions : ALL_KEYS);
-  const maxCount = clampCount(count);
+  const normalizedDimensions = normalizeDimensions(dimensions);
+  const allowed = new Set(normalizedDimensions.length ? normalizedDimensions : ALL_KEYS);
+  const totalBudget = clampCount(count);
+  const excludedItems = (Array.isArray(exclude) ? exclude : []).filter(Boolean);
   const excluded = new Set(
-    (Array.isArray(exclude) ? exclude : [])
-      .map((item) => normalizeForCompare(item))
-      .filter(Boolean)
+    excludedItems.map((item) => normalizeForCompare(item)).filter(Boolean)
   );
+  // exclude 与已接受候选都参与二元组相似度比较，防止同义换皮。
+  const excludedBigrams = excludedItems.map(promptBigrams).filter((grams) => grams.size);
+  const acceptedBigrams = [];
   const strict = knownAnchors.length >= 4;
   const seen = new Set();
   const groups = [];
+  let remaining = totalBudget;
 
   for (const group of parsed.groups) {
+    if (remaining <= 0) break;
     if (!group || typeof group !== 'object') continue;
     const key = normalizeDimension(group.dimension);
     if (!key || !allowed.has(key)) continue;
     if (requested && key !== requested) continue;
     if (groups.some((g) => g.dimension === key)) continue;
 
+    // 综合模式每组最多 2 条，避免第一组占满全部额度；指定维度可用剩余总额度。
+    const groupBudget = requested
+      ? remaining
+      : Math.min(MAX_GROUP_PROMPTS_COMPREHENSIVE, remaining);
     const prompts = [];
     for (const item of Array.isArray(group.prompts) ? group.prompts : []) {
+      if (prompts.length >= groupBudget || remaining <= 0) break;
       if (!item || typeof item !== 'object') continue;
 
       const text = oneLine(item.text);
@@ -494,9 +560,14 @@ function parseSuggestions(raw, options = {}) {
       const normalized = normalizeForCompare(text);
       if (!normalized || excluded.has(normalized) || seen.has(normalized)) continue;
 
+      const candidateBigrams = promptBigrams(text);
+      if (isSimilarToAny(candidateBigrams, excludedBigrams)) continue;
+      if (isSimilarToAny(candidateBigrams, acceptedBigrams)) continue;
+
       seen.add(normalized);
+      acceptedBigrams.push(candidateBigrams);
       prompts.push({ id: crypto.randomUUID(), text, anchor, reason });
-      if (prompts.length >= maxCount) break;
+      remaining -= 1;
     }
 
     if (prompts.length) {
@@ -523,7 +594,7 @@ async function callWithTimeout(provider, messages, timeoutMs) {
         .chat({
           messages,
           temperature: 0.95,
-          maxTokens: 1800,
+          maxTokens: MAX_TOKENS,
           jsonOutput: true,
           // 与灵感师一致：思考模式会让 temperature 失效，把惊喜收敛掉。
           thinking: 'disabled',
@@ -619,8 +690,8 @@ async function suggest(params = {}) {
 
   const groups = parseSuggestions(result.content || '', {
     dimension: requested,
-    count,
-    exclude,
+    count: clampCount(count),
+    exclude: Array.isArray(exclude) ? exclude : [],
     dimensions: usable,
     knownAnchors: context.knownAnchors,
   });
@@ -654,11 +725,16 @@ module.exports = {
   parseSuggestions,
   listDimensions,
   clampCount,
+  diceCoefficient,
+  isSimilarPrompt,
   DIMENSIONS,
   DEFAULT_COUNT,
   MIN_COUNT,
   MAX_COUNT,
   MAX_GROUPS,
+  MAX_GROUP_PROMPTS_COMPREHENSIVE,
+  PROMPT_SIMILARITY_DICE_THRESHOLD,
   MIN_PROMPT_LENGTH,
   MAX_PROMPT_LENGTH,
+  MAX_TOKENS,
 };

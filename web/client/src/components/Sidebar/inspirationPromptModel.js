@@ -9,15 +9,22 @@ export const PREFS_KEY = 'ct:inspiration-prompt-prefs';
 export const PREFS_EVENT = 'ct:inspiration-prefs-changed';
 export const CACHE_PREFIX = 'ct:inspiration-prompts:';
 
+/** count 表示所有维度合计，而不是每个维度各给这么多条。 */
+export const MIN_PREFS_COUNT = 1;
+export const MAX_PREFS_COUNT = 5;
+export const DEFAULT_COUNT = 3;
+/** 旧版本缓存可能有 3 组 × 3 条，读取时只保留总计 5 条。 */
+export const MAX_CACHED_PROMPTS = 5;
+
 export const DEFAULT_PREFS = Object.freeze({
   enabled: true,
   // null 表示全部维度；设置页保存后会变成显式数组
   dimensions: null,
-  count: 2,
+  count: DEFAULT_COUNT,
   auto: true,
 });
 
-const VALID_COUNTS = new Set([1, 2, 3]);
+const VALID_COUNTS = new Set([1, 2, 3, 4, 5]);
 
 function resolveStorage(storage) {
   if (storage) return storage;
@@ -75,7 +82,30 @@ export function cacheKey(workId, chapterId) {
 }
 
 /**
- * 读最近一组候选。只做形状校验，不改内容。
+ * 按所有 group 的 prompts 总数截断，并移除空组。
+ * 返回新数组，不修改传入的缓存对象。
+ */
+export function capGroups(groups, limit = MAX_CACHED_PROMPTS) {
+  const numericLimit = Number(limit);
+  let remaining = Number.isFinite(numericLimit)
+    ? Math.max(0, Math.floor(numericLimit))
+    : MAX_CACHED_PROMPTS;
+  const capped = [];
+
+  for (const group of Array.isArray(groups) ? groups : []) {
+    if (remaining <= 0) break;
+    if (!group || typeof group !== 'object' || !Array.isArray(group.prompts)) continue;
+    const prompts = group.prompts.slice(0, remaining);
+    if (!prompts.length) continue;
+    capped.push({ ...group, prompts });
+    remaining -= prompts.length;
+  }
+
+  return capped;
+}
+
+/**
+ * 读最近一组候选。旧缓存的 6-9 条也会被截到总上限 5 条。
  */
 export function readCache(workId, chapterId, storage) {
   const store = resolveStorage(storage);
@@ -83,7 +113,7 @@ export function readCache(workId, chapterId, storage) {
   try {
     const parsed = JSON.parse(store.getItem(cacheKey(workId, chapterId)) || 'null');
     if (!parsed || !Array.isArray(parsed.groups)) return null;
-    return parsed;
+    return { ...parsed, groups: capGroups(parsed.groups) };
   } catch (e) {
     return null;
   }
@@ -97,6 +127,7 @@ export function writeCache(workId, chapterId, payload, storage) {
       cacheKey(workId, chapterId),
       JSON.stringify({
         ...payload,
+        groups: capGroups(payload?.groups),
         workId,
         chapterId: chapterId || '',
         savedAt: new Date().toISOString(),

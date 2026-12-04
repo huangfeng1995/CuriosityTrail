@@ -10,6 +10,7 @@ import api from '../../api/client';
 import useInspirationPromptPrefs from '../../hooks/useInspirationPromptPrefs';
 import { SETTING_CATEGORIES } from './SettingPanel';
 import {
+  capGroups,
   clipTitle,
   collectExclude,
   countPrompts,
@@ -91,12 +92,13 @@ export default function InspirationSuggestions({
         if (seq !== requestRef.current) return;
 
         const data = res.data || {};
-        if (!Array.isArray(data.groups) || data.groups.length === 0) {
+        const nextGroups = capGroups(data.groups, prefs.count);
+        if (nextGroups.length === 0) {
           setNotice(data.reason || '这次没有生成可用的方向，可以再试一次。');
           return;
         }
 
-        setGroups(data.groups);
+        setGroups(nextGroups);
         setActiveDimension(dimension);
         setGeneratedAt(data.generatedAt || new Date().toISOString());
         if (data.degraded) {
@@ -104,7 +106,7 @@ export default function InspirationSuggestions({
         }
         writeCache(workId, chapterId, {
           dimension,
-          groups: data.groups,
+          groups: nextGroups,
           generatedAt: data.generatedAt || '',
         });
       } catch (e) {

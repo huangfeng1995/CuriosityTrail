@@ -31,9 +31,20 @@ import HistorySettings from '../components/Pipeline/HistorySettings';
 import WorkInfoPanel from '../components/Sidebar/WorkInfoPanel';
 import ProgressPanel from '../components/Sidebar/ProgressPanel';
 import useInspirationPromptPrefs from '../hooks/useInspirationPromptPrefs';
-import { DEFAULT_PREFS } from '../components/Sidebar/inspirationPromptModel';
+import {
+  DEFAULT_PREFS,
+  MAX_PREFS_COUNT,
+  MIN_PREFS_COUNT,
+} from '../components/Sidebar/inspirationPromptModel';
 
 const { Text, Paragraph } = Typography;
+const PROMPT_COUNT_OPTIONS = Array.from(
+  { length: MAX_PREFS_COUNT - MIN_PREFS_COUNT + 1 },
+  (_, index) => {
+    const count = MIN_PREFS_COUNT + index;
+    return { value: count, label: `${count} 条` };
+  }
+);
 
 /**
  * 设置页。
@@ -658,19 +669,18 @@ function InspirationPromptConfig() {
         </div>
 
         <div>
-          <Text strong>每个维度给几条</Text>
+          <Text strong>每次最多给几条</Text>
           <div style={{ marginTop: 8 }}>
             <Select
               value={draft.count}
               onChange={(count) => setDraft((prev) => ({ ...prev, count }))}
               style={{ width: 120 }}
-              options={[
-                { value: 1, label: '1 条' },
-                { value: 2, label: '2 条' },
-                { value: 3, label: '3 条' },
-              ]}
+              options={PROMPT_COUNT_OPTIONS}
             />
           </div>
+          <Paragraph type="secondary" style={{ fontSize: 12, marginTop: 8, marginBottom: 0 }}>
+            是所有维度合计，宁可少而准。
+          </Paragraph>
         </div>
 
         <div>

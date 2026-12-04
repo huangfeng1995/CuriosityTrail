@@ -117,6 +117,19 @@ test.before(async () => {
 
 test.after(() => env.cleanup());
 
+test('clampCount：count 是本次总条数，默认 3、范围 1-5', () => {
+  assert.strictEqual(service.DEFAULT_COUNT, 3);
+  assert.strictEqual(service.MIN_COUNT, 1);
+  assert.strictEqual(service.MAX_COUNT, 5);
+  assert.strictEqual(service.clampCount(undefined), 3);
+  assert.strictEqual(service.clampCount('not-a-number'), 3);
+  assert.strictEqual(service.clampCount(0), 1);
+  assert.strictEqual(service.clampCount(1), 1);
+  assert.strictEqual(service.clampCount(5), 5);
+  assert.strictEqual(service.clampCount(6), 5);
+  assert.strictEqual(service.clampCount(99), 5);
+});
+
 test('六维清单稳定、键唯一、描述不为空', () => {
   const dimensions = service.listDimensions();
   assert.strictEqual(dimensions.length, 6);
@@ -265,6 +278,7 @@ test('suggest 成功时把上下文和维度要求交给模型', async () => {
     calls: [],
     async chat(payload) {
       this.calls.push(payload.messages);
+      this.lastPayload = payload;
       return {
         content: JSON.stringify({
           groups: [
@@ -298,10 +312,132 @@ test('suggest 成功时把上下文和维度要求交给模型', async () => {
   assert.strictEqual(result.groups.length, 1);
   assert.strictEqual(result.groups[0].dimension, 'conflict');
   assert.strictEqual(provider.calls.length, 1);
+  assert.strictEqual(provider.lastPayload.maxTokens, 2600);
+  assert.strictEqual(provider.lastPayload.maxTokens, service.MAX_TOKENS);
   const userMessage = provider.calls[0].find((m) => m.role === 'user').content;
   assert.match(userMessage, /林砚/);
   assert.match(userMessage, /conflict/);
-  assert.match(userMessage, /每个维度 1 条/);
+  assert.match(userMessage, /本次总共最多 1 条，不是每个维度 1 条/);
+});
+
+function makePrompt(text) {
+  return { text, anchor: '林砚', reason: '承接码头交接账册的具体前情' };
+}
+
+const TOTAL_BUDGET_TEXTS = [
+  '让林砚在码头把账册交给沈书白时，先要求对方当众说明父亲死因；沈书白若拒绝，就会失去唯一的退路。',
+  '让沈书白拿出通缉令的销毁条件，逼林砚在交出账册和保住父亲名誉之间当场选择，选错便再无退路。',
+  '让林砚发现铜钥匙能打开港务局档案室，但开门会触发警报；他必须决定是拿走证据还是保住沈书白的退路。',
+  '让沈书白撕掉林砚的船票，逼他在码头当众动手或低头；这一步会让两人的盟友关系彻底无法挽回。',
+  '让林砚用账册交换出城路线，却发现路线通向父亲旧案的证人；他必须在离开和回头查证之间作出取舍。',
+  '让铜钥匙在交接时落入旁人手中，林砚若追回就会暴露身份，不追回则可能丢掉父亲留下的最后证据。',
+];
+
+test('parseSuggestions 跨组共享总预算，综合模式每组最多 2 条', () => {
+  const raw = JSON.stringify({
+    groups: [
+      { dimension: 'conflict', prompts: TOTAL_BUDGET_TEXTS.slice(0, 3).map(makePrompt) },
+      { dimension: 'motivation', prompts: TOTAL_BUDGET_TEXTS.slice(3, 6).map(makePrompt) },
+      { dimension: 'suspense', prompts: TOTAL_BUDGET_TEXTS.slice(0, 3).map(makePrompt) },
+    ],
+  });
+
+  const groups = service.parseSuggestions(raw, {
+    count: 5,
+    knownAnchors: ['林砚', '沈书白', '铜钥匙', '账册'],
+  });
+
+  assert.strictEqual(groups.length, 3);
+  assert.deepStrictEqual(groups.map((g) => g.prompts.length), [2, 2, 1]);
+  assert.strictEqual(
+    groups.reduce((sum, group) => sum + group.prompts.length, 0),
+    5
+  );
+});
+
+test('parseSuggestions 指定维度可以用满总上限 5 条', () => {
+  const raw = JSON.stringify({
+    groups: [{ dimension: 'conflict', prompts: TOTAL_BUDGET_TEXTS.map(makePrompt) }],
+  });
+
+  const groups = service.parseSuggestions(raw, {
+    dimension: 'conflict',
+    count: 5,
+    knownAnchors: ['林砚', '沈书白', '铜钥匙', '账册'],
+  });
+
+  assert.strictEqual(groups.length, 1);
+  assert.strictEqual(groups[0].prompts.length, 5);
+});
+
+test('中文二元组 Dice 纯函数：相同为 1，阈值常量为 0.8', () => {
+  assert.strictEqual(service.PROMPT_SIMILARITY_DICE_THRESHOLD, 0.8);
+  assert.strictEqual(service.diceCoefficient('林砚在码头', '林砚在码头'), 1);
+  assert.ok(service.diceCoefficient('林砚在码头交出账册', '沈书白在码头撕掉船票') < 0.5);
+  assert.strictEqual(service.isSimilarPrompt('完全不同', '另一段文字'), false);
+  assert.strictEqual(service.isSimilarPrompt('', ''), false);
+});
+
+test('parseSuggestions 丢弃候选之间及候选与 exclude 的近似重复', () => {
+  const original =
+    '让林砚在码头把账册交给沈书白之前，先发现铜钥匙能打开档案室；他必须在父亲的名誉和活命之间选一个。';
+  const nearDuplicate =
+    '让林砚在码头把账册交给沈书白以前，先发现铜钥匙能打开档案室；他必须在父亲名誉和活命之间做出选择。';
+  const distinct =
+    '让沈书白当众撕掉林砚的船票，逼他在码头动手或低头去捡；周围人会因此重新站队，盟友关系无法挽回。';
+
+  const betweenCandidates = service.parseSuggestions(
+    JSON.stringify({
+      groups: [
+        {
+          dimension: 'conflict',
+          prompts: [makePrompt(original), makePrompt(nearDuplicate), makePrompt(distinct)],
+        },
+      ],
+    }),
+    {
+      dimension: 'conflict',
+      count: 5,
+      knownAnchors: ['林砚', '沈书白', '铜钥匙', '档案室'],
+    }
+  );
+  assert.strictEqual(betweenCandidates[0].prompts.length, 2);
+  assert.ok(betweenCandidates[0].prompts.some((p) => p.text === original));
+  assert.ok(!betweenCandidates[0].prompts.some((p) => p.text === nearDuplicate));
+
+  const againstExclude = service.parseSuggestions(
+    JSON.stringify({
+      groups: [{ dimension: 'conflict', prompts: [makePrompt(nearDuplicate)] }],
+    }),
+    {
+      dimension: 'conflict',
+      count: 5,
+      exclude: [original],
+      knownAnchors: ['林砚', '沈书白', '铜钥匙', '档案室'],
+    }
+  );
+  assert.deepStrictEqual(againstExclude, []);
+});
+
+test('buildMessages / system prompt 明确总条数、少而准和具体前情要求', () => {
+  const messages = service.buildMessages({
+    contextText: '## 当前章节\n林砚在码头。',
+    dimension: '',
+    count: 5,
+    dimensions: ['conflict', 'motivation', 'suspense'],
+    exclude: [],
+  });
+  const system = messages.find((m) => m.role === 'system').content;
+  const user = messages.find((m) => m.role === 'user').content;
+
+  assert.match(system, /本次总共最多 N 条，不是每个维度 N 条/);
+  assert.match(system, /1-3 个维度，不必凑满 3 个/);
+  assert.match(system, /宁可少给，不要凑数/);
+  assert.match(system, /本章正文结尾、上一章结尾或未完成情节卡中的具体事实或关系/);
+  assert.match(system, /代价或后果/);
+  assert.match(system, /不要只把人物名套进通用写作建议/);
+  assert.match(system, /同一个冲突再换一层皮/);
+  assert.match(user, /本次总共最多 5 条，不是每个维度 5 条/);
 });
 
 test('suggest 在 provider 报错或超时时返回 degraded，不抛异常', async () => {

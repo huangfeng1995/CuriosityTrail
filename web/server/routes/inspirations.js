@@ -97,6 +97,8 @@ router.get('/suggestions/options', (req, res) => {
   res.json({
     dimensions: inspirationPrompts.listDimensions(),
     defaultCount: inspirationPrompts.DEFAULT_COUNT,
+    minCount: inspirationPrompts.MIN_COUNT,
+    maxCount: inspirationPrompts.MAX_COUNT,
   });
 });
 

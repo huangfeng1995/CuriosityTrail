@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   DEFAULT_PREFS,
   cacheKey,
+  capGroups,
   clipTitle,
   collectExclude,
   countPrompts,
@@ -34,10 +35,14 @@ test('normalizePrefs: 脏数据退回默认值', () => {
   assert.deepEqual(normalizePrefs({ enabled: false, auto: false }), {
     enabled: false,
     dimensions: null,
-    count: 2,
+    count: 3,
     auto: false,
   });
-  assert.equal(normalizePrefs({ count: 99 }).count, 2);
+  assert.equal(normalizePrefs({ count: 99 }).count, 3);
+  assert.equal(normalizePrefs({ count: 0 }).count, 3);
+  assert.equal(normalizePrefs({ count: 6 }).count, 3);
+  assert.equal(normalizePrefs({ count: 4 }).count, 4);
+  assert.equal(normalizePrefs({ count: 5 }).count, 5);
   assert.equal(normalizePrefs({ count: 3 }).count, 3);
   assert.equal(normalizePrefs({ dimensions: [] }).dimensions, null);
   assert.deepEqual(normalizePrefs({ dimensions: ['conflict', 'conflict', ''] }).dimensions, [
@@ -75,6 +80,47 @@ test('readCache / writeCache: 按作品和章节分开，坏数据返回 null', 
 
   storage.setItem(cacheKey('work-1', 'chapter-1'), '{"groups":');
   assert.equal(readCache('work-1', 'chapter-1', storage), null);
+});
+
+test('capGroups: 旧缓存 3 组 9 条总计只保留 5 条并移除空组', () => {
+  const oldGroups = [
+    { dimension: 'conflict', label: '冲突升级', prompts: [1, 2, 3].map((n) => ({ id: `c${n}` })) },
+    { dimension: 'motivation', label: '动机与代价', prompts: [4, 5, 6].map((n) => ({ id: `m${n}` })) },
+    { dimension: 'image', label: '意象与画面', prompts: [7, 8, 9].map((n) => ({ id: `i${n}` })) },
+    { dimension: 'empty', label: '空组', prompts: [] },
+  ];
+
+  const capped = capGroups(oldGroups);
+  assert.deepEqual(capped.map((g) => [g.dimension, g.prompts.length]), [
+    ['conflict', 3],
+    ['motivation', 2],
+  ]);
+  assert.equal(countPrompts(capped), 5);
+  assert.equal(oldGroups[0].prompts.length, 3, '不修改原缓存');
+  assert.deepEqual(capGroups([{ prompts: [] }, null, {}]), []);
+  assert.equal(countPrompts(capGroups(oldGroups, 1)), 1);
+});
+
+test('readCache / writeCache: 接收和读取时都执行总上限截断', () => {
+  const storage = fakeStorage();
+  const groups = [
+    { dimension: 'conflict', prompts: Array.from({ length: 6 }, (_, i) => ({ id: `p${i}` })) },
+  ];
+  writeCache('work-cap', 'chapter-cap', { groups }, storage);
+  assert.equal(countPrompts(readCache('work-cap', 'chapter-cap', storage).groups), 5);
+
+  storage.setItem(
+    cacheKey('work-old', 'chapter-old'),
+    JSON.stringify({
+      groups: [
+        { prompts: [{ id: '1' }, { id: '2' }, { id: '3' }, { id: '4' }] },
+        { prompts: [{ id: '5' }, { id: '6' }] },
+      ],
+    })
+  );
+  const cached = readCache('work-old', 'chapter-old', storage);
+  assert.equal(countPrompts(cached.groups), 5);
+  assert.deepEqual(cached.groups.map((g) => g.prompts.length), [4, 1]);
 });
 
 test('collectExclude: 当前候选和已忽略项去重，保住原文本', () => {
