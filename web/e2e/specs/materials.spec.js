@@ -1,9 +1,9 @@
 'use strict';
 
-// 素材库：搜索、引用定位、focus 参数打开编辑弹窗。
+// 素材库：搜索、引用定位、focus 参数打开只读详情。
 
 const { test, expect } = require('@playwright/test');
-const { fixture } = require('../helpers');
+const { fixture, button } = require('../helpers');
 
 test.describe('素材库', () => {
   test('搜索素材能命中正文片段', async ({ page }) => {
@@ -30,9 +30,24 @@ test.describe('素材库', () => {
     await expect(page.locator('.ant-drawer mark').first()).toContainText(f.materialSnippet);
   });
 
-  test('focus 参数打开素材编辑弹窗', async ({ page }) => {
+  test('focus 参数打开素材只读详情，可切换到编辑', async ({ page }) => {
     const f = fixture();
+    const detailRes = await page.request.get(`/api/materials/${f.material.id}`);
+    expect(detailRes.ok()).toBe(true);
+    const material = await detailRes.json();
+
     await page.goto(`/materials?focus=${f.material.id}`);
-    await expect(page.locator('.ant-modal').last()).toBeVisible();
+
+    const modal = page.locator('.ant-modal-content').last();
+    await expect(modal).toBeVisible();
+    await expect(modal.getByText('素材详情', { exact: true })).toBeVisible();
+    await expect(modal.locator('form')).toHaveCount(0);
+    await expect(modal.locator('input, textarea')).toHaveCount(0);
+    await expect(modal.locator('.ct-material-detail-body')).toContainText(material.body);
+
+    await button(modal, '编辑').click();
+    const editor = page.locator('.ant-modal-content').last();
+    await expect(editor.getByText('编辑素材', { exact: true })).toBeVisible();
+    await expect(editor.locator('form')).toBeVisible();
   });
 });

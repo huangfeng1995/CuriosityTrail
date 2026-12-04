@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import {
   Button,
   Input,
@@ -15,6 +15,7 @@ import {
   Segmented,
   Select,
   Tag,
+  Descriptions,
 } from 'antd';
 import {
   PlusOutlined,
@@ -28,6 +29,7 @@ import {
   BulbOutlined,
   RollbackOutlined,
   CheckOutlined,
+  EyeOutlined,
 } from '@ant-design/icons';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import api from '../api/client';
@@ -66,6 +68,21 @@ function confidenceMeta(item) {
   return CONFIDENCE_META[item?.confidence] || CONFIDENCE_META.inferable;
 }
 
+const MATERIAL_STATUS_LABELS = {
+  active: '已确认',
+  pending: '待确认',
+  retracted: '已撤回',
+};
+
+function safeExternalUrl(value) {
+  try {
+    const url = new URL(String(value || ''));
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : '';
+  } catch (e) {
+    return '';
+  }
+}
+
 /**
  * 素材库。
  *
@@ -81,6 +98,10 @@ export default function Materials() {
   const [search, setSearch] = useState('');
   const [searching, setSearching] = useState(false);
   const [editing, setEditing] = useState(null);
+  const [viewing, setViewing] = useState(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const detailRequestRef = useRef(0);
+  const focusHandledRef = useRef('');
   const [filter, setFilter] = useState('all');
   const [selected, setSelected] = useState([]);
   const [form] = Form.useForm();
@@ -136,49 +157,97 @@ export default function Materials() {
     }
   }, [filter, load]);
 
-  // 列表接口不返回完整正文（一份 PDF 可能有几十万字），
-  // 编辑时按 id 取详情再填表。
-  const openEditor = async (item) => {
-    if (!item?.id) {
-      setEditing({});
+  const fillEditor = useCallback(
+    (material) => {
+      setEditing(material);
       form.setFieldsValue({
-        title: '',
-        body: '',
-        source: '手记',
-        sourceUrl: '',
-        tags: '',
-        provenance: '',
-        confidence: 'inferable',
+        title: material.title,
+        body: material.body,
+        source: material.source,
+        // 接口字段是 source_url，表单字段是 sourceUrl，不映射会丢链接
+        sourceUrl: material.source_url,
+        tags: material.tags,
+        provenance: material.provenance,
+        confidence: material.confidence,
       });
-      return;
-    }
+    },
+    [form]
+  );
+
+  // 列表接口不返回完整正文（一份 PDF 可能有几十万字），
+  // 查看和编辑都按 id 取详情；只读弹窗先展示，点编辑再复用这份数据。
+  const openViewer = useCallback(async (item) => {
+    if (!item?.id) return;
+    const requestId = detailRequestRef.current + 1;
+    detailRequestRef.current = requestId;
+    setViewing(item);
+    setDetailLoading(true);
     try {
       const res = await api.get(`/materials/${item.id}`);
-      setEditing(res.data);
-      form.setFieldsValue({
-        title: res.data.title,
-        body: res.data.body,
-        source: res.data.source,
-        // 接口字段是 source_url，表单字段是 sourceUrl，不映射会丢链接
-        sourceUrl: res.data.source_url,
-        tags: res.data.tags,
-        provenance: res.data.provenance,
-        confidence: res.data.confidence,
-      });
+      if (detailRequestRef.current === requestId) setViewing(res.data);
     } catch (e) {
-      message.error('素材详情加载失败');
+      if (detailRequestRef.current === requestId) {
+        setViewing(null);
+        message.error('素材详情加载失败');
+      }
+    } finally {
+      if (detailRequestRef.current === requestId) setDetailLoading(false);
     }
+  }, []);
+
+  const closeViewer = useCallback(() => {
+    detailRequestRef.current += 1;
+    setViewing(null);
+    setDetailLoading(false);
+  }, []);
+
+  const openEditor = useCallback(
+    async (item) => {
+      if (!item?.id) {
+        setEditing({});
+        form.setFieldsValue({
+          title: '',
+          body: '',
+          source: '手记',
+          sourceUrl: '',
+          tags: '',
+          provenance: '',
+          confidence: 'inferable',
+        });
+        return;
+      }
+      try {
+        const res = await api.get(`/materials/${item.id}`);
+        fillEditor(res.data);
+      } catch (e) {
+        message.error('素材详情加载失败');
+      }
+    },
+    [fillEditor, form]
+  );
+
+  const editViewing = () => {
+    if (!viewing?.id || detailLoading) return;
+    const material = viewing;
+    closeViewer();
+    fillEditor(material);
   };
 
-  // 从 AI 引用跳过来时，直接打开那条素材
+  // 从 AI 引用跳过来时打开只读详情；snippet 定位 Drawer 不受影响。
+  // focus 会在打开后清掉，记录已处理 id，避免列表刷新时重复弹窗。
   useEffect(() => {
-    if (!focusId) return;
+    if (!focusId) {
+      focusHandledRef.current = '';
+      return;
+    }
+    if (focusHandledRef.current === focusId) return;
     const target = items.find((i) => i.id === focusId);
     if (target) {
-      openEditor(target);
+      focusHandledRef.current = focusId;
+      openViewer(target);
       setParams({}, { replace: true });
     }
-  }, [focusId, items, setParams]);
+  }, [focusId, items, setParams, openViewer]);
 
   /**
    * 定位引用片段在原文中的位置。
@@ -372,6 +441,7 @@ export default function Materials() {
   };
 
   const list = hits || items;
+  const detailSourceUrl = safeExternalUrl(viewing?.source_url);
 
   /** 过滤只在列表模式生效；检索结果保持原样 */
   const visible = useMemo(() => {
@@ -584,7 +654,12 @@ export default function Materials() {
                   paddingLeft: 12,
                 }}
                 actions={[
-                  <EditOutlined key="edit" onClick={() => openEditor(item)} />,
+                  <span key="view" className="ct-material-action" title="查看">
+                    <EyeOutlined aria-label={`查看素材 ${item.title}`} onClick={() => openViewer(item)} />
+                  </span>,
+                  <span key="edit" className="ct-material-action" title="编辑">
+                    <EditOutlined aria-label={`编辑素材 ${item.title}`} onClick={() => openEditor(item)} />
+                  </span>,
                   item.status !== 'retracted' ? (
                     <Popconfirm
                       key="retract"
@@ -617,7 +692,13 @@ export default function Materials() {
                   }
                   title={
                     <span className="ct-material-title">
-                      {item.title}
+                      <button
+                        type="button"
+                        className="ct-material-open"
+                        onClick={() => openViewer(item)}
+                      >
+                        {item.title}
+                      </button>
                       <Tag
                         icon={meta.icon}
                         style={{
@@ -642,12 +723,23 @@ export default function Materials() {
                   }
                   description={
                     <div>
-                      {hits ? (
-                        // 检索模式：只展示命中片段
-                        <div className="ct-material-snippet">{item.snippet || '（正文为空）'}</div>
-                      ) : (
-                        <div className="ct-material-preview">{item.preview || '（无正文）'}</div>
-                      )}
+                      <button
+                        type="button"
+                        className="ct-material-body-open"
+                        onClick={() => openViewer(item)}
+                        aria-label={`查看素材正文 ${item.title}`}
+                      >
+                        {hits ? (
+                          // 检索模式：只展示命中片段
+                          <span className="ct-material-snippet">
+                            {item.snippet || '（正文为空）'}
+                          </span>
+                        ) : (
+                          <span className="ct-material-preview">
+                            {item.preview || '（无正文）'}
+                          </span>
+                        )}
+                      </button>
                       {item.provenance ? (
                         <div className="ct-material-meta">出处：{item.provenance}</div>
                       ) : null}
@@ -719,6 +811,78 @@ export default function Materials() {
           />
         )}
       </Drawer>
+
+      <Modal
+        open={Boolean(viewing)}
+        title="素材详情"
+        width={720}
+        onCancel={closeViewer}
+        footer={
+          <>
+            <Button onClick={closeViewer}>关闭</Button>
+            <Button
+              type="primary"
+              icon={<EditOutlined />}
+              loading={detailLoading}
+              disabled={!viewing?.id}
+              onClick={editViewing}
+            >
+              编辑
+            </Button>
+          </>
+        }
+      >
+        {viewing && (
+          <div className="ct-material-detail">
+            <h3 className="ct-material-detail-title">{viewing.title}</h3>
+            <Descriptions
+              size="small"
+              bordered
+              column={isMobile ? 1 : 2}
+              className="ct-material-detail-meta"
+            >
+              <Descriptions.Item label="置信档">
+                <Tag
+                  icon={confidenceMeta(viewing).icon}
+                  style={{
+                    color: confidenceMeta(viewing).color,
+                    borderColor: confidenceMeta(viewing).color,
+                    background: 'transparent',
+                  }}
+                >
+                  {confidenceMeta(viewing).label}
+                </Tag>
+              </Descriptions.Item>
+              <Descriptions.Item label="状态">
+                {MATERIAL_STATUS_LABELS[viewing.status] || viewing.status || '—'}
+              </Descriptions.Item>
+              <Descriptions.Item label="来源类型">{viewing.source || '—'}</Descriptions.Item>
+              <Descriptions.Item label="出处">{viewing.provenance || '—'}</Descriptions.Item>
+              <Descriptions.Item label="来源链接" span={isMobile ? 1 : 2}>
+                {detailSourceUrl ? (
+                  <a href={detailSourceUrl} target="_blank" rel="noreferrer">
+                    {viewing.source_url}
+                  </a>
+                ) : (
+                  viewing.source_url || '—'
+                )}
+              </Descriptions.Item>
+              <Descriptions.Item label="标签" span={isMobile ? 1 : 2}>
+                {viewing.tags || '—'}
+              </Descriptions.Item>
+              <Descriptions.Item label="字数 / 页数" span={isMobile ? 1 : 2}>
+                {viewing.char_count ?? viewing.body?.length ?? 0} 字
+                {viewing.page_count ? ` · ${viewing.page_count} 页` : ''}
+              </Descriptions.Item>
+            </Descriptions>
+            <Spin spinning={detailLoading}>
+              <div className="ct-material-detail-body" aria-label="素材完整正文">
+                {viewing.body || (detailLoading ? '正在加载完整正文…' : '（正文为空）')}
+              </div>
+            </Spin>
+          </div>
+        )}
+      </Modal>
 
       <Modal
         open={!!editing}
