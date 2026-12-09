@@ -2759,6 +2759,7 @@ body.ct-resizing * {
      空态全部引用它。以前各块各写 8/10/12/24，拖宽或对齐时左缘会错开。 */
   --ct-ai-pad: 12px;
 
+  position: relative;
   width: 100%;
   min-width: 0;
   box-sizing: border-box;
@@ -2773,6 +2774,39 @@ body.ct-resizing * {
   width: 100%;
   min-width: 0;
   box-sizing: border-box;
+}
+
+/* 历史对话的悬停把手：只占右栏左缘一小条，不新增整列。 */
+.ct-ai-history-rail {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 6;
+  width: 16px;
+  height: 42px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-left: 0;
+  border-radius: 0 7px 7px 0;
+  background: var(--bg-container);
+  color: var(--text-tertiary);
+  cursor: pointer;
+  opacity: 0.28;
+  transition:
+    opacity 0.16s ease,
+    color 0.16s ease,
+    background-color 0.16s ease;
+}
+.ct-ai-history-rail:hover,
+.ct-ai-history-rail:focus-visible {
+  opacity: 1;
+  color: var(--accent);
+  background: var(--accent-dim);
+  outline: none;
 }
 
 /* ---------- 角色标签 ---------- */
@@ -3196,6 +3230,58 @@ body.ct-resizing * {
   align-items: center;
   gap: 7px;
 }
+/* 桌面端浮层：从右栏左缘向左展开，盖在编辑区右缘上，
+   不参与 flex，所以正文宽度不变。 */
+.ct-history-flyout {
+  width: 290px;
+  max-height: min(70vh, 540px);
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-container);
+}
+.ct-history-flyout-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.ct-history-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px 4px;
+  color: var(--text-quaternary);
+  flex-shrink: 0;
+}
+.ct-history-search .ant-input-affix-wrapper,
+.ct-history-search .ant-input {
+  font-size: 12px;
+}
+.ct-history-flyout-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 10px 10px;
+}
+.ct-history-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ct-history-group-label {
+  padding: 6px 4px 2px;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: var(--text-quaternary);
+}
+.ct-history-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
 .ct-history-list {
   display: flex;
   flex-direction: column;
@@ -3233,6 +3319,7 @@ body.ct-resizing * {
   gap: 10px;
 }
 .ct-history-item-title {
+  min-width: 0;
   font-size: 13px;
   color: var(--text-primary);
   overflow: hidden;
