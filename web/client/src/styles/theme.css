@@ -906,6 +906,49 @@ body.ct-resizing * {
   margin-bottom: 10px;
 }
 
+/* 状态筛选：和「按章节 / 全部」分开，作者不用点开卡片也能只看已完成。 */
+.ct-plot-status-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 10px;
+}
+.ct-status-filter-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-family: inherit;
+  font-size: var(--fs-mini);
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    border-color 0.16s ease,
+    background-color 0.16s ease,
+    color 0.16s ease;
+}
+.ct-status-filter-btn:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+.ct-status-filter-btn.is-active {
+  border-color: var(--accent);
+  background: var(--accent-dim);
+  color: var(--accent);
+}
+.ct-status-filter-count {
+  color: var(--text-quaternary);
+  font-variant-numeric: tabular-nums;
+}
+.ct-status-filter-btn.is-active .ct-status-filter-count {
+  color: inherit;
+}
+
 /* 条目行：hover 才显出操作按钮，避免视觉噪音 */
 .ct-item {
   display: flex;
@@ -966,6 +1009,135 @@ body.ct-resizing * {
   white-space: pre-wrap;
 }
 
+/* 情节卡：状态常显，备注只露两行；完整内容在只读详情里看。 */
+.ct-plot-item .ct-item-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+.ct-plot-item .ct-item-main {
+  display: block;
+}
+.ct-plot-item .ct-item-title {
+  display: block;
+  line-height: 1.65;
+}
+.ct-plot-item .ct-item-tags {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 3px;
+}
+.ct-plot-item .ct-item-note {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+.ct-status-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  height: 20px;
+  padding: 0 7px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-family: inherit;
+  font-size: var(--fs-micro);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    border-color 0.16s ease,
+    background-color 0.16s ease,
+    color 0.16s ease;
+}
+.ct-status-pill:hover {
+  border-color: var(--accent);
+}
+.ct-status-pill.status-doing {
+  border-color: var(--cinnabar-glow);
+  background: var(--accent-dim);
+  color: var(--accent);
+}
+.ct-status-pill.status-done {
+  border-color: var(--bamboo);
+  background: var(--bamboo-dim);
+  color: var(--bamboo);
+}
+
+/* 情节卡只读详情：在面板内展开，不再用居中弹层。 */
+.ct-plot-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 2px 0 10px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-tertiary);
+  font-family: inherit;
+  font-size: var(--fs-mini);
+  line-height: 1.6;
+  cursor: pointer;
+}
+.ct-plot-back:hover {
+  color: var(--accent);
+}
+.ct-plot-detail-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ct-plot-detail-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.55;
+  color: var(--text-primary);
+  word-break: break-word;
+}
+.ct-plot-detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: var(--fs-mini);
+  color: var(--text-quaternary);
+}
+.ct-plot-detail-content {
+  margin-top: 10px;
+  padding: 10px;
+  border-radius: 7px;
+  background: var(--bg-sunken);
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.85;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.ct-plot-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.ct-plot-editor-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
 /* 行内操作按钮：图标按钮，统一 24×24，绝不相互重叠 */
 .ct-item-actions {
   display: flex;
@@ -1007,27 +1179,6 @@ body.ct-resizing * {
 }
 .ct-item-act.is-on {
   color: var(--bamboo);
-}
-
-/* 状态切换按钮：替代原来的彩色 Tag，宽度自适应不与相邻按钮重叠 */
-.ct-item-act.ct-status {
-  width: auto;
-  padding: 0 var(--btn-px-xs);
-  font-size: var(--btn-fs-xs);
-  line-height: 1;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--btn-r-xs);
-  color: var(--text-tertiary);
-}
-.ct-item-act.ct-status.status-doing {
-  border-color: var(--cinnabar-glow);
-  color: var(--accent);
-  background: var(--accent-dim);
-}
-.ct-item-act.ct-status.status-done {
-  border-color: var(--bamboo);
-  color: var(--bamboo);
-  background: var(--bamboo-dim);
 }
 
 /* ---------- 卡片出现位置 ---------- */
@@ -1098,12 +1249,22 @@ body.ct-resizing * {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* 分组小标题 */
+/* 分组小标题：标题在左，章节完成度在右，扫一眼知道还欠多少。 */
 .ct-group-label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
   font-size: 11px;
   color: var(--text-quaternary);
   padding: 8px 8px 3px;
   letter-spacing: 0.04em;
+}
+.ct-group-progress {
+  flex: 0 0 auto;
+  color: var(--text-quaternary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 /* 面板内的说明/空态文案 */
