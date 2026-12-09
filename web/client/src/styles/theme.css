@@ -2776,37 +2776,82 @@ body.ct-resizing * {
   box-sizing: border-box;
 }
 
-/* 历史对话的悬停把手：只占右栏左缘一小条，不新增整列。 */
+/* 历史对话的悬停把手：贴在右栏左缘，留出独立槽位，不压正文。 */
 .ct-ai-history-rail {
   position: absolute;
   left: 0;
   top: 50%;
   transform: translateY(-50%);
   z-index: 6;
-  width: 16px;
-  height: 42px;
+  width: 18px;
+  height: 66px;
   display: inline-flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 4px;
   padding: 0;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-left: 0;
-  border-radius: 0 7px 7px 0;
-  background: var(--bg-container);
-  color: var(--text-tertiary);
+  border-radius: 0 8px 8px 0;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  box-shadow: 3px 0 12px rgba(28, 25, 23, 0.12);
   cursor: pointer;
-  opacity: 0.28;
+  opacity: 0.92;
   transition:
     opacity 0.16s ease,
     color 0.16s ease,
-    background-color 0.16s ease;
+    background-color 0.16s ease,
+    border-color 0.16s ease;
+}
+.ct-ai-history-rail-label {
+  writing-mode: vertical-rl;
+  font-size: 10px;
+  line-height: 1;
+  letter-spacing: 0.12em;
+  color: var(--text-tertiary);
+  transition: color 0.16s ease;
 }
 .ct-ai-history-rail:hover,
 .ct-ai-history-rail:focus-visible {
   opacity: 1;
   color: var(--accent);
+  border-color: var(--accent);
   background: var(--accent-dim);
   outline: none;
+}
+.ct-ai-history-rail:hover .ct-ai-history-rail-label,
+.ct-ai-history-rail:focus-visible .ct-ai-history-rail-label {
+  color: var(--accent);
+}
+/* 历史对话在当前栏内展开：宽度与右栏一致，不压编辑区，
+   也不和正文之间留下一条错位的浮层。 */
+.ct-ai-history-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  min-width: 0;
+  background: var(--bg-container);
+  border-left: 1px solid var(--border-strong);
+  animation: ct-history-layer-in 0.16s ease both;
+}
+.ct-ai-history-layer .ct-history-flyout {
+  width: 100%;
+  max-height: none;
+  height: 100%;
+  background: var(--bg-container);
+}
+@keyframes ct-history-layer-in {
+  from {
+    opacity: 0;
+    transform: translateX(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
 }
 
 /* ---------- 角色标签 ---------- */
@@ -3251,6 +3296,11 @@ body.ct-resizing * {
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
 }
+.ct-history-flyout-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
 .ct-history-search {
   display: flex;
   align-items: center;
@@ -3360,7 +3410,7 @@ body.ct-resizing * {
   min-height: 0;
 }
 .ct-msgs {
-  padding: 14px var(--ct-ai-pad) 8px;
+  padding: 14px var(--ct-ai-pad) 8px 22px;
   display: flex;
   flex-direction: column;
   gap: 14px;

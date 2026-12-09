@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Drawer, Button, Input, Spin } from 'antd';
-import { History, Plus, Search } from 'lucide-react';
+import { History, Plus, Search, X } from 'lucide-react';
 import EmptyState from '../EmptyState';
 
 /**
@@ -174,9 +174,20 @@ export default function HistoryPanel({
             <History size={15} />
             历史对话
           </span>
-          <Button size="small" icon={<Plus size={13} />} onClick={onNew}>
-            新对话
-          </Button>
+          <div className="ct-history-flyout-actions">
+            <Button size="small" icon={<Plus size={13} />} onClick={onNew}>
+              新对话
+            </Button>
+            <Button
+              size="small"
+              type="text"
+              className="ct-icon-btn"
+              icon={<X size={14} />}
+              onClick={onClose}
+              title="关闭历史对话"
+              aria-label="关闭历史对话"
+            />
+          </div>
         </div>
         {search}
         <div className="ct-history-flyout-body">{list}</div>

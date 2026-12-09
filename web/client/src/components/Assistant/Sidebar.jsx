@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Input, Button, Spin, Dropdown, Popover, App as AntApp } from 'antd';
+import { Input, Button, Spin, Dropdown, App as AntApp } from 'antd';
 import { SendOutlined, ClearOutlined, LoadingOutlined } from '@ant-design/icons';
 import { History, MoreHorizontal } from 'lucide-react';
 import { useWorkspace } from '../../store/workspace';
@@ -65,6 +65,15 @@ export default function AssistantSidebar() {
   const [roles, setRoles] = useState([]);
   const [input, setInput] = useState('');
   const [historyOpen, setHistoryOpen] = useState(false);
+  const historyCloseTimerRef = useRef(null);
+  const openHistory = useCallback(() => {
+    clearTimeout(historyCloseTimerRef.current);
+    setHistoryOpen(true);
+  }, []);
+  const scheduleCloseHistory = useCallback(() => {
+    clearTimeout(historyCloseTimerRef.current);
+    historyCloseTimerRef.current = setTimeout(() => setHistoryOpen(false), 180);
+  }, []);
   const isNarrow = useIsNarrow();
   const [historyLoading, setHistoryLoading] = useState(false);
   const abortRef = useRef(null);
@@ -1476,7 +1485,13 @@ export default function AssistantSidebar() {
   };
 
   // 组件卸载时把收尾定时器清掉，避免卸载后 setState。
-  useEffect(() => () => clearTimeout(stopTimerRef.current), []);
+  useEffect(
+    () => () => {
+      clearTimeout(stopTimerRef.current);
+      clearTimeout(historyCloseTimerRef.current);
+    },
+    []
+  );
 
   // 排队提示条的文案与按钮：跨章时只提示归属，同章时给「发送」出口。
   const queueInfo = summarize(pendingQueue, chapter?.id);
@@ -1489,39 +1504,45 @@ export default function AssistantSidebar() {
 
   return (
     <div className="ct-ai">
-      {/* 桌面端：右栏左缘的历史浮层。鼠标靠近才出现，点开后从左侧浮出，
-          不改变三栏宽度，也不挤压正文。窄屏继续走下面的抽屉。 */}
+      {/* 桌面端：历史对话在同一栏内展开，和正文严格分层：
+          不向左盖住编辑区，也不改变三栏宽度。窄屏继续走下面的抽屉。 */}
       {!isNarrow && (
-        <Popover
-          open={historyOpen}
-          onOpenChange={setHistoryOpen}
-          trigger={['hover', 'click']}
-          placement="left"
-          mouseEnterDelay={0.15}
-          mouseLeaveDelay={0.2}
-          styles={{ body: { padding: 0 } }}
-          content={
-            <HistoryPanel
-              variant="flyout"
-              open={historyOpen}
-              onClose={() => setHistoryOpen(false)}
-              workId={work?.id}
-              currentId={conversationId}
-              busy={historyLoading}
-              onSelect={openHistoryConversation}
-              onNew={startNewConversation}
-            />
-          }
-        >
-          <button
-            type="button"
-            className="ct-ai-history-rail"
-            title="历史对话"
-            aria-label="打开历史对话"
-          >
-            <History size={14} />
-          </button>
-        </Popover>
+        <>
+          {!historyOpen && (
+            <button
+              type="button"
+              className="ct-ai-history-rail"
+              title="历史对话"
+              aria-label="打开历史对话"
+              aria-expanded={historyOpen}
+              onMouseEnter={openHistory}
+              onClick={openHistory}
+            >
+              <History size={15} />
+              <span className="ct-ai-history-rail-label">历史</span>
+            </button>
+          )}
+          {historyOpen && (
+            <div
+              className="ct-ai-history-layer"
+              role="dialog"
+              aria-label="历史对话"
+              onMouseEnter={openHistory}
+              onMouseLeave={scheduleCloseHistory}
+            >
+              <HistoryPanel
+                variant="flyout"
+                open={historyOpen}
+                onClose={() => setHistoryOpen(false)}
+                workId={work?.id}
+                currentId={conversationId}
+                busy={historyLoading}
+                onSelect={openHistoryConversation}
+                onNew={startNewConversation}
+              />
+            </div>
+          )}
+        </>
       )}
 
       <RoleTabs
