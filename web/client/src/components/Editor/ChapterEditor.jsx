@@ -155,6 +155,8 @@ export default function ChapterEditor() {
   // 同一块意见被反复点击时，key 不变但作者仍然期望「再滚一次」。
   // 用递增序号触发块内的定位副作用，不把滚动逻辑塞进事件回调里。
   const [findingFocusSeq, setFindingFocusSeq] = useState(0);
+  // 侧栏悬停只点亮对应句；和「点击定位」分开，避免鼠标一动正文就滚。
+  const [hoverFindingKey, setHoverFindingKey] = useState('');
   const [historyOpen, setHistoryOpen] = useState(false);
   // 侧栏选了某张人物卡 / 设定卡时，正文里命中的块整块标黄。
   // 纯视图状态：换章、关面板、换作品都靠事件清掉，不落库。
@@ -205,7 +207,7 @@ export default function ChapterEditor() {
     // 侧栏悬停只点亮正文对应句，不触发滚动。
     const onHighlightFinding = (e) => {
       const detail = e.detail || {};
-      if (detail.findingKey) setActiveFindingKey(detail.findingKey);
+      setHoverFindingKey(detail.findingKey || '');
     };
     window.addEventListener('ct:focus-block', onFocusBlock);
     window.addEventListener('ct:highlight-finding', onHighlightFinding);
@@ -1046,6 +1048,7 @@ export default function ChapterEditor() {
                 highlightWords={cardHighlight?.words || null}
                 findings={findingsByBlock.get(block.id) || []}
                 activeFindingKey={activeFindingKey}
+                highlightFindingKey={hoverFindingKey}
                 focusSeq={findingFocusSeq}
                 onFindingClick={focusFinding}
                 onFocus={() => setActiveBlockId(block.id)}

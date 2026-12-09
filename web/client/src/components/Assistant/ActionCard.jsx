@@ -395,6 +395,16 @@ export default function ActionCard({
                 )
             : undefined
         }
+        onMouseLeave={
+          located
+            ? () =>
+                window.dispatchEvent(
+                  new CustomEvent('ct:highlight-finding', {
+                    detail: { findingKey: '' },
+                  })
+                )
+            : undefined
+        }
         title={
           located
             ? isBlockLevel

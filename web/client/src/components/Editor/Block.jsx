@@ -122,6 +122,7 @@ export default function Block({
   highlightWords = null,
   findings = [],
   activeFindingKey = '',
+  highlightFindingKey = '',
   focusSeq = 0,
   onFindingClick,
   onChange,
@@ -139,10 +140,13 @@ export default function Block({
   // 当前激活的意见：只有「句级定位」才画段内高亮；
   // 原文对不上、退化成整段的，才整块标黄并在 UI 上写明。
   const activeFinding = findings.find((finding) => finding.key === activeFindingKey);
+  // 悬停只负责点亮，不参与下面的滚动 effect。
+  const hoverFinding = findings.find((finding) => finding.key === highlightFindingKey);
+  const displayFinding = hoverFinding || activeFinding;
   const activeRange =
-    activeFinding && activeFinding.precision === 'quote' ? activeFinding.range : null;
+    displayFinding && displayFinding.precision === 'quote' ? displayFinding.range : null;
   const ownsActiveFinding = Boolean(activeFinding);
-  const activeIsBlockLevel = ownsActiveFinding && !activeRange;
+  const activeIsBlockLevel = Boolean(displayFinding) && !activeRange;
 
   // 侧栏点意见后滚到那一句，而不是滚到块的中间。
   // 同一块很长时，滚块中心会让被引用的句子停在视口外。
@@ -466,7 +470,10 @@ export default function Block({
                     key={finding.key}
                     type="button"
                     className={`ct-block-finding-pop-item${
-                      finding.key === activeFindingKey ? ' is-active' : ''
+                      finding.key === activeFindingKey ||
+                      finding.key === highlightFindingKey
+                        ? ' is-active'
+                        : ''
                     }${finding.adopted ? ' is-adopted' : ''}`}
                     onClick={() => onFindingClick?.(finding)}
                   >
@@ -488,7 +495,11 @@ export default function Block({
             <button
               type="button"
               className={`ct-block-finding-trigger${
-                findings.some((finding) => finding.key === activeFindingKey)
+                findings.some(
+                  (finding) =>
+                    finding.key === activeFindingKey ||
+                    finding.key === highlightFindingKey
+                )
                   ? ' is-active'
                   : ''
               }${findings.every((finding) => finding.adopted) ? ' is-adopted' : ''}`}
