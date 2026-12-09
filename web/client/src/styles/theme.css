@@ -539,8 +539,9 @@ textarea {
 
 .ct-col-left {
   flex: 0 0 auto;
-  overflow-y: auto;
-  overflow-x: hidden;
+  /* 目录树和资料面板各自滚动；整列不再作为一条长滚动流，
+     否则作品/章节一多，四个面板页签会被推到视口下方。 */
+  overflow: hidden;
   background: var(--bg-sunken);
 }
 .ct-col-center {
@@ -708,7 +709,8 @@ body.ct-resizing * {
 .ct-left-inner {
   display: flex;
   flex-direction: column;
-  min-height: 100%;
+  height: 100%;
+  min-height: 0;
 }
 .ct-divider {
   height: 1px;
@@ -787,7 +789,7 @@ body.ct-resizing * {
 
 /* 面板内容区：切换时淡入，不硬切 */
 .ct-panel-body {
-  flex: 1;
+  flex: 1 1 auto;
   min-height: 0;
   padding: 4px 12px 20px;
   overflow-y: auto;
@@ -1176,6 +1178,12 @@ body.ct-resizing * {
 
 /* ---------- 作品 / 章节导航树 ---------- */
 .ct-tree {
+  /* 目录区只占上半屏，自己滚；页签与面板始终留在首屏。 */
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: min(40vh, 340px);
+  overflow-y: auto;
+  overflow-x: hidden;
   padding: 10px 8px;
 }
 .ct-tree-head {
@@ -1604,6 +1612,14 @@ body.ct-resizing * {
 
 .ct-drawer-left .ct-tree {
   flex: 0 0 auto;
+  max-height: none;
+  overflow: visible;
+}
+
+/* 抽屉里整条内容流自己滚，目录不再单独限高。 */
+.ct-drawer-left .ct-left-inner {
+  height: auto;
+  min-height: 0;
 }
 
 .ct-drawer-left .ct-panel-body {
