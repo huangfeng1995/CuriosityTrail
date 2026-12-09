@@ -8,23 +8,27 @@ import {
   DownloadOutlined,
   MoreOutlined,
   FileTextOutlined,
+  NodeIndexOutlined,
   DownOutlined,
 } from '@ant-design/icons';
 import { Maximize2, Minimize2 } from 'lucide-react';
 import { useWorkspace } from '../../store/workspace';
 import { useFocus } from '../../store/focus';
+import { useNavigate } from 'react-router-dom';
 import api from '../../api/client';
 import { createBlock, countChars } from './blocks';
 import { assessRewrite } from './writebackGuard';
 import { diffInline, renderDiff } from './inlineDiff';
 import { collectCriticFindings } from '../Assistant/findings';
 import { countBlockWords, formatWords } from '../../utils/wordCount';
+import { readinessBadge } from './materialsReadinessView';
 
 // 与 services/agent/planGrounding.js 的 MIN_OUTLINE_CHARS_FOR_PLAN 保持一致
 const MIN_OUTLINE_CHARS = 40;
 import Block from './Block';
 import BlockPalette from './BlockPalette';
 import BlockToolbar, { ACTIONS as INLINE_ACTIONS } from './BlockToolbar';
+import StoryChainPanel from './StoryChainPanel';
 import VersionHistoryPanel from './VersionHistoryPanel';
 import EmptyState from '../EmptyState';
 import { useIsNarrow } from '../../hooks/useMediaQuery';
@@ -96,11 +100,37 @@ export default function ChapterEditor() {
   // 大纲只走 chapters.outline 一个字段，与正文的防抖保存互不相干；
   // 草稿挂在本地，切章时按 chapter.id 重置，不会把上一章的大纲带过去。
   const [outlineOpen, setOutlineOpen] = useState(false);
+  // 事件链是偶尔查看/修改的结构信息，按「写作页保持简单」的要求收进弹窗，
+  // 入口放在章节头「⋯」菜单；侧栏的「改事件链」通过事件把它打开。
+  const [chainOpen, setChainOpen] = useState(false);
   const [outlineDraft, setOutlineDraft] = useState(() => chapter?.outline || '');
   const [outlineSaving, setOutlineSaving] = useState(false);
   const outlineSavingRef = useRef(false);
   // 异步保存回来时可能已经切章：用 ref 比较，切了就不回填输入框
   const outlineChapterRef = useRef(chapter?.id);
+  // 本章素材体检：只读，写作页只给一行徽标；缺什么去设置里看。
+  // 大纲决定谁出场，所以大纲落库后要重查一次。
+  const navigate = useNavigate();
+  const [readiness, setReadiness] = useState(null);
+
+  useEffect(() => {
+    let alive = true;
+    setReadiness(null);
+    if (!chapter?.id) return () => {};
+    api
+      .get(`/chapters/${chapter.id}/materials/readiness`)
+      .then((res) => {
+        if (alive) setReadiness(res.data || null);
+      })
+      .catch(() => {
+        if (alive) setReadiness(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [chapter?.id, chapter?.outline]);
+
+  const readinessLine = useMemo(() => readinessBadge(readiness), [readiness]);
 
   useEffect(() => {
     outlineChapterRef.current = chapter?.id;
@@ -650,6 +680,17 @@ export default function ChapterEditor() {
     if (saved !== null) message.success('大纲已保存');
   }, [commitOutline]);
 
+  // 侧栏「改事件链」发的是跨组件事件：只在当前章匹配时打开弹窗。
+  useEffect(() => {
+    const handler = (event) => {
+      if (!event?.detail?.open) return;
+      if (event.detail.chapterId && event.detail.chapterId !== chapter?.id) return;
+      setChainOpen(true);
+    };
+    window.addEventListener('ct:story-chain-changed', handler);
+    return () => window.removeEventListener('ct:story-chain-changed', handler);
+  }, [chapter?.id]);
+
   if (!chapter) {
     const hasChapters = (chapters || []).some((c) => c.work_id === work?.id);
     // 一本还没章节的书：第一屏就放一个能点的开始，不必去左栏找那行小字。
@@ -729,6 +770,12 @@ export default function ChapterEditor() {
               menu={{
                 items: [
                   {
+                    key: 'story-chain',
+                    icon: <NodeIndexOutlined />,
+                    label: '本章事件链',
+                    onClick: () => setChainOpen(true),
+                  },
+                  {
                     key: 'history',
                     icon: <HistoryOutlined />,
                     label: '历史版本',
@@ -804,6 +851,22 @@ export default function ChapterEditor() {
             ) : null}
             <DownOutlined className={`ct-outline-caret${outlineOpen ? ' is-open' : ''}`} />
           </button>
+
+          {/* 素材体检徽标：只占元信息一行，明细在设置页「素材准备」里。 */}
+          {readinessLine.text ? (
+            <button
+              type="button"
+              className={`ct-readiness is-${readinessLine.tone}`}
+              title={readinessLine.title}
+              onClick={() =>
+                navigate(
+                  `/settings?tab=materials&work=${encodeURIComponent(work?.id || '')}&chapter=${encodeURIComponent(chapter.id)}`
+                )
+              }
+            >
+              {readinessLine.text}
+            </button>
+          ) : null}
 
           {outlineOpen && (
             <div className="ct-outline-panel">
@@ -989,6 +1052,12 @@ export default function ChapterEditor() {
           <BlockPalette onAdd={(type) => handleAdd(type)} />
         </div>
       </div>
+
+      <StoryChainPanel
+        chapterId={chapter.id}
+        open={chainOpen}
+        onClose={() => setChainOpen(false)}
+      />
 
       <VersionHistoryPanel open={historyOpen} onClose={() => setHistoryOpen(false)} />
     </div>

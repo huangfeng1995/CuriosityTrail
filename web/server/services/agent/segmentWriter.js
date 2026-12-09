@@ -15,6 +15,8 @@
 const { countWords } = require('../wordCount');
 const { briefWriterBlock } = require('./planBrief');
 const { measureSentenceLength, measureDialogueRatio, measureImageryDensity } = require('../style/metrics');
+// 形态阈值统一从 profile 取：没配置过的作品拿到的就是原来那套硬编码常量。
+const { DEFAULT_PROFILE } = require('./shapeProfile');
 
 /** 每组最多写的节拍数（设计上允许 2–4，取 3 让 8 拍的章也有 3 次推进） */
 const MAX_BEATS_PER_GROUP = 3;
@@ -69,32 +71,60 @@ const SEGMENT_CALL_BUDGET = Object.freeze({
 const MIN_TARGET_RATIO = 0.8;
 
 /**
- * 段落形态要求。
+ * 阈值写进提示词时的数字格式：去掉多余的 .0，2.1 不能写成 2.10。
+ * 只做展示，不参与判定——判定读的是 profile 里的原始数值。
+ */
+function trimNumber(value, digits = 1) {
+  return String(Number(Number(value).toFixed(digits)));
+}
+
+/**
+ * 段落形态要求（给模型看的那一段）。
  *
  * 基线范文 45 段 / 5047 字，段均 112 字：靠「小场景」成段，而不是把动作、
  * 对白各拆一段。这里给出可执行的硬约束：段数按拍、段长 80–140 字、
  * 禁止连续短段、对白与动作合并、引号统一。
+ *
+ * 数字全部从 profile 取：作者把「一段大概多长」「对白占比」调走之后，
+ * 给模型的约束必须和检查正文的尺子是同一把——否则模型按旧标准写、
+ * 代码按新标准判，两边永远打架。默认 profile 下生成的文本与原来的
+ * 硬编码常量逐字符相等（由 shapeProfile.test.js 锁死）。
  */
-const PARAGRAPH_SHAPE_RULES = [
-  '## 全章形态（分布校验）',
-  '- 全章按长章体量写，总量大致在 4800–5600 字（含标点）；不要为凑数拉长段落，也不要写到 7000 字以上。',
-  '- 每拍段落数必须等于节拍表的段数（允许 ±2 段）；不要把一拍压成提纲，也不要把一个动作、一句对白拆成好几段——拆出来的碎段会被代码合并回相邻段。',
-  '- 三条的优先级固定：先把本组字数写够 → 再把每拍段数收到计划 ±2 → 最后才是段长分布。三者冲突时让段长分布让路，不要为凑 80–140 拆段或拉长段落。',
-  '- 段长按范文分布写，不逐段卡 80–140：<40 约 4%、40–79 约 29%、80–140 约 47%、141–200 约 9%、>200 约 11%（全部含标点）。单段不得超过 320 字。',
-  '- 40–79 字段不超过全章 39%；短段要有节奏作用，不能把一个小场景拆成几截。',
-  '- 连续 3 段都 <40 字才算「碎」；短促反应、单句对白最多连续 2 段，且前后必须有动作或叙述句承接。',
-  '- 段均向范文 112 字看齐（95–129）；不要为凑 80 字把短段拉长，也不要为压 320 字把长段砍成两段。',
-  '- 对白必须与动作/叙述合并在同一段，不得连续独立成段；只有两句以内、且前后有动作句时才允许单独成段。',
-  '- 对白写成有主语、有动作、有停顿的整段：同一轮交流合进一段，不要一句一引号、不要一句话配一个反应短句；说话人的动作、神态、对方的反应与停顿都放在同一段里。',
-  '- 字数质感按范文控制：≤12 字短句不超过全章 18%（范文 12.3%）；引号片段不超过 12 处/千字（范文 8.1）；对白占比落在 14.4%–27% 之间（范文 18%），低于下限要把关键交锋写成直接引语，高于上限改成叙述、心理与动作。',
-  '- 比喻不堆叠：全章不超过 2.1 处/千字（范文 1.39），同一段最多一个明喻；删掉重复的「像/仿佛/如同」，改用动作、感官与细节。',
-  '- 人物用具体称谓：首次出现给姓名与身份，之后用姓名或稳定称谓；不要用「姓X的/那瘦高的/其中一个」反复指代同一批人（匿名特征指代 ≤1 处/千字，范文 0）。节拍表「本章具名人物」列出的名字，写到其人时必须原样用姓名，不能改写成「一个年轻吏员」「同行的同伴」。',
-  '- 地点与官署首次出现用具体名称：节拍表「本章具名地点与官署」列出的名字，本组写到就用全称（如「司空府」「曲梁县衙」），不要用「那座官署」「城里」「那边」这类泛称；清单之外的场景沿用本章已有地名，不另造新地名。',
-  '- 引号统一用全角 “”，禁止使用「」；关键交流必须写成直接引语：用人物原话，带说话人的动作、神态或对方的反应，不要用「他说他问我是否……」这类转述代替关键对话。',
-  '- 每次对话都要推动一次变化：关系、立场、决定或信息，至少变一项；不写只为填充的寒暄。',
-  '- 每一拍都要有变量变化、信息增量和代价；关键决定要写决定本身和它要付的代价。',
-  '- 本组写到大致够用就停，余下内容留给后面的拍；章末只留一个钩子。',
-].join('\n');
+function buildParagraphShapeRules(profile = DEFAULT_PROFILE) {
+  const [under, short, main, long, over] = profile.buckets;
+  // 范文 5047 字，交付稳定区间取 95%–111%（上沿偏宽：扩写会补字），按百字取整。
+  const bandLow = Math.round((profile.chapterWords * 0.95) / 100) * 100;
+  const bandHigh = Math.round((profile.chapterWords * 1.11) / 100) * 100;
+  const tolerance = profile.beatTolerance;
+  const mean = Math.round(profile.paragraphMean);
+  const meanLow = Math.round(profile.meanMin);
+  const meanHigh = Math.round(profile.meanMax);
+  // 占比上限在提示词里说整数（38.9% → 39%），判定仍按 profile 的原始比例。
+  const fragmentMax = Math.round(profile.fragmentRatioMax * 100);
+  return [
+    '## 全章形态（分布校验）',
+    `- 全章按长章体量写，总量大致在 ${bandLow}–${bandHigh} 字（含标点）；不要为凑数拉长段落，也不要写到 ${profile.maxChapterChars} 字以上。`,
+    `- 每拍段落数必须等于节拍表的段数（允许 ±${tolerance} 段）；不要把一拍压成提纲，也不要把一个动作、一句对白拆成好几段——拆出来的碎段会被代码合并回相邻段。`,
+    `- 三条的优先级固定：先把本组字数写够 → 再把每拍段数收到计划 ±${tolerance} → 最后才是段长分布。三者冲突时让段长分布让路，不要为凑 ${profile.paragraphMin}–${profile.paragraphMax} 拆段或拉长段落。`,
+    `- 段长按范文分布写，不逐段卡 ${profile.paragraphMin}–${profile.paragraphMax}：${under.label} 约 4%、${short.label} 约 29%、${main.label} 约 47%、${long.label} 约 9%、${over.label} 约 11%（全部含标点）。单段不得超过 ${profile.paragraphHardMax} 字。`,
+    `- ${short.label} 字段不超过全章 ${fragmentMax}%；短段要有节奏作用，不能把一个小场景拆成几截。`,
+    `- 连续 ${profile.shortRun} 段都 ${under.label} 字才算「碎」；短促反应、单句对白最多连续 ${profile.shortRun - 1} 段，且前后必须有动作或叙述句承接。`,
+    `- 段均向范文 ${mean} 字看齐（${meanLow}–${meanHigh}）；不要为凑 ${profile.paragraphMin} 字把短段拉长，也不要为压 ${profile.paragraphHardMax} 字把长段砍成两段。`,
+    '- 对白必须与动作/叙述合并在同一段，不得连续独立成段；只有两句以内、且前后有动作句时才允许单独成段。',
+    '- 对白写成有主语、有动作、有停顿的整段：同一轮交流合进一段，不要一句一引号、不要一句话配一个反应短句；说话人的动作、神态、对方的反应与停顿都放在同一段里。',
+    `- 字数质感按范文控制：≤${profile.shortSentenceMaxChars} 字短句不超过全章 ${Math.round(profile.shortSentenceRatioMax)}%（范文 12.3%）；引号片段不超过 ${Math.round(profile.quoteSpansPerKiloMax)} 处/千字（范文 8.1）；对白占比落在 ${trimNumber(profile.dialogueRatioMin)}%–${trimNumber(profile.dialogueRatioMax)}% 之间（范文 18%），低于下限要把关键交锋写成直接引语，高于上限改成叙述、心理与动作。`,
+    `- 比喻不堆叠：全章不超过 ${trimNumber(profile.imageryPerKiloMax)} 处/千字（范文 1.39），同一段最多一个明喻；删掉重复的「像/仿佛/如同」，改用动作、感官与细节。`,
+    `- 人物用具体称谓：首次出现给姓名与身份，之后用姓名或稳定称谓；不要用「姓X的/那瘦高的/其中一个」反复指代同一批人（匿名特征指代 ≤${trimNumber(profile.genericRefPerKiloMax)} 处/千字，范文 0）。节拍表「本章具名人物」列出的名字，写到其人时必须原样用姓名，不能改写成「一个年轻吏员」「同行的同伴」。`,
+    '- 地点与官署首次出现用具体名称：节拍表「本章具名地点与官署」列出的名字，本组写到就用全称（如「司空府」「曲梁县衙」），不要用「那座官署」「城里」「那边」这类泛称；清单之外的场景沿用本章已有地名，不另造新地名。',
+    '- 引号统一用全角 “”，禁止使用「」；关键交流必须写成直接引语：用人物原话，带说话人的动作、神态或对方的反应，不要用「他说他问我是否……」这类转述代替关键对话。',
+    '- 每次对话都要推动一次变化：关系、立场、决定或信息，至少变一项；不写只为填充的寒暄。',
+    '- 每一拍都要有变量变化、信息增量和代价；关键决定要写决定本身和它要付的代价。',
+    '- 本组写到大致够用就停，余下内容留给后面的拍；章末只留一个钩子。',
+  ].join('\n');
+}
+
+/** 默认 profile 下的形态要求；导出名保持不变，外部与测试都按它比对。 */
+const PARAGRAPH_SHAPE_RULES = buildParagraphShapeRules(DEFAULT_PROFILE);
 
 /** 下一组标志事件的最短匹配长度；太短的名词容易误伤。 */
 const BOUNDARY_MIN_MARKER_LENGTH = 6;
@@ -274,27 +304,32 @@ const DIALOGUE_ONLY_RE = /^[“"][^”"]*[”"][。！？!?…]?$/;
  * 不改词、不改段、不删信息。合并后必须超过 12 字才算数（否则仍是短句）。
  *
  * @param {string} text
- * @param {number} [targetRatio] 目标短句占比，默认范文×1.5 的上限
+ * @param {number} [targetRatio] 目标短句占比，缺省取 profile 的短句上限（默认 18.4）
  * @param {number} [maxJoined] 合并后单句的长度上限，默认 40；后台修补可用更大值
  * @param {boolean} [allowQuotes] 是否允许合并「半个引语」碎片，默认 false
+ * @param {object} [profile] 形态阈值档案
  * @returns {{text: string, merged: number}}
  */
 function repairShortSentences(
   text,
-  targetRatio = SHORT_SENTENCE_RATIO_LIMIT,
+  targetRatio,
   maxJoined = 40,
-  allowQuotes = false
+  allowQuotes = false,
+  profile = DEFAULT_PROFILE
 ) {
+  // 没显式给目标就跟着 profile 走：作者把短句上限调高之后，修补不该还按 18.4 收口。
+  const ratio = Number.isFinite(targetRatio) ? targetRatio : profile.shortSentenceRatioMax;
+  const shortMaxChars = profile.shortSentenceMaxChars;
   const source = String(text || '');
   const paragraphs = source.split(/\n+/);
   const before = measureSentenceLength(paragraphs.join('\n\n'));
   if (before.count < 20) return { text: source, merged: 0 };
   const shortRatioOf = (shape) => {
     if (!shape.count) return 0;
-    const short = shape.sentences.filter((sentence) => sentence.words <= SHORT_SENTENCE_MAX_CHARS).length;
+    const short = shape.sentences.filter((sentence) => sentence.words <= shortMaxChars).length;
     return (short / shape.count) * 100;
   };
-  if (shortRatioOf(before) <= targetRatio) return { text: source, merged: 0 };
+  if (shortRatioOf(before) <= ratio) return { text: source, merged: 0 };
 
   let merged = 0;
   let stop = false;
@@ -314,11 +349,11 @@ function repairShortSentences(
         if (allowQuotes && /[“”「」]/.test(left) && !/[。！？!?…]+$/.test(left)) continue;
         if (!/[。！？!?…]+$/.test(left)) continue;
         const leftWords = countWords(left);
-        if (leftWords > SHORT_SENTENCE_MAX_CHARS) continue;
+        if (leftWords > shortMaxChars) continue;
         const joined = `${left.replace(/[。！？!?…]+$/, '，')}${right}`;
         const joinedWords = countWords(joined);
         // 合并后还是短句就没有意义；超过上限又会变成另一个极端。
-        if (joinedWords <= SHORT_SENTENCE_MAX_CHARS || joinedWords > maxJoined) continue;
+        if (joinedWords <= shortMaxChars || joinedWords > maxJoined) continue;
         paragraphs[p] = paragraphs[p].replace(left + right, joined);
         merged += 1;
         changed = true;
@@ -326,7 +361,7 @@ function repairShortSentences(
       }
       if (!changed) break;
       const current = measureSentenceLength(paragraphs.join('\n\n'));
-      if (shortRatioOf(current) <= targetRatio) {
+      if (shortRatioOf(current) <= ratio) {
         stop = true;
         break;
       }
@@ -356,10 +391,14 @@ const SHAPE_SHORTFALL_LABELS = {
   imagery_density: '比喻密度',
   generic_reference: '匿名特征指代',
 };
-function formatShapeShortfall(rows) {
+function formatShapeShortfall(rows, profile = DEFAULT_PROFILE) {
+  // 短段区间的名字跟着 profile 走：作者把段均调大之后，「40–79」就不再是短段。
+  const shortBucketLabel = profile.buckets[1].label;
   return (rows || [])
     .map((row) => {
-      const label = SHAPE_SHORTFALL_LABELS[row.kind] || row.kind;
+      const label = row.kind === 'fragment_ratio'
+        ? `${shortBucketLabel} 字短段占比`
+        : (SHAPE_SHORTFALL_LABELS[row.kind] || row.kind);
       if (row.kind === 'count') {
         return `${label} ${row.actual} 段（计划 ${row.expected}，允差 ±${row.tolerance}）`;
       }
@@ -367,7 +406,7 @@ function formatShapeShortfall(rows) {
         return `${label} ${row.chars} 字（上限 ${row.limit}，第 ${Number(row.index) + 1} 段）`;
       }
       if (row.kind === 'short_run') {
-        return `${label} ${row.run} 段（第 ${Number(row.index) + 1} 段起，允许最多 2 段）`;
+        return `${label} ${row.run} 段（第 ${Number(row.index) + 1} 段起，允许最多 ${profile.shortRun - 1} 段）`;
       }
       if (row.kind === 'dialogue_stack') {
         return `${label} ${row.run} 段（第 ${Number(row.index) + 1} 段起，允许最多 2 段）`;
@@ -481,10 +520,10 @@ function isRestatement(addedText, existingText) {
  *
  * 续写调用只看这一小段，不看整组正文，避免模型顺着已写内容重讲一遍。
  */
-function continuationAnchor(text) {
+function continuationAnchor(text, profile = DEFAULT_PROFILE) {
   const last = splitParagraphs(text).pop() || '';
   if (!last) return '';
-  if (countWords(last) <= MERGE_MAX_PARAGRAPH_CHARS) return last;
+  if (countWords(last) <= profile.sceneMergeMax) return last;
 
   const sentences = last.split(/(?<=[。！？!?])/).filter(Boolean);
   return sentences.slice(-2).join('').trim() || last;
@@ -612,7 +651,7 @@ function enforceGroupBoundary({ content, group, groups }) {
  * 按节拍分组。组数取 ceil(n/3)，余数分给前面的组，
  * 保证每组 2–4 拍（n≥4 时；n<4 时只有一组）。
  */
-function planSegments(plan) {
+function planSegments(plan, profile = DEFAULT_PROFILE) {
   const beats = Array.isArray(plan?.beats) ? plan.beats : [];
   if (!beats.length) return [];
 
@@ -626,7 +665,7 @@ function planSegments(plan) {
   );
   // 组目标只按"这一组占全章计划段数的比例"分预算，不再反推每段均值。
   // 用纯汉字目标（4433）分配，因为 targetChars 的口径是纯汉字。
-  const charsPerPlannedParagraph = TARGET_CHAPTER_CJK / Math.max(1, plannedParagraphs);
+  const charsPerPlannedParagraph = profile.chapterCjk / Math.max(1, plannedParagraphs);
 
   const groups = [];
   let cursor = 0;
@@ -672,12 +711,12 @@ function beatSummary(beats) {
 const SHOT_FILL_RATIO = 0.85;
 
 /** 某拍的计划目标汉字数：优先取计划里的 targetChars，老计划按份额折算。 */
-function beatTargetChars(beat) {
+function beatTargetChars(beat, profile = DEFAULT_PROFILE) {
   const explicit = Number(beat && beat.targetChars);
   if (Number.isFinite(explicit) && explicit > 0) return Math.round(explicit);
   const share = Number(beat && beat.wordShare);
   if (Number.isFinite(share) && share > 0) {
-    return Math.round((share / 100) * TARGET_CHAPTER_CJK);
+    return Math.round((share / 100) * profile.chapterCjk);
   }
   return 0;
 }
@@ -690,13 +729,14 @@ function beatTargetChars(beat) {
  *
  * @param {Object} plan 节拍表
  * @param {Object} report checkWordShares 的输出
+ * @param {Object} [profile] 形态阈值档案（只用到全章纯汉字目标）
  * @returns {Array<{id: string, chars: number, target: number}>}
  */
-function shotCharStats(plan, report) {
+function shotCharStats(plan, report, profile = DEFAULT_PROFILE) {
   const targets = new Map(
     (plan && Array.isArray(plan.beats) ? plan.beats : []).map((beat) => [
       beat.id,
-      beatTargetChars(beat),
+      beatTargetChars(beat, profile),
     ])
   );
   return (report && Array.isArray(report.beats) ? report.beats : []).map((row) => ({
@@ -707,8 +747,8 @@ function shotCharStats(plan, report) {
 }
 
 /** 不足目标 ratio（默认 85%）的拍，返回实际/目标汉字数，供扩写指令与自检共用。 */
-function findShortShots(plan, report, ratio = SHOT_FILL_RATIO) {
-  return shotCharStats(plan, report).filter(
+function findShortShots(plan, report, ratio = SHOT_FILL_RATIO, profile = DEFAULT_PROFILE) {
+  return shotCharStats(plan, report, profile).filter(
     (shot) => shot.target > 0 && shot.chars < Math.round(shot.target * ratio)
   );
 }
@@ -724,8 +764,8 @@ function findShortShots(plan, report, ratio = SHOT_FILL_RATIO) {
  *
  * @returns {Array<{id: string, chars: number, target: number}>}
  */
-function findChapterDeficitShots(plan, report, floor = TARGET_CHAPTER_CHARS) {
-  const rows = shotCharStats(plan, report);
+function findChapterDeficitShots(plan, report, floor = TARGET_CHAPTER_CHARS, profile = DEFAULT_PROFILE) {
+  const rows = shotCharStats(plan, report, profile);
   const cjkTotal = rows.reduce((sum, row) => sum + row.chars, 0);
   // 5000 是作者口径的 countWords（含标点）；拍目标 targetChars 是纯汉字。
   // 把 countWords 地板按本章自身的汉字比例折成汉字地板，避免用 5000 汉字
@@ -766,9 +806,9 @@ function findChapterDeficitShots(plan, report, floor = TARGET_CHAPTER_CHARS) {
  * @param {Array<string>} expandedIds 本次实际扩写过的拍号
  * @returns {Array<{beatId: string, chars: number, target: number, note: string}>}
  */
-function underFilledShots(plan, report, expandedIds = []) {
+function underFilledShots(plan, report, expandedIds = [], profile = DEFAULT_PROFILE) {
   const expanded = new Set(expandedIds || []);
-  return shotCharStats(plan, report)
+  return shotCharStats(plan, report, profile)
     .filter((shot) => {
       if (shot.target <= 0 || shot.chars >= shot.target) return false;
       const line = expanded.has(shot.id) ? SHOT_RECORD_RATIO : SHOT_FILL_RATIO;
@@ -789,21 +829,24 @@ function underFilledShots(plan, report, expandedIds = []) {
  * 这里把目标汉字数与段数区间逐拍写死，并给出 85% 的未完成线。
  *
  * @param {Array<Object>} beats
+ * @param {Object} [profile] 形态阈值档案
  * @returns {string}
  */
-function groupQuotaBlock(beats) {
+function groupQuotaBlock(beats, profile = DEFAULT_PROFILE) {
+  const shortLabel = profile.buckets[1].label;
+  const longLabel = `${profile.buckets[2].max}–${profile.paragraphHardMax}`;
   const rows = (beats || [])
     .filter((beat) => beat && beat.id)
     .map((beat) => {
       const share = Number(beat.wordShare);
-      const target = Number(beat.targetChars) || (share ? Math.round((share / 100) * TARGET_CHAPTER_CJK) : 0);
+      const target = Number(beat.targetChars) || (share ? Math.round((share / 100) * profile.chapterCjk) : 0);
       const paras = Number(beat.paragraphs) || 0;
       const low = target ? Math.round(target * 0.85) : 0;
       const range = paras ? `段数 ${Math.max(1, paras - 2)}–${paras + 2} 段` : '按计划段数';
       const floor = low ? `不足 ${low} 字视为未完成` : '写到目标就停';
       return (
         `- ${beat.id}（${beat.function || beat.type}）：目标 ${target || '未定'} 个汉字（纯汉字不含标点），` +
-        `${range}，每段按范文分布（多数 80–140，允许 40–79 与 141–320，单段不超 320），${floor}。`
+        `${range}，每段按范文分布（多数 ${profile.paragraphMin}–${profile.paragraphMax}，允许 ${shortLabel} 与 ${longLabel}，单段不超 ${profile.paragraphHardMax}），${floor}。`
       );
     });
   return rows.length ? `## 本组各拍目标（纯汉字，不含标点）\n${rows.join('\n')}` : '';
@@ -816,14 +859,14 @@ function groupQuotaBlock(beats) {
  * 判定触发了重写却补不上。这里按本组目标字数把下限折成可执行的汉字数，
  * 让「补对白」有一个明确的数，而不是形容词。
  */
-function groupDialogueQuota(group) {
+function groupDialogueQuota(group, profile = DEFAULT_PROFILE) {
   const target = Number(group && group.targetChars) || 0;
   if (!target) return '';
-  const minChars = Math.ceil((target * DIALOGUE_RATIO_MIN) / 100);
+  const minChars = Math.ceil((target * profile.dialogueRatioMin) / 100);
   const rounds = Math.max(2, Math.round(minChars / 60));
   return [
     '## 本组对白配额（硬约束）',
-    `本组至少要有 ${minChars} 个汉字写在直接引语里（全角 “…” 内；按全章下限 ${DIALOGUE_RATIO_MIN}% × 本组目标 ${target} 字折算），` +
+    `本组至少要有 ${minChars} 个汉字写在直接引语里（全角 “…” 内；按全章下限 ${profile.dialogueRatioMin}% × 本组目标 ${target} 字折算），` +
       `约 ${rounds} 轮有来有回的交锋。每一轮都要带说话人的动作、神态或对方的反应，` +
       '关键交锋不得用「他说……」「问他是否……」转述代替；补对白不是加寒暄，也不把已有叙述整段改写成对白。',
   ].join('\n');
@@ -868,14 +911,16 @@ function buildHandoffRules({ from = '上一组' } = {}) {
  * 只核对编排与可读性，不再核对段均、段数、对白占比这类门槛——
  * 那些数字只作为事后诊断，写的时候不追指标。
  */
-function buildSelfCheck(group) {
+function buildSelfCheck(group, profile = DEFAULT_PROFILE) {
   const softMin = Math.round(group.targetChars * 0.9);
   const softMax = Math.round(group.targetChars * 1.1);
+  const shortLabel = profile.buckets[1].label;
+  const longLabel = `${profile.buckets[2].max}–${profile.paragraphHardMax}`;
   return [
     '## 交稿前自检（对照这几条，不合格就改）',
     `- 本组总量大致在 ${softMin}–${softMax} 个汉字（纯汉字，不含标点）就够了，不要为凑字数拉长段落。`,
     '- 每一拍都要有变量变化、信息增量和代价；关键决定要写决定本身和它的代价。',
-    `- 段数按本组各拍计划（±2 段）；段长按范文分布（多数 80–140，允许 40–79 与 141–320），不要连续 3 段不足 40 字，单段不超 320 字。`,
+    `- 段数按本组各拍计划（±2 段）；段长按范文分布（多数 ${profile.paragraphMin}–${profile.paragraphMax}，允许 ${shortLabel} 与 ${longLabel}），不要连续 ${profile.shortRun} 段不足 ${profile.shortFragmentMax} 字，单段不超 ${profile.paragraphHardMax} 字。`,
     '- 对白与动作/叙述合并在同一段，不得连续独立成段；引号统一用全角 “”，禁止使用「」。',
     '- 关键交流用带引号的直接引语，有说话人的动作或神态承接；不要转述成「他说他问我是否」。',
     '- 每次对话都要推动一次变化，不写只为填充的寒暄。',
@@ -1169,6 +1214,11 @@ const TIME_MARKERS = [
   { re: /(席散|散席|宴散|曲终人散)/, rank: 8 },
 ];
 const DAY_RESET_RE = /(第二日|次日|翌日|隔日|第二天)/;
+// 「天亮之前」「拂晓前」说的是尚未到来的时刻，不是场景所在的时间点，不能当时间标记。
+const TIME_AHEAD_RE = /(?:清晨|清早|一早|拂晓|天亮)(?:之前|以前|前)/g;
+// 夜里的时间档位（入夜起）与跨夜之后最早的两档（清晨、上午）。
+const NIGHT_RANK = 6;
+const DAWN_MAX_RANK = 2;
 const FLASHBACK_HINT_RE =
   /(回想|想起|记忆|原来|早先|此前|先前|数日之前|前一日|前一天|昨日|昨夜|当初|当年|那时|彼时)/;
 const QUOTE_RE = /“([^“”]{2,120})”/g;
@@ -1256,7 +1306,7 @@ function detectChapterContinuityIssues({ plan, body, characters = [] } = {}) {
     let lastRank = 0;
     let lastIndex = -1;
     paragraphs.forEach((paragraph, index) => {
-      const narration = stripQuotes(paragraph);
+      const narration = stripQuotes(paragraph).replace(TIME_AHEAD_RE, '');
       if (!narration) return;
       if (DAY_RESET_RE.test(narration)) {
         lastRank = 0;
@@ -1269,6 +1319,13 @@ function detectChapterContinuityIssues({ plan, body, characters = [] } = {}) {
       if (!hit) return;
       const explicitFlashback =
         FLASHBACK_HINT_RE.test(narration) || TIME_REVERSAL_RE.test(paragraph.trim());
+      // 夜里写到清晨/上午是这一夜自然结束、进入第二天，不是时间倒回；
+      // 只有「席散之后又回到当夜」这类同一天内的倒退才算倒序。
+      if (lastRank >= NIGHT_RANK && hit.rank <= DAWN_MAX_RANK) {
+        lastRank = 0;
+        lastIndex = index;
+        return;
+      }
       if (lastRank && hit.rank <= lastRank - 2 && !explicitFlashback) {
         issues.push({
           kind: 'timeline',
@@ -1334,7 +1391,15 @@ function detectChapterContinuityIssues({ plan, body, characters = [] } = {}) {
  * 完整节拍表已经在 system 里（每次调用都会带上），所以这里不再重贴 JSON，
  * 只标清楚「本组写哪几拍、哪些已写完、哪些还没到」。
  */
-function buildSegmentInstruction({ plan, group, groups, tail = '', brief = null, ledger = null }) {
+function buildSegmentInstruction({
+  plan,
+  group,
+  groups,
+  tail = '',
+  brief = null,
+  ledger = null,
+  profile = DEFAULT_PROFILE,
+}) {
   const completed = groups
     .filter((g) => g.index < group.index)
     .flatMap((g) => g.beatIds);
@@ -1344,6 +1409,10 @@ function buildSegmentInstruction({ plan, group, groups, tail = '', brief = null,
   const briefBlock = briefWriterBlock(brief);
   const avoidBlock = avoidRepeatBlock(plan);
   const ledgerText = ledgerBlock(ledger);
+  const shortLabel = profile.buckets[1].label;
+  const longLabel = `${profile.buckets[2].max}–${profile.paragraphHardMax}`;
+  const bandLow = Math.round((profile.chapterWords * 0.95) / 100) * 100;
+  const bandHigh = Math.round((profile.chapterWords * 1.11) / 100) * 100;
 
   const lines = [
     `## 分段写作任务（第 ${group.index + 1}/${groups.length} 组）`,
@@ -1362,13 +1431,13 @@ function buildSegmentInstruction({ plan, group, groups, tail = '', brief = null,
     completed.length ? buildHandoffRules({ from: '上一组' }) : '',
     '',
     '## 本组篇幅（硬约束）',
-    `本组大致写 ${group.targetChars} 个汉字（纯汉字，不含标点），共 ${group.targetParagraphs} 段：本组 ${group.beats.length} 拍按各拍计划段数落段，每拍不得超过计划 +2 段。段长按范文分布（多数 80–140，允许 40–79 与 141–320），不要连续 3 段不足 40 字，单段不超 320 字。写到大致够用就停；全章大致 4800–5600 字（含标点）即可，7000 字以上会被截断。`,
+    `本组大致写 ${group.targetChars} 个汉字（纯汉字，不含标点），共 ${group.targetParagraphs} 段：本组 ${group.beats.length} 拍按各拍计划段数落段，每拍不得超过计划 +2 段。段长按范文分布（多数 ${profile.paragraphMin}–${profile.paragraphMax}，允许 ${shortLabel} 与 ${longLabel}），不要连续 ${profile.shortRun} 段不足 ${profile.shortFragmentMax} 字，单段不超 ${profile.paragraphHardMax} 字。写到大致够用就停；全章大致 ${bandLow}–${bandHigh} 字（含标点）即可，${profile.maxChapterChars} 字以上会被截断。`,
     '',
-    groupQuotaBlock(group.beats),
+    groupQuotaBlock(group.beats, profile),
     '',
-    groupDialogueQuota(group),
+    groupDialogueQuota(group, profile),
     '',
-    PARAGRAPH_SHAPE_RULES,
+    buildParagraphShapeRules(profile),
     '',
     briefBlock,
     briefBlock ? '' : null,
@@ -1398,7 +1467,7 @@ function buildSegmentInstruction({ plan, group, groups, tail = '', brief = null,
 
   lines.push(
     '',
-    buildSelfCheck(group),
+    buildSelfCheck(group, profile),
     '',
     '输出仍按写手契约的 JSON：action 固定为 "append"，content 只放本组正文，reason 用一句话说明本组写了什么。'
   );
@@ -1421,10 +1490,20 @@ function buildContinuationIsolation() {
  * 只带最后一个完整场景的最后一段（太长则最后两三句），不带整组正文；
  * 「不能复述」也由调用后的相似度断言兜底，不指望模型自觉。
  */
-function buildContinuationInstruction({ plan, group, groups, tail, remainingChars, brief = null }) {
+function buildContinuationInstruction({
+  plan,
+  group,
+  groups,
+  tail,
+  remainingChars,
+  brief = null,
+  profile = DEFAULT_PROFILE,
+}) {
   const written = countWords(group.content);
   const briefBlock = briefWriterBlock(brief);
   const avoidBlock = avoidRepeatBlock(plan);
+  const shortLabel = profile.buckets[1].label;
+  const longLabel = `${profile.buckets[2].max}–${profile.paragraphHardMax}`;
   const lines = [
     `## 续写本组（第 ${group.index + 1}/${groups.length} 组）`,
     '本组提前收尾了，但还没写够。接着写，不要重开。',
@@ -1441,13 +1520,13 @@ function buildContinuationInstruction({ plan, group, groups, tail, remainingChar
     tail || '（暂无）',
     '',
     '## 还差多少',
-    `本组目标约 ${group.targetChars} 个汉字（纯汉字，不含标点），已经写了 ${written} 字，再补约 ${remainingChars} 个汉字就够；按各拍计划段数（±2 段）落段，段长按范文分布（多数 80–140，允许 40–79 与 141–320），不要连续 3 段不足 40 字，单段不超 320 字。续写只在已有段落里往下接，不要新增段落（本组共 ${group.targetParagraphs} 段，现在 ${splitParagraphs(group.content).length} 段）。补到目标就停，不要为凑数拉长段落，也不要继续往下写。`,
+    `本组目标约 ${group.targetChars} 个汉字（纯汉字，不含标点），已经写了 ${written} 字，再补约 ${remainingChars} 个汉字就够；按各拍计划段数（±2 段）落段，段长按范文分布（多数 ${profile.paragraphMin}–${profile.paragraphMax}，允许 ${shortLabel} 与 ${longLabel}），不要连续 ${profile.shortRun} 段不足 ${profile.shortFragmentMax} 字，单段不超 ${profile.paragraphHardMax} 字。续写只在已有段落里往下接，不要新增段落（本组共 ${group.targetParagraphs} 段，现在 ${splitParagraphs(group.content).length} 段）。补到目标就停，不要为凑数拉长段落，也不要继续往下写。`,
     '',
-    groupQuotaBlock(group.beats),
+    groupQuotaBlock(group.beats, profile),
     '',
-    groupDialogueQuota(group),
+    groupDialogueQuota(group, profile),
     '',
-    PARAGRAPH_SHAPE_RULES,
+    buildParagraphShapeRules(profile),
     '',
     briefBlock,
     briefBlock ? '' : null,
@@ -1465,7 +1544,7 @@ function buildContinuationInstruction({ plan, group, groups, tail, remainingChar
     );
   }
 
-  lines.push('', buildSelfCheck(group), '', '输出 JSON：action 固定为 "append"，content 只放续写的正文。');
+  lines.push('', buildSelfCheck(group, profile), '', '输出 JSON：action 固定为 "append"，content 只放续写的正文。');
   return lines.join('\n');
 }
 
@@ -1493,6 +1572,7 @@ function buildBeatRewriteInstruction({
   nextHead,
   brief = null,
   mustReveal = [],
+  profile = DEFAULT_PROFILE,
 }) {
   const wanted = new Set(problemIds || []);
   // 篇幅扩写：只补细节，不让模型推进情节。映射 beatId -> {chars,target}。
@@ -1644,17 +1724,20 @@ function buildBeatRewriteInstruction({
       const dialogueQuota = dialogueRow && beatTarget
         ? Math.max(40, Math.round((beatTarget * SAMPLE_DIALOGUE_RATIO) / 100))
         : 0;
+      const tolerance = profile.beatTolerance;
+      const shortLabel = profile.buckets[1].label;
+      const longLabel = `${profile.buckets[2].max}–${profile.paragraphHardMax}`;
       clauses.push(
-        `本拍段落形态不合规（${describeShapeViolations(shapeRows)}）：` +
-          `按 ${planned}±${SHAPE_BEAT_TOLERANCE} 段落段，段长按范文分布（多数 80–140，允许 40–79 与 141–320，单段不超 320）；` +
-          '40–79 的短段不要硬拉长，超过 320 的长段才压缩（删冗余修饰、同段内拆句安排节奏），不得整段拆成两段；' +
+        `本拍段落形态不合规（${describeShapeViolations(shapeRows, profile)}）：` +
+          `按 ${planned}±${tolerance} 段落段，段长按范文分布（多数 ${profile.paragraphMin}–${profile.paragraphMax}，允许 ${shortLabel} 与 ${longLabel}，单段不超 ${profile.paragraphHardMax}）；` +
+          `${shortLabel} 的短段不要硬拉长，超过 ${profile.paragraphHardMax} 的长段才压缩（删冗余修饰、同段内拆句安排节奏），不得整段拆成两段；` +
           '对白与动作合并在同一段，引号统一用全角 “”、禁止「」。' +
           (needsDialogueFix
             ? '把微型对白合成有主语、有动作、有停顿的对白段：同一轮交流写在一段里，不要一句一引号、不要一句话配一个反应短句；' +
               '超出对白承载的背景、判断与情绪改成叙述、心理和动作，不许靠加标点或硬并句把短句撑长。'
             : '') +
           (needsDialogueAdd
-            ? `对白不足（全章 ${dialogueRow.ratio}%，下限 ${DIALOGUE_RATIO_MIN}%，还差约 ${dialogueRow.deficitChars || 0} 个汉字）：` +
+            ? `对白不足（全章 ${dialogueRow.ratio}%，下限 ${profile.dialogueRatioMin}%，还差约 ${dialogueRow.deficitChars || 0} 个汉字）：` +
               (dialogueQuota ? `本拍至少写 ${dialogueQuota} 个汉字在直接引语里，` : '') +
               '凑成 4–8 轮有来有回的交锋，让每一轮对话推动关系、立场、决定或信息；' +
               '关键交锋不要用「他说……」「问他是否……」转述，也不要用寒暄凑数；' +
@@ -1665,7 +1748,7 @@ function buildBeatRewriteInstruction({
               '泛称换成具体人名：人物首次出现给姓名与身份，场内固定人物用姓名或稳定称谓，' +
               '不要用「姓X的/那瘦高的/其中一个」反复指代。'
             : '') +
-          ` 先保本拍纯汉字目标，再调形状；重写后本拍段数优先落在 ${Math.max(1, planned - SHAPE_BEAT_TOLERANCE)}–${planned + SHAPE_BEAT_TOLERANCE} 段。`
+          ` 先保本拍纯汉字目标，再调形状；重写后本拍段数优先落在 ${Math.max(1, planned - tolerance)}–${planned + tolerance} 段。`
       );
     }
     const shot = expand.get(b.id);
@@ -1680,6 +1763,9 @@ function buildBeatRewriteInstruction({
 
   const hasCoverageGap = wanted.size || weak.size || dup.size || withhold.size || conflicts.size || shape.size;
   const avoidBlock = avoidRepeatBlock(plan);
+  const tolerance = profile.beatTolerance;
+  const shortLabel = profile.buckets[1].label;
+  const longLabel = `${profile.buckets[2].max}–${profile.paragraphHardMax}`;
   return [
     `## 重写第 ${group.index + 1}/${groups.length} 组中的 ${ids.join('、')}（其他拍原样保留）`,
     hasCoverageGap
@@ -1727,7 +1813,7 @@ function buildBeatRewriteInstruction({
     buildBoundaryBlock({ group, groups }),
     '',
     '## 篇幅（硬约束）',
-    `本组大致写 ${group.targetChars} 个汉字（纯汉字，不含标点）：按各拍计划段数（±2 段）落段，段长按范文分布（多数 80–140，允许 40–79 与 141–320），不要连续 3 段不足 40 字，单段不超 320 字。` +
+    `本组大致写 ${group.targetChars} 个汉字（纯汉字，不含标点）：按各拍计划段数（±2 段）落段，段长按范文分布（多数 ${profile.paragraphMin}–${profile.paragraphMax}，允许 ${shortLabel} 与 ${longLabel}），不要连续 ${profile.shortRun} 段不足 ${profile.shortFragmentMax} 字，单段不超 ${profile.paragraphHardMax} 字。` +
       `段数优先落在 ${Math.max(1, group.targetParagraphs - 2)}–${group.targetParagraphs + 2} 段；若为压掉超长段而多出一段，允许超出计划 ±2，只记数、不判失败。` +
       '重写先保本组纯汉字目标，再调形状；重写后本组不得低于原稿 85%，低于就整组作废。' +
       '修形态不许删内容：只许调段落切分与句间顺序，删除整句须同时补等量叙述。' +
@@ -1737,22 +1823,22 @@ function buildBeatRewriteInstruction({
     beats
       .map(
         (b) =>
-          `- ${b.id}：本拍 ${Number(b.paragraphs) || 0} 段（容差 ±${SHAPE_BEAT_TOLERANCE}），` +
-          '段长按范文分布（多数 80–140，允许 40–79 与 141–320，单段不超 320），每段至少 2 句。'
+          `- ${b.id}：本拍 ${Number(b.paragraphs) || 0} 段（容差 ±${tolerance}），` +
+          `段长按范文分布（多数 ${profile.paragraphMin}–${profile.paragraphMax}，允许 ${shortLabel} 与 ${longLabel}，单段不超 ${profile.paragraphHardMax}），每段至少 2 句。`
       )
       .join('\n'),
     '',
-    groupQuotaBlock(group.beats),
+    groupQuotaBlock(group.beats, profile),
     '',
-    groupDialogueQuota(group),
+    groupDialogueQuota(group, profile),
     '',
-    PARAGRAPH_SHAPE_RULES,
+    buildParagraphShapeRules(profile),
     '',
     group.isLast
       ? '这是最后一组：可以收束本章，并把唯一一个章末钩子放在最后。'
       : '本章尚未结束：不要收尾，不要埋全章钩子。',
     '',
-    buildSelfCheck(group),
+    buildSelfCheck(group, profile),
     '',
     '输出 JSON：{"action":"rewrite","beats":[{"id":"B4","paragraphs":["第一段","第二段"]}]}。',
     'beats 只放上面点名的拍，按拍号顺序；paragraphs 只放这一拍的正文，其余拍一个字都不要返回。',
@@ -1872,7 +1958,7 @@ function canMergeParagraphs(previous, next, maxChars) {
  * @returns {string[]}
  */
 function mergeSceneParagraphs(paragraphs, options = {}) {
-  const { maxChars = MERGE_MAX_PARAGRAPH_CHARS, enabled = true } = options;
+  const { maxChars = DEFAULT_PROFILE.sceneMergeMax, enabled = true } = options;
   const rows = (Array.isArray(paragraphs) ? paragraphs : splitParagraphs(paragraphs))
     .map((paragraph) => String(paragraph || '').trim())
     .filter(Boolean);
@@ -1926,11 +2012,11 @@ function paragraphSample(paragraph, max = 24) {
   return value.length > max ? `${value.slice(0, max)}…` : value;
 }
 
-function shapeBucketOf(chars) {
-  for (const bucket of SHAPE_BUCKETS) {
+function shapeBucketOf(chars, buckets = DEFAULT_PROFILE.buckets) {
+  for (const bucket of buckets) {
     if (chars < bucket.max) return bucket.key;
   }
-  return 'over200';
+  return buckets[buckets.length - 1].key;
 }
 
 function shapePercent(count, total) {
@@ -1977,7 +2063,7 @@ function worstBeatFor(indices, ranges, beats) {
  * 不再逐段卡 80–140：范文自己就有一半段落在这个区间外。
  * 返回的 beatId 直接用于分组重写；没有节拍表时不做判定。
  */
-function checkParagraphShape(plan, body) {
+function checkParagraphShape(plan, body, profile = DEFAULT_PROFILE) {
   const beats = plan && Array.isArray(plan.beats) ? plan.beats : [];
   const paragraphs = splitParagraphs(body);
   if (!beats.length || !paragraphs.length) {
@@ -1995,6 +2081,9 @@ function checkParagraphShape(plan, body) {
     };
   }
 
+  const profileBuckets = profile.buckets;
+  const shortBucketMax = profileBuckets[1].max;
+  const underBucketMax = profileBuckets[0].max;
   const ranges = beatParagraphRanges(beats, paragraphs.length);
   const lengths = paragraphs.map((paragraph) => countWords(paragraph));
   const beatIdAt = (index) => {
@@ -2009,10 +2098,10 @@ function checkParagraphShape(plan, body) {
 
   // 0. 五区间分布与基础统计：全部按含标点口径。
   const buckets = {};
-  for (const bucket of SHAPE_BUCKETS) {
+  for (const bucket of profileBuckets) {
     buckets[bucket.key] = { label: bucket.label, count: 0, ratio: 0 };
   }
-  for (const chars of lengths) buckets[shapeBucketOf(chars)].count += 1;
+  for (const chars of lengths) buckets[shapeBucketOf(chars, profileBuckets)].count += 1;
   for (const key of Object.keys(buckets)) {
     buckets[key].ratio = shapePercent(buckets[key].count, lengths.length);
   }
@@ -2024,7 +2113,7 @@ function checkParagraphShape(plan, body) {
     max: sorted[sorted.length - 1],
     median: shapeMedian(sorted),
     mean,
-    meanRange: [Math.round(SHAPE_MEAN_MIN * 10) / 10, Math.round(SHAPE_MEAN_MAX * 10) / 10],
+    meanRange: [Math.round(profile.meanMin * 10) / 10, Math.round(profile.meanMax * 10) / 10],
   };
 
   // 0.1 文字质感：短句比例、引号片段密度、对白占比。
@@ -2033,7 +2122,7 @@ function checkParagraphShape(plan, body) {
   const sentenceShape = measureSentenceLength(text);
   const sentenceTotal = sentenceShape.sentences.length;
   const shortSentenceCount = sentenceShape.sentences.filter(
-    (sentence) => sentence.words <= SHORT_SENTENCE_MAX_CHARS
+    (sentence) => sentence.words <= profile.shortSentenceMaxChars
   ).length;
   const shortSentenceRatio = sentenceTotal
     ? Math.round((shortSentenceCount / sentenceTotal) * 1000) / 10
@@ -2057,19 +2146,19 @@ function checkParagraphShape(plan, body) {
     genericRefs,
     genericPerKilo,
     limits: {
-      shortSentenceRatio: SHORT_SENTENCE_RATIO_LIMIT,
-      quotePerKilo: QUOTE_SPAN_LIMIT,
-      dialogueRatio: DIALOGUE_RATIO_LIMIT,
-      dialogueRatioMin: DIALOGUE_RATIO_MIN,
-      imageryPerKilo: IMAGERY_LIMIT,
-      genericPerKilo: GENERIC_REF_LIMIT,
+      shortSentenceRatio: profile.shortSentenceRatioMax,
+      quotePerKilo: profile.quoteSpansPerKiloMax,
+      dialogueRatio: profile.dialogueRatioMax,
+      dialogueRatioMin: profile.dialogueRatioMin,
+      imageryPerKilo: profile.imageryPerKiloMax,
+      genericPerKilo: profile.genericRefPerKiloMax,
     },
   };
-  if (sentenceTotal >= 20 && shortSentenceRatio > SHORT_SENTENCE_RATIO_LIMIT) {
+  if (sentenceTotal >= 20 && shortSentenceRatio > profile.shortSentenceRatioMax) {
     const shortParagraphs = paragraphs
       .map((paragraph, index) =>
         measureSentenceLength(paragraph).sentences.some(
-          (sentence) => sentence.words <= SHORT_SENTENCE_MAX_CHARS
+          (sentence) => sentence.words <= profile.shortSentenceMaxChars
         )
           ? index
           : -1
@@ -2080,13 +2169,13 @@ function checkParagraphShape(plan, body) {
       beatIds: beatIdsOf(shortParagraphs),
       kind: 'short_sentence',
       ratio: shortSentenceRatio,
-      limit: SHORT_SENTENCE_RATIO_LIMIT,
+      limit: profile.shortSentenceRatioMax,
       count: shortSentenceCount,
       total: sentenceTotal,
       sample: paragraphSample(paragraphs[shortParagraphs[0] || 0]),
     });
   }
-  if (quotePerKilo > QUOTE_SPAN_LIMIT) {
+  if (quotePerKilo > profile.quoteSpansPerKiloMax) {
     const quoteParagraphs = paragraphs
       .map((paragraph, index) => ((paragraph.match(QUOTE_SPAN_RE) || []).length ? index : -1))
       .filter((index) => index >= 0);
@@ -2096,11 +2185,11 @@ function checkParagraphShape(plan, body) {
       kind: 'quote_density',
       spans: quoteSpans,
       perKilo: quotePerKilo,
-      limit: QUOTE_SPAN_LIMIT,
+      limit: profile.quoteSpansPerKiloMax,
       sample: paragraphSample(paragraphs[quoteParagraphs[0] || 0]),
     });
   }
-  if (dialogueRatio > DIALOGUE_RATIO_LIMIT) {
+  if (dialogueRatio > profile.dialogueRatioMax) {
     const dialogueParagraphs = paragraphs
       .map((paragraph, index) => (QUOTE_SPAN_TEST_RE.test(paragraph) ? index : -1))
       .filter((index) => index >= 0);
@@ -2109,20 +2198,20 @@ function checkParagraphShape(plan, body) {
       beatIds: beatIdsOf(dialogueParagraphs),
       kind: 'dialogue_ratio',
       ratio: dialogueRatio,
-      limit: DIALOGUE_RATIO_LIMIT,
+      limit: profile.dialogueRatioMax,
     });
   }
-  if (totalChars >= 600 && dialogueRatio < DIALOGUE_RATIO_MIN) {
+  if (totalChars >= 600 && dialogueRatio < profile.dialogueRatioMin) {
     // 缺口折成汉字数：比例式的「补到 14.4%」对写手不构成约束，
     // 轮 2 实测 7.85% 就是重写收到比例后仍然写成整段叙述。
     const dialogueChars = Math.round((dialogueRatio / 100) * totalChars);
-    const minDialogueChars = Math.ceil((DIALOGUE_RATIO_MIN / 100) * totalChars);
+    const minDialogueChars = Math.ceil((profile.dialogueRatioMin / 100) * totalChars);
     // 全章一句一句找：每个低于下限的拍都要进清单，只挂最差一拍补不齐。
     const lowBeatIds = beats
       .filter((beat, index) => {
         const [from, to] = ranges[index] || [0, 0];
         const beatText = paragraphs.slice(from, to).join('\n\n');
-        return countWords(beatText) > 0 && measureDialogueRatio(beatText) < DIALOGUE_RATIO_MIN;
+        return countWords(beatText) > 0 && measureDialogueRatio(beatText) < profile.dialogueRatioMin;
       })
       .map((beat) => beat.id);
     violations.push({
@@ -2136,13 +2225,13 @@ function checkParagraphShape(plan, body) {
       beatIds: lowBeatIds,
       kind: 'dialogue_low',
       ratio: dialogueRatio,
-      limit: DIALOGUE_RATIO_MIN,
+      limit: profile.dialogueRatioMin,
       totalChars,
       dialogueChars,
       deficitChars: Math.max(0, minDialogueChars - dialogueChars),
     });
   }
-  if (imageryPerKilo > IMAGERY_LIMIT) {
+  if (imageryPerKilo > profile.imageryPerKiloMax) {
     const imageryParagraphs = paragraphs
       .map((paragraph, index) =>
         /像|如同|仿佛|宛如|好似|犹如/.test(paragraph) ? index : -1
@@ -2155,13 +2244,13 @@ function checkParagraphShape(plan, body) {
       beatIds: beatIdsOf(imageryParagraphs),
       kind: 'imagery_density',
       perKilo: imageryPerKilo,
-      limit: IMAGERY_LIMIT,
+      limit: profile.imageryPerKiloMax,
       sample: paragraphSample(
         paragraphs.find((paragraph) => /像|如同|仿佛|宛如|好似|犹如/.test(paragraph)) || ''
       ),
     });
   }
-  if (genericPerKilo > GENERIC_REF_LIMIT) {
+  if (genericPerKilo > profile.genericRefPerKiloMax) {
     const genericParagraphs = paragraphs
       .map((paragraph, index) => (GENERIC_REF_TEST_RE.test(paragraph) ? index : -1))
       .filter((index) => index >= 0);
@@ -2171,7 +2260,7 @@ function checkParagraphShape(plan, body) {
       kind: 'generic_reference',
       refs: genericRefs,
       perKilo: genericPerKilo,
-      limit: GENERIC_REF_LIMIT,
+      limit: profile.genericRefPerKiloMax,
       sample: paragraphSample(
         paragraphs.find((paragraph) => GENERIC_REF_TEST_RE.test(paragraph)) || ''
       ),
@@ -2183,40 +2272,40 @@ function checkParagraphShape(plan, body) {
     const [from, to] = ranges[i] || [0, 0];
     const actual = to - from;
     const expected = Number(beat.paragraphs) || 0;
-    if (expected && Math.abs(actual - expected) > SHAPE_BEAT_TOLERANCE) {
+    if (expected && Math.abs(actual - expected) > profile.beatTolerance) {
       violations.push({
         beatId: beat.id,
         kind: 'count',
         expected,
         actual,
-        tolerance: SHAPE_BEAT_TOLERANCE,
+        tolerance: profile.beatTolerance,
       });
     }
   });
 
   // 2. 硬拦只有一条：单段 >320。
   lengths.forEach((chars, index) => {
-    if (chars <= SHAPE_HARD_MAX) return;
+    if (chars <= profile.paragraphHardMax) return;
     violations.push({
       beatId: beatIdAt(index),
       kind: 'too_long',
       index,
       chars,
-      limit: SHAPE_HARD_MAX,
+      limit: profile.paragraphHardMax,
       sample: paragraphSample(paragraphs[index]),
     });
   });
 
   // 3. 40–79 段占比不得超过范文 28.9% + 10pp。
   const midShortIndices = lengths
-    .map((chars, index) => (chars >= 40 && chars < 80 ? index : -1))
+    .map((chars, index) => (chars >= underBucketMax && chars < shortBucketMax ? index : -1))
     .filter((index) => index >= 0);
-  if (buckets['40to79'].ratio > Math.round(SHAPE_40_79_MAX_RATIO * 1000) / 10) {
+  if (buckets['40to79'].ratio > Math.round(profile.fragmentRatioMax * 1000) / 10) {
     violations.push({
       beatId: worstBeatFor(midShortIndices, ranges, beats),
       kind: 'fragment_ratio',
       ratio: buckets['40to79'].ratio,
-      limit: Math.round(SHAPE_40_79_MAX_RATIO * 1000) / 10,
+      limit: Math.round(profile.fragmentRatioMax * 1000) / 10,
       count: buckets['40to79'].count,
       total: lengths.length,
     });
@@ -2226,7 +2315,7 @@ function checkParagraphShape(plan, body) {
   let shortStart = 0;
   let shortRun = 0;
   const flushShortRun = () => {
-    if (shortRun < SHAPE_SHORT_RUN) return;
+    if (shortRun < profile.shortRun) return;
     const ids = new Set();
     for (let i = shortStart; i < shortStart + shortRun; i += 1) ids.add(beatIdAt(i));
     for (const beatId of ids) {
@@ -2241,7 +2330,7 @@ function checkParagraphShape(plan, body) {
     }
   };
   for (let i = 0; i <= lengths.length; i += 1) {
-    if (i < lengths.length && lengths[i] < SHAPE_SHORT_FRAGMENT_MAX) {
+    if (i < lengths.length && lengths[i] < profile.shortFragmentMax) {
       if (!shortRun) shortStart = i;
       shortRun += 1;
       continue;
@@ -2251,11 +2340,11 @@ function checkParagraphShape(plan, body) {
   }
 
   // 5. 段均偏离范文 ±15%。
-  if (mean < SHAPE_MEAN_MIN || mean > SHAPE_MEAN_MAX) {
-    const side = mean < SHAPE_MEAN_MIN ? 'low' : 'high';
+  if (mean < profile.meanMin || mean > profile.meanMax) {
+    const side = mean < profile.meanMin ? 'low' : 'high';
     const indices = lengths
       .map((chars, index) => {
-        if (side === 'low' ? chars < 80 : chars > 140) return index;
+        if (side === 'low' ? chars < profile.paragraphMin : chars > profile.paragraphMax) return index;
         return -1;
       })
       .filter((index) => index >= 0);
@@ -2335,14 +2424,14 @@ function checkParagraphShape(plan, body) {
       ),
     ],
     violations,
-    summary: summarizeShapeViolations(violations),
+    summary: summarizeShapeViolations(violations, profile),
     buckets,
     stats,
     quality: qualityStats,
     distribution: {
-      hardMax: SHAPE_HARD_MAX,
+      hardMax: profile.paragraphHardMax,
       fragmentRatio: buckets['40to79'].ratio,
-      fragmentLimit: Math.round(SHAPE_40_79_MAX_RATIO * 1000) / 10,
+      fragmentLimit: Math.round(profile.fragmentRatioMax * 1000) / 10,
       mean,
       meanRange: stats.meanRange,
       countWithinPlan: !violations.some((row) => row.kind === 'count'),
@@ -2368,7 +2457,13 @@ const SHAPE_KINDS = [
   'generic_reference',
 ];
 
-function summarizeShapeViolations(violations) {
+/**
+ * 违规按类型计数。
+ *
+ * profile 只为与其它形态函数保持同一套调用签名（调用方统一把 profile 传进来），
+ * 这里按类型计数，不读任何阈值。
+ */
+function summarizeShapeViolations(violations, profile = DEFAULT_PROFILE) {
   const summary = { total: 0 };
   for (const kind of SHAPE_KINDS) summary[kind] = 0;
   for (const row of violations || []) {
@@ -2389,13 +2484,31 @@ function summarizeShapeViolations(violations) {
  *   - styleOk：对白堆叠、直角引号；
  *   - passed：以上全部通过。
  *
+ * profile.enabled=false（作者关掉形态检查）时整层放行：不产生 blocking，
+ * 调用方据此不会发起形态重写、补对白、后台修补，也不会挂形态徽标。
+ *
  * @param {Object} shape checkParagraphShape 的返回值
+ * @param {Object} [profile] 形态阈值档案
  */
-function evaluateShapeDelivery(shape) {
+function evaluateShapeDelivery(shape, profile = DEFAULT_PROFILE) {
   const summary = shape && shape.summary
     ? shape.summary
-    : summarizeShapeViolations(shape && shape.violations);
+    : summarizeShapeViolations(shape && shape.violations, profile);
   const blocking = shape && Array.isArray(shape.violations) ? shape.violations : [];
+  if (!profile.enabled) {
+    return {
+      hardBlocked: false,
+      distributionOk: true,
+      styleOk: true,
+      passed: Boolean(shape && shape.applicable),
+      blocking: [],
+      summary,
+      quality: (shape && shape.quality) || null,
+      buckets: (shape && shape.buckets) || {},
+      stats: (shape && shape.stats) || null,
+      distribution: (shape && shape.distribution) || null,
+    };
+  }
   const hardBlocked = blocking.some((row) => row.kind === 'too_long');
   // 分布判定的优先级写死：字数 > 每拍段数 > 段长分布。
   // 段均偏低是碎段，仍算失败；段均偏高只是这一章内容多——按拍收段之后
@@ -2453,7 +2566,7 @@ function evaluateShapeDelivery(shape) {
  * @param {string[]} ownedBeatIds 本次改动涉及的拍
  * @returns {string[]} 新造出来的违规（空数组表示通过）
  */
-function shapeAcceptProblems(before, after, ownedBeatIds) {
+function shapeAcceptProblems(before, after, ownedBeatIds, profile = DEFAULT_PROFILE) {
   const problems = [];
   const owned = new Set(ownedBeatIds || []);
   const beforeBlocking = (before && before.blocking) || [];
@@ -2464,14 +2577,14 @@ function shapeAcceptProblems(before, after, ownedBeatIds) {
   const longBefore = countKind(beforeBlocking, 'too_long');
   const longAfter = countKind(afterBlocking, 'too_long');
   if (longAfter > longBefore) {
-    problems.push(`新增 ${longAfter - longBefore} 段超过 ${SHAPE_HARD_MAX} 字`);
+    problems.push(`新增 ${longAfter - longBefore} 段超过 ${profile.paragraphHardMax} 字`);
   }
 
   const runBefore = countKind(beforeBlocking, 'short_run');
   const runAfter = countKind(afterBlocking, 'short_run');
   if (runAfter > runBefore) {
     problems.push(
-      `新增 ${runAfter - runBefore} 处连续 ${SHAPE_SHORT_RUN} 段不足 ${SHAPE_SHORT_FRAGMENT_MAX} 字`
+      `新增 ${runAfter - runBefore} 处连续 ${profile.shortRun} 段不足 ${profile.shortFragmentMax} 字`
     );
   }
 
@@ -2482,7 +2595,7 @@ function shapeAcceptProblems(before, after, ownedBeatIds) {
   const ratioBefore = (before && before.distribution && before.distribution.fragmentRatio) || 0;
   const ratioAfter = (after && after.distribution && after.distribution.fragmentRatio) || 0;
   if (ratioBefore <= limit && ratioAfter > limit) {
-    problems.push(`40–79 字段占比 ${ratioAfter}%（上限 ${limit}%）`);
+    problems.push(`${profile.buckets[1].label} 字段占比 ${ratioAfter}%（上限 ${limit}%）`);
   }
 
   // 文字质感三项：只拦「这次改动新造出来的超限」，原本就超的只要没变差就放行，
@@ -2528,19 +2641,19 @@ function shapeAcceptProblems(before, after, ownedBeatIds) {
 /**
  * 把一组形态违规压缩成给写手看的一句话，同类只报数量，不逐段罗列。
  */
-function describeShapeViolations(rows) {
+function describeShapeViolations(rows, profile = DEFAULT_PROFILE) {
   const list = Array.isArray(rows) ? rows : [];
   const count = list.find((row) => row.kind === 'count');
   const parts = [];
   if (count) parts.push(`实际 ${count.actual} 段，目标是 ${count.expected}±${count.tolerance} 段`);
   const ratio = list.find((row) => row.kind === 'fragment_ratio');
-  if (ratio) parts.push(`40–79 字段占 ${ratio.ratio}%（上限 ${ratio.limit}%）`);
+  if (ratio) parts.push(`${profile.buckets[1].label} 字段占 ${ratio.ratio}%（上限 ${ratio.limit}%）`);
   const avg = list.find((row) => row.kind === 'avg');
   if (avg) parts.push(`段均 ${avg.mean}，范文区间 ${avg.range[0]}–${avg.range[1]}`);
   const shortSentences = list.find((row) => row.kind === 'short_sentence');
   if (shortSentences) {
     parts.push(
-      `≤${SHORT_SENTENCE_MAX_CHARS} 字短句 ${shortSentences.ratio}%（上限 ${shortSentences.limit}%，范文 ${SAMPLE_SHORT_SENTENCE_RATIO}%）`
+      `≤${profile.shortSentenceMaxChars} 字短句 ${shortSentences.ratio}%（上限 ${shortSentences.limit}%，范文 ${SAMPLE_SHORT_SENTENCE_RATIO}%）`
     );
   }
   const quoteDensity = list.find((row) => row.kind === 'quote_density');
@@ -2574,9 +2687,9 @@ function describeShapeViolations(rows) {
     );
   }
   const tooLong = list.filter((row) => row.kind === 'too_long').length;
-  if (tooLong) parts.push(`有 ${tooLong} 段超过 320 字`);
+  if (tooLong) parts.push(`有 ${tooLong} 段超过 ${profile.paragraphHardMax} 字`);
   const shortRun = list.find((row) => row.kind === 'short_run');
-  if (shortRun) parts.push(`有连续 ${shortRun.run} 段不足 40 字`);
+  if (shortRun) parts.push(`有连续 ${shortRun.run} 段不足 ${profile.shortFragmentMax} 字`);
   const talks = list.filter((row) => row.kind === 'dialogue_stack').length;
   if (talks) parts.push('对白连续独立成段');
   const quotes = list.filter((row) => row.kind === 'corner_quote').length;
@@ -2589,7 +2702,7 @@ function describeShapeViolations(rows) {
  *
  * 返回合并前后的两份正文，方便直接对比同一份稿子的两种形态。
  */
-function composeChapterContent({ groups, existingBody = '', mergeScenes = true }) {
+function composeChapterContent({ groups, existingBody = '', mergeScenes = true, profile = DEFAULT_PROFILE }) {
   const stitched = stitchGroups(groups, existingBody);
   if (!mergeScenes) {
     return { content: stitched, contentBeforeMerge: stitched, mergedParagraphs: 0 };
@@ -2599,7 +2712,7 @@ function composeChapterContent({ groups, existingBody = '', mergeScenes = true }
   const body = groups.reduce((text, group) => {
     if (!group.content) return text;
     const rows = splitParagraphs(group.content);
-    const mergedRows = mergeSceneParagraphs(rows);
+    const mergedRows = mergeSceneParagraphs(rows, { maxChars: profile.sceneMergeMax });
     mergedParagraphs += rows.length - mergedRows.length;
     return appendFresh(text, mergedRows.join('\n\n'));
   }, String(existingBody || '').trim());
@@ -2608,20 +2721,43 @@ function composeChapterContent({ groups, existingBody = '', mergeScenes = true }
 }
 
 /**
- * 截到不超过 maxChars 的最后一个完整自然段。只在跑飞（>7000 字）时用，
- * 正常写作不触发；截断只在汇报里说明，不回头改正文切分。
+ * 压到不超过 maxChars，且**永不删除最后一个自然段**。
+ *
+ * 旧实现从末尾往前 pop，超限时会把章末钩子一起删掉（实测第 4 篇就是这样
+ * 变成平铺收尾）。现在把末段单独保护起来，只从它前面的正文尾部往前删：
+ * 保住开头与章末钩子，删掉的是靠近结尾的铺陈段。
+ *
+ * 极端情况下只剩末段仍超限，也保留末段并标记 trimmed——宁可超出上限，
+ * 也不交付一个没有结尾的章节。
+ *
+ * @returns {{text: string, trimmed: boolean, removedParagraphs: number, keptLast: boolean}}
  */
 function trimToChars(text, maxChars) {
   const paragraphs = splitParagraphs(text);
-  const joined = (rows) => rows.join('\n\n');
-  if (countWords(joined(paragraphs)) <= maxChars) {
-    return { text: joined(paragraphs), trimmed: false };
+  if (!paragraphs.length) {
+    return { text: '', trimmed: false, removedParagraphs: 0, keptLast: false };
   }
 
-  while (paragraphs.length > 1 && countWords(joined(paragraphs)) > maxChars) {
-    paragraphs.pop();
+  const join = (body, last) => (last ? [...body, last] : body).join('\n\n');
+  const firstPass = join(paragraphs.slice(0, -1), paragraphs[paragraphs.length - 1]);
+  if (countWords(firstPass) <= maxChars) {
+    return { text: firstPass, trimmed: false, removedParagraphs: 0, keptLast: true };
   }
-  return { text: joined(paragraphs), trimmed: true };
+
+  const last = paragraphs[paragraphs.length - 1];
+  const body = paragraphs.slice(0, -1);
+  let removed = 0;
+  while (body.length && countWords(join(body, last)) > maxChars) {
+    body.pop();
+    removed += 1;
+  }
+
+  return {
+    text: join(body, last),
+    trimmed: true,
+    removedParagraphs: removed,
+    keptLast: true,
+  };
 }
 
 /**
@@ -2635,7 +2771,7 @@ function trimToChars(text, maxChars) {
  *
  * 拆分点在句子边界，正文一个字不增删；与「静默改写作者文字」是两回事。
  */
-function rebalanceParagraphShape(text) {
+function rebalanceParagraphShape(text, profile = DEFAULT_PROFILE) {
   const paragraphs = splitParagraphs(text);
   const meanOf = (rows) =>
     rows.length
@@ -2648,12 +2784,12 @@ function rebalanceParagraphShape(text) {
 
   // 先拆：段均超标时，挑最长的多句段对半拆。
   while (guard < 400) {
-    if (meanOf(paragraphs) <= SHAPE_MEAN_MAX) break;
+    if (meanOf(paragraphs) <= profile.meanMax) break;
     let bestIndex = -1;
     let bestChars = 0;
     paragraphs.forEach((paragraph, index) => {
       const chars = countWords(paragraph);
-      if (sentenceCount(paragraph) < 2 || chars < SHAPE_PARAGRAPH_MAX) return;
+      if (sentenceCount(paragraph) < 2 || chars < profile.paragraphMax) return;
       if (chars > bestChars) {
         bestChars = chars;
         bestIndex = index;
@@ -2679,7 +2815,7 @@ function rebalanceParagraphShape(text) {
     // 宁可留着 150 字让自检如实报「偏高」，也不制造一堆 75 字的碎段。
     const next = paragraphs.slice();
     next.splice(bestIndex, 1, left, right);
-    if (meanOf(next) < SHAPE_MEAN_MIN) break;
+    if (meanOf(next) < profile.meanMin) break;
     paragraphs.splice(bestIndex, 1, left, right);
     split += 1;
     guard += 1;
@@ -2688,11 +2824,11 @@ function rebalanceParagraphShape(text) {
   // 再合：只有段均偏低时才合，且合完不超过段均上限 129。
   // 用 129 而不是 160，避免「合到 150 → 又超均 → 再拆」来回震荡。
   while (guard < 400 && paragraphs.length > 1) {
-    if (meanOf(paragraphs) >= SHAPE_MEAN_MIN) break;
+    if (meanOf(paragraphs) >= profile.meanMin) break;
     let best = null;
     for (let i = 0; i < paragraphs.length - 1; i += 1) {
       const combined = countWords(paragraphs[i]) + countWords(paragraphs[i + 1]);
-      if (combined > SHAPE_MEAN_MAX) continue;
+      if (combined > profile.meanMax) continue;
       if (!best || combined < best.combined) best = { i, combined };
     }
     if (!best) break;
@@ -2710,13 +2846,15 @@ function rebalanceParagraphShape(text) {
   };
 }
 
-/** 交付形态 = 跑飞截断 + 段落节奏校正；截断与拆合都写进 stats。 */
-function finalizeChapterShape(text) {
-  const normalized = normalizeChapterShape(text);
-  const rebalanced = rebalanceParagraphShape(normalized.content);
+/** 交付形态 = 跑飞兜底截断 + 段落节奏校正；截断与拆合都写进 stats。 */
+function finalizeChapterShape(text, profile = DEFAULT_PROFILE) {
+  const normalized = normalizeChapterShape(text, profile);
+  const rebalanced = rebalanceParagraphShape(normalized.content, profile);
   return {
     content: rebalanced.content,
     truncated: normalized.truncated,
+    removedParagraphs: normalized.removedParagraphs,
+    keptLast: normalized.keptLast,
     originalChars: normalized.originalChars,
     chars: countWords(rebalanced.content),
     rebalance: {
@@ -2729,22 +2867,106 @@ function finalizeChapterShape(text) {
 }
 
 /**
- * 交付前的安全兜底：只挡 7000 字以上的跑飞，不做任何段落合并或拆分。
+ * 写作链路中途的安全兜底：只挡「跑飞」，不按验收上限删稿。
+ *
+ * 这里用 profile.runawayMaxChars（默认仍是 7000，按作品目标比例缩放），
+ * 而不是严格交付上限 maxChapterChars（默认 6056）。原因：起稿、重写、扩写
+ * 每个阶段结束都会走到这里，如果中途就按 6056 硬删，后面的定点压缩根本
+ * 没有机会执行，被删掉的段落也回不来。严格上限在整轮写作结束、交付之前
+ * 统一处理（先压缩、后硬删）。
+ *
+ * 截断时最后一段始终保留，见 trimToChars。
  *
  * @param {string} text
- * @returns {{content: string, truncated: boolean, originalChars: number, chars: number}}
+ * @param {object} [profile]
+ * @returns {{content: string, truncated: boolean, removedParagraphs: number, keptLast: boolean, originalChars: number, chars: number}}
  */
-function normalizeChapterShape(text) {
+function normalizeChapterShape(text, profile = DEFAULT_PROFILE) {
   const original = String(text || '').trim();
   const originalChars = countWords(original);
-  const capped = trimToChars(original, MAX_CHAPTER_CHARS);
+  const runawayMax = Number(profile.runawayMaxChars) > 0
+    ? profile.runawayMaxChars
+    : MAX_CHAPTER_CHARS;
+  const capped = trimToChars(original, runawayMax);
 
   return {
     content: capped.text,
     truncated: capped.trimmed,
+    removedParagraphs: capped.removedParagraphs,
+    keptLast: capped.keptLast,
     originalChars,
     chars: countWords(capped.text),
   };
+}
+
+/**
+ * 选出值得压缩的长段，并生成「只压这些段」的定点指令。
+ *
+ * 只在整章超过严格上限时调用一次。选择规则：
+ *   - 最后一段永不入选（章末钩子不能动）；
+ *   - 优先挑最长的段落，最多 6 段；
+ *   - 估算每段能压掉约 45%，按超出量决定选几段，避免把整章都洗一遍。
+ *
+ * 返回 null 表示没有可压缩对象（例如正文只有一段），调用方直接回落硬删。
+ *
+ * @param {string} text
+ * @param {object} profile
+ * @returns {{targets: Array<{index:number, chars:number}>, excess:number, instruction:string}|null}
+ */
+function buildLengthCompressionInstruction(text, profile = DEFAULT_PROFILE) {
+  const paragraphs = splitParagraphs(text);
+  const totalChars = countWords(paragraphs.join('\n\n'));
+  const maxChars = Number(profile.maxChapterChars) > 0
+    ? profile.maxChapterChars
+    : MAX_CHAPTER_CHARS;
+  const excess = totalChars - maxChars;
+  if (excess <= 0 || paragraphs.length < 2) return null;
+
+  const candidates = paragraphs
+    .slice(0, -1)
+    .map((paragraph, index) => ({ index, chars: countWords(paragraph) }))
+    .filter((row) => row.chars >= 60)
+    .sort((a, b) => b.chars - a.chars);
+
+  if (!candidates.length) return null;
+
+  const targets = [];
+  let estimatedSaving = 0;
+  for (const candidate of candidates) {
+    if (targets.length >= 6) break;
+    targets.push(candidate);
+    // 与提示词里「压到原文 50%–65%」对应，取中值估算。
+    estimatedSaving += candidate.chars * 0.4;
+    if (estimatedSaving >= excess) break;
+  }
+  targets.sort((a, b) => a.index - b.index);
+
+  const blocks = targets.map(({ index }) => [
+    `【第 ${index} 段】`,
+    '原文：',
+    paragraphs[index],
+  ].join('\n')).join('\n\n');
+
+  const instruction = [
+    '你是一名长篇小说修稿员。下面这一章超过了字数上限，需要做一次定点压缩。',
+    `当前约 ${totalChars} 字，必须压到 ${maxChars} 字以内（含标点）。`,
+    '',
+    '硬性约束：',
+    '1. 只允许修改下面列出的段落，其他段落（尤其最后一段）必须原样保留。',
+    '2. 不得增删段落，不得拆分或合并段落；revisions 的段落序号只能来自列出的序号。',
+    '3. 每段压到原文的 50%–65%：删掉重复的动作、神态、环境渲染、解释和同义反复。',
+    '4. 必须保留：发生的事件、新信息、人物选择与动机、关系变化、关键道具的归属、数量与日期、伏笔。',
+    '5. 不得新增原文没有的人名、地名、道具、数字或事实，不得改变任何事实与立场。',
+    '6. 不要输出解释或 markdown，只输出一个 JSON 对象。',
+    '',
+    '输出格式：',
+    '{"revisions":[{"paragraphIndex":0,"text":"压缩后的整段","reason":"一句话"}]}',
+    '',
+    '需要压缩的段落：',
+    blocks,
+  ].join('\n');
+
+  return { targets, excess, totalChars, maxChars, instruction };
 }
 
 /**
@@ -2801,10 +3023,11 @@ async function draftInSegments({
   mergeScenes = true,
   brief = null,
   characters = [],
+  profile = DEFAULT_PROFILE,
   log = () => {},
   progress = () => {},
 }) {
-  const groups = planSegments(plan);
+  const groups = planSegments(plan, profile);
   const calls = [];
   let callCount = 0;
   let degraded = '';
@@ -2827,7 +3050,7 @@ async function draftInSegments({
    * 不做拆段：字数不够交给续写与扩写，拆段只会把段均拉下来。
    */
   const trimDraft = (target) => {
-    const trim = trimBeatParagraphs(target, plan, target.beatIds);
+    const trim = trimBeatParagraphs(target, plan, target.beatIds, { profile });
     draftTrimmed += trim.merged;
     if (trim.overflow > 0) {
       draftOverflow.push({
@@ -2876,7 +3099,7 @@ async function draftInSegments({
     // 尾三段仍然保留，但只负责衔接语气，不再是唯一记忆。
     const ledger = buildGroupLedger({ groups, groupIndex: group.index, characters });
     if (ledger) ledgerGroups += 1;
-    const instruction = buildSegmentInstruction({ plan, group, groups, tail, brief, ledger });
+    const instruction = buildSegmentInstruction({ plan, group, groups, tail, brief, ledger, profile });
 
     let out;
     try {
@@ -2924,9 +3147,10 @@ async function draftInSegments({
         plan,
         group,
         groups,
-        tail: continuationAnchor(group.content),
+        tail: continuationAnchor(group.content, profile),
         remainingChars,
         brief,
+        profile,
       });
 
       try {
@@ -2956,14 +3180,14 @@ async function draftInSegments({
     }
   }
 
-  const composed = composeChapterContent({ groups, existingBody, mergeScenes });
+  const composed = composeChapterContent({ groups, existingBody, mergeScenes, profile });
   // 作者明确关掉场景合并（mergeScenes=false）时，也不做交付前的拆合：
   // 那等于绕过开关改了正文段落。形态不合只会如实报在自检里。
   const normalized =
     mergeScenes === false
-      ? normalizeChapterShape(composed.content)
-      : finalizeChapterShape(composed.content);
-  const beforeNormalized = normalizeChapterShape(composed.contentBeforeMerge);
+      ? normalizeChapterShape(composed.content, profile)
+      : finalizeChapterShape(composed.content, profile);
+  const beforeNormalized = normalizeChapterShape(composed.contentBeforeMerge, profile);
   // 拼接后立刻检查：重复描写与时间倒序只记问题，重写交给 rewriteMissingGroups。
   const continuityIssues = detectContinuityIssues({ groups });
   return {
@@ -3039,6 +3263,7 @@ async function rewriteMissingGroups({
   continuityIssues = [],
   mustRevealIds = [],
   prematureReveal = [],
+  profile = DEFAULT_PROFILE,
   log = () => {},
   progress = () => {},
 }) {
@@ -3189,6 +3414,7 @@ async function rewriteMissingGroups({
       nextHead,
       brief,
       mustReveal,
+      profile,
     });
 
     count += 1;
@@ -3248,7 +3474,8 @@ async function rewriteMissingGroups({
 
     // 写回前的全章交付判定：作为「这次重写新造了哪些违规」的对照基线。
     const beforeDelivery = evaluateShapeDelivery(
-      checkParagraphShape(plan, composeChapterContent({ groups, existingBody, mergeScenes }).content)
+      checkParagraphShape(plan, composeChapterContent({ groups, existingBody, mergeScenes, profile }).content, profile),
+      profile
     );
     group.content = snapshot;
     if (!cleaned.length) {
@@ -3270,17 +3497,19 @@ async function rewriteMissingGroups({
     // 先按拍瘦身，再判净增：把重写拆碎的段合回去，别让「段数超」白触发整组回滚。
     // 合并只减不删，形态改好的部分保住；合不动才在下面按段数回滚。
     // 瘦身收到「计划段数」而不是「计划 +2」：那 ±2 正是扩写要用的追加名额。
-    const trim = trimBeatParagraphs(group, plan, beats.map((beat) => beat.id), { chunks });
+    const trim = trimBeatParagraphs(group, plan, beats.map((beat) => beat.id), { chunks, profile });
 
     const afterDelivery = evaluateShapeDelivery(
-      checkParagraphShape(plan, composeChapterContent({ groups, existingBody, mergeScenes }).content)
+      checkParagraphShape(plan, composeChapterContent({ groups, existingBody, mergeScenes, profile }).content, profile),
+      profile
     );
     // 形态验收与交付同一把尺子：只拦这次重写新造出来的 >320、连续 3 段 <40、
     // 40–79 超配额。全章本来就有的问题不该由一次重写背锅。
     const shapeProblems = shapeAcceptProblems(
       beforeDelivery,
       afterDelivery,
-      beats.map((beat) => beat.id)
+      beats.map((beat) => beat.id),
+      profile
     );
     // 内容不缩水优先于段落形态：本组被砍掉 15% 以上就整组回滚。
     // 形态/禁写问题保留原状，由交付自检如实报出——不因为回滚就把违规报成通过。
@@ -3297,7 +3526,7 @@ async function rewriteMissingGroups({
     // 瘦身之后仍超容差：说明同拍里找不到能合的一对（每对合并都会超 140 字），
     // 这时才回滚，并在原因里写明是段数问题而不是缩水。
     const countReason = trim.overflow > 0
-      ? `重写后段数仍超出计划 ±${SHAPE_BEAT_TOLERANCE}（多 ${trim.overflow} 段，无法再合并）`
+      ? `重写后段数仍超出计划 ±${profile.beatTolerance}（多 ${trim.overflow} 段，无法再合并）`
       : '';
     // 缩水只在「没把形态改好」时才算问题：一次重写如果确实修好了本轮点名的
     // 形态问题，就该保留，不能因为比原稿短就回滚成那份明知不合格的长稿。
@@ -3349,14 +3578,14 @@ async function rewriteMissingGroups({
     rewroteGroups += 1;
   }
 
-  const composed = composeChapterContent({ groups, existingBody, mergeScenes });
+  const composed = composeChapterContent({ groups, existingBody, mergeScenes, profile });
   // 作者明确关掉场景合并（mergeScenes=false）时，也不做交付前的拆合：
   // 那等于绕过开关改了正文段落。形态不合只会如实报在自检里。
   const normalized =
     mergeScenes === false
-      ? normalizeChapterShape(composed.content)
-      : finalizeChapterShape(composed.content);
-  const beforeNormalized = normalizeChapterShape(composed.contentBeforeMerge);
+      ? normalizeChapterShape(composed.content, profile)
+      : finalizeChapterShape(composed.content, profile);
+  const beforeNormalized = normalizeChapterShape(composed.contentBeforeMerge, profile);
   return {
     groups,
     content: normalized.content,
@@ -3403,7 +3632,7 @@ const EXPAND_MIN_NET_RATIO = 0.5;
  * 分别少了 148 与 228 字。这里把任务改成「只追加」，拼接交给代码，
  * 并写清本次最多还能加几段（计划 ±2）。
  */
-function buildExpandInstruction({ group, groups, beats, shots, feedback = '' }) {
+function buildExpandInstruction({ group, groups, beats, shots, feedback = '', profile = DEFAULT_PROFILE }) {
   const shotById = new Map((shots || []).map((shot) => [shot.id, shot]));
   // 每拍现有段数：段数上限按计划 ±2，超了先丢新增段，不丢原稿。
   const paragraphs = splitParagraphs(group.content);
@@ -3417,7 +3646,7 @@ function buildExpandInstruction({ group, groups, beats, shots, feedback = '' }) 
     const shot = shotById.get(beat.id);
     const planned = Number(beat.paragraphs) || 0;
     const have = haveById.get(beat.id) || 0;
-    const room = planned ? Math.max(0, planned + SHAPE_BEAT_TOLERANCE - have) : planned;
+    const room = planned ? Math.max(0, planned + profile.beatTolerance - have) : planned;
     const target = Number(shot && shot.target) || 0;
     const current = Number(shot && shot.chars) || 0;
     const gap = Math.max(0, target - current);
@@ -3437,7 +3666,7 @@ function buildExpandInstruction({ group, groups, beats, shots, feedback = '' }) 
     '按上面的差额补足，补到目标即可，不要超目标 10% 以上。',
     '',
     '## 写法',
-    '1. 每段 80–140 字（含标点），只写环境、动作、器物、人物心理、对白往复。',
+    `1. 每段 ${profile.paragraphMin}–${profile.paragraphMax} 字（含标点），只写环境、动作、器物、人物心理、对白往复。`,
     '2. 本次最多再加的段数写在上面；宁可按上限少给，也不要超出。',
     '3. 不要重复已有段落里写过的话，不要写总结句，不要用空段、拆句或加标点凑字数。',
     '4. 只补细节，不推进情节、不新增事件、不提前揭示本章悬念。',
@@ -3464,13 +3693,13 @@ function buildExpandInstruction({ group, groups, beats, shots, feedback = '' }) 
  * @param {string[]} opts.additions 模型返回的新增段落
  * @param {number} opts.capacity 本次最多还能加几段
  */
-function filterAppendParagraphs({ tail = [], additions = [], capacity = Infinity }) {
+function filterAppendParagraphs({ tail = [], additions = [], capacity = Infinity, profile = DEFAULT_PROFILE }) {
   const kept = [];
   const dropped = [];
   const shortChars = () => {
     const history = [...tail.map((p) => countWords(p)), ...kept.map((p) => countWords(p))];
     let run = 0;
-    for (let i = history.length - 1; i >= 0 && history[i] < SHAPE_SHORT_FRAGMENT_MAX; i -= 1) {
+    for (let i = history.length - 1; i >= 0 && history[i] < profile.shortFragmentMax; i -= 1) {
       run += 1;
     }
     return run;
@@ -3483,16 +3712,16 @@ function filterAppendParagraphs({ tail = [], additions = [], capacity = Infinity
       dropped.push({ index, chars, reason: '是空段' });
       return;
     }
-    if (chars > SHAPE_PARAGRAPH_MAX) {
-      dropped.push({ index, chars, reason: `${chars} 字超过 ${SHAPE_PARAGRAPH_MAX}` });
+    if (chars > profile.paragraphMax) {
+      dropped.push({ index, chars, reason: `${chars} 字超过 ${profile.paragraphMax}` });
       return;
     }
     if (kept.length >= capacity) {
       dropped.push({ index, chars, reason: '超出本拍段数上限' });
       return;
     }
-    if (chars < SHAPE_SHORT_FRAGMENT_MAX && shortChars() + 1 >= SHAPE_SHORT_RUN) {
-      dropped.push({ index, chars, reason: `会形成连续 ${SHAPE_SHORT_RUN} 段不足 ${SHAPE_SHORT_FRAGMENT_MAX} 字` });
+    if (chars < profile.shortFragmentMax && shortChars() + 1 >= profile.shortRun) {
+      dropped.push({ index, chars, reason: `会形成连续 ${profile.shortRun} 段不足 ${profile.shortFragmentMax} 字` });
       return;
     }
     kept.push(text);
@@ -3523,11 +3752,11 @@ function expandedBeatsFrom(out, shots) {
 /** 扩写段落只差 1–4 字到 80 时，就地补一句，不整次回滚。 */
 const MICRO_PATCH_MAX_SHORTFALL = 4;
 
-function microPatchNearMiss(paragraphs) {
+function microPatchNearMiss(paragraphs, profile = DEFAULT_PROFILE) {
   const patches = [];
   paragraphs.forEach((paragraph, index) => {
     const before = countWords(paragraph);
-    const shortfall = SHAPE_PARAGRAPH_MIN - before;
+    const shortfall = profile.paragraphMin - before;
     if (shortfall < 1 || shortfall > MICRO_PATCH_MAX_SHORTFALL) return;
     const sentence = paragraph.includes('雪')
       ? '雪还在下。'
@@ -3591,6 +3820,7 @@ function appendExpandedBeats(group, additions) {
  *          合不回来了，这组只能回滚）；overflowBeats 记是哪几拍合不动。
  */
 function trimBeatParagraphs(group, plan, rewrittenBeatIds, options = {}) {
+  const profile = options.profile || DEFAULT_PROFILE;
   const beats = Array.isArray(group.beats) ? group.beats : [];
   const planBeats = Array.isArray(plan?.beats) ? plan.beats : [];
   const plannedById = new Map(planBeats.map((beat) => [beat.id, Number(beat.paragraphs) || 0]));
@@ -3619,9 +3849,9 @@ function trimBeatParagraphs(group, plan, rewrittenBeatIds, options = {}) {
       const combined = left + right;
       // 合完不能超合并上限（160）：超了就不许再合，交给拆段处理。
       // 也不能还是碎段（<40 字）。
-      if (combined > SHAPE_MERGE_MAX || combined < SHAPE_SHORT_FRAGMENT_MAX) continue;
+      if (combined > profile.mergeMax || combined < profile.shortFragmentMax) continue;
       // 优先合出 80–140 字的段（范文主力区间），其次合短的。
-      const score = [combined > SHAPE_PARAGRAPH_MAX ? 1 : 0, combined];
+      const score = [combined > profile.paragraphMax ? 1 : 0, combined];
       if (
         !best ||
         score[0] < best.score[0] ||
@@ -3661,7 +3891,7 @@ function trimBeatParagraphs(group, plan, rewrittenBeatIds, options = {}) {
       const planned = plannedOf(beat);
       if (!planned) return null;
       const count = chunks[index].length;
-      const limit = planned + SHAPE_BEAT_TOLERANCE;
+      const limit = planned + profile.beatTolerance;
       if (count <= limit) return null;
       return { beatId: beat.id, count, limit, excess: count - limit };
     })
@@ -3692,6 +3922,7 @@ async function expandMissingBeats({
   callCount = 0,
   mergeScenes = true,
   measureShots = null,
+  profile = DEFAULT_PROFILE,
   log = () => {},
   progress = () => {},
 }) {
@@ -3746,14 +3977,14 @@ async function expandMissingBeats({
       const capacityOf = (beat) => {
         const planned = Number(beat.paragraphs) || 0;
         const have = haveById.get(beat.id) || 0;
-        return planned ? Math.max(0, planned + SHAPE_BEAT_TOLERANCE - have) : Infinity;
+        return planned ? Math.max(0, planned + profile.beatTolerance - have) : Infinity;
       };
       const blockedBeats = beats.filter((beat) => capacityOf(beat) === 0);
       if (blockedBeats.length) {
         const detail = blockedBeats
           .map((beat) => {
             const planned = Number(beat.paragraphs) || 0;
-            return `${beat.id}: 本拍已有 ${haveById.get(beat.id) || 0} 段，已到计划 ${planned} ±${SHAPE_BEAT_TOLERANCE} 的上限，没有追加名额`;
+            return `${beat.id}: 本拍已有 ${haveById.get(beat.id) || 0} 段，已到计划 ${planned} ±${profile.beatTolerance} 的上限，没有追加名额`;
           })
           .join('\n');
         for (const beat of blockedBeats) {
@@ -3769,7 +4000,7 @@ async function expandMissingBeats({
             capacity: 0,
             blocked: 'no_capacity',
             dropped: [],
-            problems: [`本拍已有 ${have} 段，已到计划 ${planned} ±${SHAPE_BEAT_TOLERANCE} 的上限，没有追加名额`],
+            problems: [`本拍已有 ${have} 段，已到计划 ${planned} ±${profile.beatTolerance} 的上限，没有追加名额`],
           });
         }
         lastProblems = detail.split('\n');
@@ -3786,7 +4017,7 @@ async function expandMissingBeats({
         break;
       }
       progress({ phase: 'expand', index: group.index, total: groups.length, beatIds: openBeats.map((b) => b.id) });
-      const instruction = buildExpandInstruction({ group, groups, beats: openBeats, shots: groupShots, feedback });
+      const instruction = buildExpandInstruction({ group, groups, beats: openBeats, shots: groupShots, feedback, profile });
       count += 1;
       const startedAt = Date.now();
       let out;
@@ -3818,7 +4049,7 @@ async function expandMissingBeats({
       // Y3：新增段只差 1–4 字到 80 时就地补一句，再验收。
       const patches = [];
       for (const row of rows) {
-        for (const patch of microPatchNearMiss(row.paragraphs)) {
+        for (const patch of microPatchNearMiss(row.paragraphs, profile)) {
           patches.push({ beatId: row.id, ...patch });
           microPatched.push({ group: group.index, beatId: row.id, call: count, ...patch });
         }
@@ -3870,6 +4101,7 @@ async function expandMissingBeats({
           tail: beforeSlices.get(beat.id) || [],
           additions: row.paragraphs,
           capacity,
+          profile,
         });
         if (verdict.dropped.length) {
           const detail = verdict.dropped.map((item) => `第 ${item.index + 1} 段${item.reason}`);
@@ -3980,9 +4212,9 @@ async function expandMissingBeats({
     const stillShots = passShots.filter((shot) => !acceptedBeatIds.has(shot.id));
     let nextShots = stillShots;
     if (typeof measureShots === 'function') {
-      const report = measureShots(composeChapterContent({ groups, mergeScenes }).content);
+      const report = measureShots(composeChapterContent({ groups, mergeScenes, profile }).content);
       if (report && report.applicable !== false) {
-        const newly = findShortShots(plan, report).filter(
+        const newly = findShortShots(plan, report, SHOT_FILL_RATIO, profile).filter(
           (shot) => !allShots.some((item) => item.id === shot.id)
         );
         if (newly.length) {
@@ -3998,8 +4230,8 @@ async function expandMissingBeats({
     passShots = nextShots;
   }
 
-  const composed = composeChapterContent({ groups, mergeScenes });
-  const normalized = finalizeChapterShape(composed.content);
+  const composed = composeChapterContent({ groups, mergeScenes, profile });
+  const normalized = finalizeChapterShape(composed.content, profile);
   return {
     groups,
     content: normalized.content,
@@ -4100,6 +4332,7 @@ module.exports = {
   MERGE_MAX_PARAGRAPH_CHARS,
   SCENE_SHIFT_RE,
   PARAGRAPH_SHAPE_RULES,
+  buildParagraphShapeRules,
   SHAPE_PARAGRAPH_MIN,
   SHAPE_PARAGRAPH_MAX,
   SHAPE_BEAT_TOLERANCE,
@@ -4166,6 +4399,7 @@ module.exports = {
   stitchGroups,
   trimToChars,
   normalizeChapterShape,
+  buildLengthCompressionInstruction,
   rebalanceParagraphShape,
   SHAPE_MERGE_MAX,
   needsContinuation,

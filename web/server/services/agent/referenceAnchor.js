@@ -144,8 +144,9 @@ async function withdrawAnchor(userId) {
 function formatAnchorBlock(content) {
   const body = typeof content === 'string' ? content : String(content?.content || '');
   return [
-    '## 范文编排锚点',
-    '质量参照，不要照抄句子，要照它的编排方式。',
+    '## 范文质量参照（作者主动开启）',
+    '只对照「目标是否具体、阻碍是否有效、代价是否落地、信息是否推进」这些质量标准；' +
+      '不要照抄句子，不要套用它的情节、六段结构或篇幅配比。本章发生什么，以紧挨它的本章事件链为准。',
     `来源：${ANCHOR_SOURCE.file}（${ANCHOR_SOURCE.paragraphs} 段 / ${ANCHOR_SOURCE.chars} 字 / ${ANCHOR_SOURCE.beats} 拍），作者已授权本次注入。`,
     '',
     body,

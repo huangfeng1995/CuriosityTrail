@@ -220,8 +220,8 @@ test('默认关闭：未开启、未确认都不注入', async () => {
   await chatAs(cookie, '按大纲写这一章', { workId, chapterId });
 
   const writerSystem = String(fakeModel.calls[callBefore + 1].messages[0].content || '');
-  assert.ok(!writerSystem.includes('## 范文编排锚点'), '未授权时绝不能注入锚点');
-  assert.ok(!writerSystem.includes('质量参照，不要照抄句子'), '未授权时连声明都不该出现');
+  assert.ok(!writerSystem.includes('## 范文质量参照'), '未授权时绝不能注入锚点');
+  assert.ok(!writerSystem.includes('不要套用它的情节、六段结构或篇幅配比'), '未授权时连声明都不该出现');
 });
 
 test('确认开启后注入，紧挨节拍表且长度不超限', async () => {
@@ -254,13 +254,13 @@ test('确认开启后注入，紧挨节拍表且长度不超限', async () => {
 
   const writerSystem = String(fakeModel.calls[callBefore + 1].messages[0].content || '');
   const planIndex = writerSystem.indexOf('## 本章节拍表（硬约束，必须覆盖）');
-  const anchorIndex = writerSystem.indexOf('## 范文编排锚点');
+  const anchorIndex = writerSystem.indexOf('## 范文质量参照');
   assert.ok(planIndex >= 0, '节拍表应当在写手 system 里');
   assert.ok(anchorIndex >= 0, '授权后应当注入锚点');
   assert.ok(anchorIndex > planIndex, '锚点要紧挨节拍表之后');
 
   const anchorBlock = writerSystem.slice(anchorIndex);
-  assert.match(anchorBlock, /质量参照，不要照抄句子，要照它的编排方式/, '必须写明这是参照不是抄写');
+  assert.match(anchorBlock, /不要照抄句子，不要套用它的情节、六段结构或篇幅配比/, '必须写明只参照质量，不套用范文结构');
   assert.match(anchorBlock, /目标—阻碍—代价/, '要保留编排示范');
   assert.ok(
     Array.from(anchorBlock).length <= referenceAnchor.ANCHOR_MAX_CHARS,
@@ -298,5 +298,5 @@ test('撤回后清空内容并留标记，不再注入', async () => {
   await chatAs(cookie, '按大纲写这一章', { workId, chapterId });
 
   const writerSystem = String(fakeModel.calls[callBefore + 1].messages[0].content || '');
-  assert.ok(!writerSystem.includes('## 范文编排锚点'), '撤回后不得再注入');
+  assert.ok(!writerSystem.includes('## 范文质量参照'), '撤回后不得再注入');
 });

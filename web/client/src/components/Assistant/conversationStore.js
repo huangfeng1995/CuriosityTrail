@@ -131,6 +131,8 @@ export function mapConversationMessages(rawMessages, roles, chapterId) {
       reason: m.reason || '',
       citations: m.citations || [],
       findings: Array.isArray(m.findings) ? m.findings : [],
+      // 写后质量自检：刷新/切章回来仍能看到通过与否、哪些是提醒。
+      qualityReview: m.qualityReview || null,
       // 历史消息也保留节拍/降级/冲突徽标：payload 里存了同一份结构化结果。
       beatCheck: m.beatCheck || null,
       planDegraded: m.planDegraded || '',

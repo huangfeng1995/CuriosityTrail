@@ -16,6 +16,7 @@ export default function PlanPauseCard({
   disabled = false,
   onChoose,
   onAbandon,
+  onEditChain,
 }) {
   if (!pause) {
     if (!chosenLabel && !abandoned) return null;
@@ -44,7 +45,8 @@ export default function PlanPauseCard({
     <div className="ct-plan-pause">
       <div className="ct-plan-pause-head">
         <GitBranch size={13} />
-        <span>开写前定这一拍</span>
+        <span>开写前看一眼事件链</span>
+        <span className="ct-plan-pause-ai-tag">事件链可改</span>
       </div>
       {pause.goal && <div className="ct-plan-pause-goal">本节抉择：{pause.goal}</div>}
 
@@ -76,6 +78,14 @@ export default function PlanPauseCard({
       </div>
 
       <div className="ct-plan-pause-actions">
+        <button
+          type="button"
+          className="ct-plan-pause-edit"
+          disabled={disabled}
+          onClick={() => onEditChain?.(pause)}
+        >
+          改事件链
+        </button>
         <button
           type="button"
           className="ct-plan-pause-pass"

@@ -344,6 +344,8 @@ export default function AssistantSidebar() {
         // 规划与章末检查的结构化结果：卡片上用小徽标展示，
         // 不塞进正文，也不改变正文列宽。
         beatCheck: null,
+        // 写后质量自检结果：流式返回时由 action 事件补上。
+        qualityReview: null,
         planDegraded: '',
         anchorViolations: [],
         // 这一条出自哪一章。换章后消息仍留在右栏，
@@ -520,6 +522,8 @@ export default function AssistantSidebar() {
                   findings: Array.isArray(event.findings) ? event.findings : [],
                   // 节拍覆盖与规划降级：只做结构化徽标，不改正文。
                   beatCheck: event.beatCheck || null,
+                  // 写后质量自检结果；未触发时保持 null，卡片不出现。
+                  qualityReview: event.qualityReview || null,
                   planDegraded: event.planDegraded || '',
                   // 形态缺口与后台修订：正文照常交付，修订任务在后台跑。
                   shapeShortfall: Array.isArray(event.shapeShortfall)
@@ -580,6 +584,26 @@ export default function AssistantSidebar() {
                   },
                 },
               });
+              // 编辑区的「事件链」入口同步刷新，作者不用重新展开才能看到。
+              window.dispatchEvent(
+                new CustomEvent('ct:story-chain-changed', {
+                  detail: {
+                    chapterId: event.chapterId || chapter?.id || '',
+                    planId: event.planId,
+                  },
+                })
+              );
+            } else if (event.type === 'story_plan') {
+              // 事件链已生成（无论是否停在抉择点）：通知编辑区刷新入口。
+              window.dispatchEvent(
+                new CustomEvent('ct:story-chain-changed', {
+                  detail: {
+                    chapterId: event.chapterId || chapter?.id || '',
+                    planId: event.planId,
+                    source: event.source || '',
+                  },
+                })
+              );
             } else if (event.type === 'done') {
               // 作者在生成中途切去了别的章：这条会话属于发起的章，
               // 不能写进当前章的 store，等切回来按指针恢复即可。
@@ -832,6 +856,26 @@ export default function AssistantSidebar() {
       }
     },
     [chapter?.id, dispatch, send, sending]
+  );
+
+  /**
+   * 「改事件链」：展开编辑区的事件链面板。
+   *
+   * 不在侧栏里再做一套编辑器：作者改结构时需要看着正文和章节树，
+   * 编辑区顶部那一条已经有完整的事件链表单。这里只负责把它打开并
+   * 定位到当前章；保存后回到侧栏点「按这一版写」即可继续。
+   */
+  const editPlanChain = useCallback(
+    (msg) => {
+      const planId = msg?.planPause?.planId || '';
+      window.dispatchEvent(
+        new CustomEvent('ct:story-chain-changed', {
+          detail: { chapterId: chapter?.id || '', planId, open: true },
+        })
+      );
+      toast.info('改完保存，再点「按原计划写」，就会用你改后的版本。');
+    },
+    [chapter?.id, toast]
   );
 
   /** 放弃这次规划：不写正文，计划行留档。 */
@@ -1496,10 +1540,12 @@ export default function AssistantSidebar() {
           onJumpToFinding={jumpToFinding}
           onChoosePlan={decidePlan}
           onAbandonPlan={abandonPlan}
+          onEditChain={editPlanChain}
           onDismissSystem={(msg) => dispatch({ type: 'message/remove', id: msg.id })}
           onApplyRepair={applyShapeRepair}
           onKeepRepair={keepShapeRepair}
           onCancelRepair={cancelShapeRepair}
+          workId={work?.id || ''}
         />
       </div>
 

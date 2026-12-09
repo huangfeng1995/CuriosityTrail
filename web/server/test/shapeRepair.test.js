@@ -14,6 +14,7 @@ const assert = require('node:assert');
 
 const shapeRepair = require('../services/agent/shapeRepair');
 const { countWords } = require('../services/wordCount');
+const { resolveShapeProfile } = require('../services/agent/shapeProfile');
 
 /** 一段约 100 字、全由短句组成的正文。 */
 function shortSentenceParagraph() {
@@ -157,4 +158,33 @@ test('runRepair 的模型补丁按段应用后，段数保持不变', async () =
 
   assert.strictEqual(result.content.split(/\n+/).filter(Boolean).length, 6);
   assert.ok(result.calls <= shapeRepair.MAX_REPAIR_CALLS);
+});
+
+test('后台修补与验收读同一份作品配置：放宽短句上限后不再判违规', () => {
+  const body = sampleBody();
+  const strict = shapeRepair.measureShape(plan, body);
+  assert.ok(
+    strict.delivery.blocking.some((row) => row.kind === 'short_sentence'),
+    '默认 18.4% 上限下，全短句正文应判不达标'
+  );
+
+  // 把短句上限放到 100%：同一把尺子下不应再有短句违规。
+  const loose = resolveShapeProfile({ shortSentenceRatioMax: 100 });
+  const relaxed = shapeRepair.measureShape(plan, body, loose);
+  assert.ok(
+    !relaxed.delivery.blocking.some((row) => row.kind === 'short_sentence'),
+    '作品把短句上限调到 100% 后，后台修补不能再按范文的 18.4% 挑毛病'
+  );
+});
+
+test('修补提示词里的质感阈值跟随作品配置', () => {
+  const profile = resolveShapeProfile({ imageryPerKiloMax: 5 });
+  const { system } = shapeRepair.buildPrompt({
+    paragraphs: [{ index: 0, text: '他推门进去。' }],
+    blockers: [{ kind: 'imagery_density' }],
+    namedCast: [],
+    profile,
+  });
+  assert.match(system, /每千字不超过 5 处/);
+  assert.doesNotMatch(system, /每千字不超过 2\.1 处/);
 });

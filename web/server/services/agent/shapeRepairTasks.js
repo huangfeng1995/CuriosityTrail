@@ -16,6 +16,7 @@
 
 const { get, run } = require('../../database');
 const shapeRepair = require('./shapeRepair');
+const { DEFAULT_PROFILE } = require('./shapeProfile');
 
 /** chapterId → { id, controller } */
 const active = new Map();
@@ -122,6 +123,7 @@ function startRepairTask({
   plan,
   blockers,
   namedCast,
+  profile = DEFAULT_PROFILE,
   provider,
   role,
   name,
@@ -172,6 +174,7 @@ function startRepairTask({
         plan,
         blockers,
         namedCast,
+        profile,
         chat,
         signal: controller.signal,
         now: Date.now,

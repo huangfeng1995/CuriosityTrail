@@ -683,10 +683,12 @@ function handoverTarget(item, candidates) {
  */
 function openingBeat(beats) {
   const list = Array.isArray(beats) ? beats : [];
+  // 旧拍表可能仍带 function=opening；有就沿用，保证已落库计划的行为不变。
   const hit = list.find((beat) => beat && beat.function === 'opening');
   if (hit) return hit;
-  const hasFunction = list.some((beat) => beat && beat.function);
-  return hasFunction ? null : list[0] || null;
+  // function 已改为自由标签，不再有固定的 opening 类。开场压力默认落在
+  // 第一拍：第一章的第一场戏就该让主角遇到具体阻碍，而不是先铺垫半天。
+  return list[0] || null;
 }
 
 /**

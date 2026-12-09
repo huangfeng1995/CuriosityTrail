@@ -66,9 +66,11 @@ export default function MessageList({
   onDismissSystem,
   onChoosePlan,
   onAbandonPlan,
+  onEditChain,
   onApplyRepair,
   onKeepRepair,
   onCancelRepair,
+  workId,
 }) {
   // 占位提示的文案。
   //
@@ -181,6 +183,7 @@ export default function MessageList({
                   disabled={!!sending}
                   onChoose={(optionId) => onChoosePlan?.(msg, optionId)}
                   onAbandon={() => onAbandonPlan?.(msg)}
+                  onEditChain={() => onEditChain?.(msg)}
                 />
               )}
 
@@ -201,6 +204,7 @@ export default function MessageList({
                     onApply={() => onApply?.(msg)}
                     onRevert={() => onRevert?.(msg)}
                     findings={findingsByMessage?.get(msg.id) || []}
+                    qualityReview={msg.qualityReview}
                     beatCheck={msg.beatCheck}
                     planDegraded={msg.planDegraded}
                     anchorViolations={msg.anchorViolations || []}
@@ -214,6 +218,7 @@ export default function MessageList({
                     onApplyRepair={() => onApplyRepair?.(msg)}
                     onKeepRepair={() => onKeepRepair?.(msg)}
                     onCancelRepair={() => onCancelRepair?.(msg)}
+                    workId={workId}
                   />
                 </>
               ) : (

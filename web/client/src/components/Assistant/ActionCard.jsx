@@ -1,8 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Button, Checkbox, Popover } from 'antd';
-import { CheckOutlined, RollbackOutlined } from '@ant-design/icons';
+import { Button, Checkbox, Popover, Dropdown } from 'antd';
+import { CheckOutlined, DownOutlined, RollbackOutlined } from '@ant-design/icons';
 import { REASON_LABEL } from './findings';
+import { buildQualityView } from './qualityReviewView';
+import { submitQualityFeedback } from './qualityFeedback';
 import { diffInline, renderDiff } from '../Editor/inlineDiff';
+import api from '../../api/client';
 
 const ACTION_LABEL = {
   replace: '改写',
@@ -42,6 +45,92 @@ function formatMetric(value) {
   const num = Number(value);
   if (!Number.isFinite(num)) return '—';
   return String(Math.round(num * 10) / 10);
+}
+
+/**
+ * 单条自审意见的反馈。
+ *
+ * 平时只占两个很轻的文字按钮：「有用」和「别再报」。
+ * 「别再报」点开有两个范围：只这一条 / 这类都别报。
+ * 反馈成功后在原地留一句状态，不弹 toast、不打断改稿。
+ */
+function QualityFindingFeedback({ item, runId, workId }) {
+  const [state, setState] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  if (!workId) return null;
+
+  const submit = async (verdict, scope) => {
+    if (busy) return;
+    if (verdict === 'irrelevant' && scope === 'finding' && !item.key) {
+      setError('这条是旧记录，只能选择「这类都别报」');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const result = await submitQualityFeedback(api, {
+        workId,
+        runId,
+        ruleId: item.ruleId,
+        ruleName: item.ruleName,
+        findingKey: item.key,
+        evidence: item.evidence,
+        verdict,
+        scope,
+      });
+      setState(
+        verdict === 'useful'
+          ? '已记下：这条有用'
+          : scope === 'rule'
+            ? '已记下：这类以后不再报，可在设置里撤回'
+            : '已记下：这条不再报，可在设置里撤回'
+      );
+      if (!result || result.ok === false) setError('没记下来，稍后再试');
+    } catch (e) {
+      setError(e.response?.data?.error || '没记下来，稍后再试');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (state) {
+    return <div className="ct-quality-feedback is-done">{state}</div>;
+  }
+
+  return (
+    <div className="ct-quality-feedback">
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => submit('useful', 'finding')}
+      >
+        说得对
+      </button>
+      <Dropdown
+        trigger={['click']}
+        menu={{
+          items: [
+            { key: 'finding', label: '别再报这一条', disabled: !item.key },
+            { key: 'rule', label: `「${item.ruleName || '这类问题'}」都别再报` },
+          ],
+          onClick: ({ key }) => submit('irrelevant', key),
+        }}
+      >
+        <button type="button" disabled={busy}>
+          别再报 <DownOutlined style={{ fontSize: 9 }} />
+        </button>
+      </Dropdown>
+      {error && <span className="ct-quality-feedback-error">{error}</span>}
+    </div>
+  );
+}
+
+/** 证据只留一眼能读完的长度；超出部分用省略号收掉。 */
+function truncateEvidence(text) {
+  const str = String(text || '');
+  return str.length > 80 ? `${str.slice(0, 80)}…` : str;
 }
 
 /** 后台修订的状态文案：先看作者是否已处理，再看任务状态。 */
@@ -106,6 +195,7 @@ export default function ActionCard({
   onApply,
   onRevert,
   findings = [],
+  qualityReview = null,
   beatCheck = null,
   planDegraded = '',
   anchorViolations = [],
@@ -119,6 +209,7 @@ export default function ActionCard({
   onApplyRepair,
   onKeepRepair,
   onCancelRepair,
+  workId = '',
 }) {
   const isTextAction = ['replace', 'append', 'insert'].includes(action);
   // 空正文不渲染占位文案：卡片的 reason / findings 已经说明了情况，
@@ -172,6 +263,11 @@ export default function ActionCard({
   const coveredBeats = Array.isArray(beatCheck?.covered) ? beatCheck.covered.length : 0;
   const totalBeats = coveredBeats + missingBeats.length;
   const hasMeta = Boolean(planDegraded) || totalBeats > 0 || anchorViolations.length > 0;
+
+  // 质量自检：默认只露一行结论，展开才看逐条证据与改法。
+  // 折叠状态只活在这个组件里，刷新/切章不持久化。
+  const qualityView = useMemo(() => buildQualityView(qualityReview), [qualityReview]);
+  const [qualityOpen, setQualityOpen] = useState(false);
 
   // 勾选顺序就是发给写手的顺序：用数组保存，Set 会丢掉顺序。
   const [selectedKeys, setSelectedKeys] = useState([]);
@@ -400,6 +496,64 @@ export default function ActionCard({
               详情
             </button>
           </Popover>
+        </div>
+      )}
+
+      {qualityView.visible && (
+        <div className={`ct-quality is-${qualityView.tone}`}>
+          <button
+            type="button"
+            className="ct-quality-head"
+            onClick={() => setQualityOpen((open) => !open)}
+            aria-expanded={qualityOpen}
+          >
+            <span className="ct-quality-dot" aria-hidden="true" />
+            <span className="ct-quality-headline">{qualityView.headline}</span>
+            <span style={{ flex: 1 }} />
+            <DownOutlined
+              className={`ct-quality-arrow${qualityOpen ? ' is-open' : ''}`}
+            />
+          </button>
+          {qualityOpen && (
+            <div className="ct-quality-body">
+              {qualityView.appliedLabel && (
+                <div className="ct-quality-applied">{qualityView.appliedLabel}</div>
+              )}
+              {qualityView.detail && (
+                <div className="ct-quality-detail">{qualityView.detail}</div>
+              )}
+              {qualityView.items.length > 0 && (
+                <ul className="ct-quality-items">
+                  {qualityView.items.map((item, index) => (
+                    <li
+                      className={`ct-quality-item is-${item.severity}`}
+                      key={`${item.ruleName || 'rule'}-${item.paragraphLabel || ''}-${index}`}
+                    >
+                      <div className="ct-quality-item-head">
+                        <span className="ct-quality-rule">{item.ruleName}</span>
+                        {item.paragraphLabel && (
+                          <span className="ct-quality-para">· {item.paragraphLabel}</span>
+                        )}
+                      </div>
+                      {item.evidence && (
+                        <div className="ct-quality-evidence">
+                          “{truncateEvidence(item.evidence)}”
+                        </div>
+                      )}
+                      {item.suggestion && (
+                        <div className="ct-quality-suggestion">{item.suggestion}</div>
+                      )}
+                      <QualityFindingFeedback
+                        item={item}
+                        runId={qualityReview?.runId || ''}
+                        workId={workId}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
         </div>
       )}
 

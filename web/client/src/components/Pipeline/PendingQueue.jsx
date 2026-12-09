@@ -171,7 +171,7 @@ export default function PendingQueue({ workId }) {
             <span className="ct-pending-title">锚点草稿</span>
             <span className="ct-pending-count">{data.anchors.length} 条</span>
             <span className="ct-pending-hint">
-              由素材升格而来；启用后才进入写作上下文，驳回则丢弃
+              由素材升格或史实查证而来；启用后才进入写作上下文，驳回则丢弃
             </span>
             <Button
               size="small"

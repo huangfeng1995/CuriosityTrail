@@ -23,8 +23,9 @@ const {
   splitParagraphs,
   formatShapeShortfall,
   repairShortSentences,
-  SHORT_SENTENCE_RATIO_LIMIT,
 } = require('./segmentWriter');
+// 后台修补与正文验收用同一份形态档案：作者调过的阈值不能到了后台就变回范文默认值。
+const { DEFAULT_PROFILE } = require('./shapeProfile');
 
 /** 后台修补的硬上限：与 ai.js 的整轮预算相互独立。 */
 const MAX_REPAIR_ROUNDS = 4;
@@ -102,9 +103,9 @@ function aggregate(shape, delivery, text) {
 }
 
 /** 用交付判定同一把尺子量一次正文。 */
-function measureShape(plan, text) {
-  const shape = checkParagraphShape(plan, text);
-  const delivery = evaluateShapeDelivery(shape);
+function measureShape(plan, text, profile = DEFAULT_PROFILE) {
+  const shape = checkParagraphShape(plan, text, profile);
+  const delivery = evaluateShapeDelivery(shape, profile);
   return { shape, delivery, summary: aggregate(shape, delivery, text) };
 }
 
@@ -124,14 +125,14 @@ function namedCastNames(namedCast) {
  *
  * 其余违规（对白过少、引号过密、比喻堆叠）改起来要动表达，交给模型按段修补。
  */
-function localRepair({ text, blockers, namedCast }) {
+function localRepair({ text, blockers, namedCast, profile = DEFAULT_PROFILE }) {
   let current = String(text || '');
   const changes = [];
   const kinds = new Set((blockers || []).map((row) => row && row.kind));
 
   if (kinds.has('short_sentence')) {
     // 后台修补允许合并「半个引语」碎片：只把句号换成逗号，不删字、不改说话人。
-    const repaired = repairShortSentences(current, SHORT_SENTENCE_RATIO_LIMIT, LOCAL_MERGE_MAX, true);
+    const repaired = repairShortSentences(current, profile.shortSentenceRatioMax, LOCAL_MERGE_MAX, true);
     if (repaired.merged > 0) {
       current = repaired.text;
       changes.push(`合并短句 ${repaired.merged} 处`);
@@ -268,14 +269,14 @@ function pickParagraphs(text, blockers) {
 }
 
 /** 修补提示词：只改给定段落，只做白名单里的操作，段数与信息量都不许少。 */
-function buildPrompt({ paragraphs, blockers, namedCast, deficitChars }) {
+function buildPrompt({ paragraphs, blockers, namedCast, deficitChars, profile = DEFAULT_PROFILE }) {
   const problems = formatShapeShortfall(blockers || []);
   const names = namedCastNames(namedCast);
   const kinds = new Set((blockers || []).map((row) => row && row.kind));
   const tips = [];
   if (kinds.has('short_sentence')) {
     tips.push(
-      '短句过多：必须真正合并段内相邻短句（用逗号连接，合并后单句可到 30–45 字），直到该段的 ≤12 字句不超过一半；不要只改标点或复述原句。'
+      `短句过多：必须真正合并段内相邻短句（用逗号连接，合并后单句可到 30–45 字），直到该段的 ≤${profile.shortSentenceMaxChars} 字句不超过一半；不要只改标点或复述原句。`
     );
   }
   if (kinds.has('dialogue_low')) {
@@ -288,7 +289,7 @@ function buildPrompt({ paragraphs, blockers, namedCast, deficitChars }) {
   }
   if (kinds.has('imagery_density')) {
     tips.push(
-      '比喻过多：全章要压到每千字 2.1 处以下，大约每四到五段才留一处明喻。你拿到的段落里多余的「像/仿佛/如同」要全部删掉，改成直白的动作、感官或判断句；不要每段都保留一个。'
+      `比喻过多：全章要压到每千字 ${profile.imageryPerKiloMax} 处以下，大约每四到五段才留一处明喻。你拿到的段落里多余的「像/仿佛/如同」要全部删掉，改成直白的动作、感官或判断句；不要每段都保留一个。`
     );
   }
   if (kinds.has('generic_reference') && names.length) {
@@ -301,7 +302,7 @@ function buildPrompt({ paragraphs, blockers, namedCast, deficitChars }) {
     '2) 按句边界调整句子长短，把碎句并成完整句；',
     '3) 把概述性的叙述改成直接引语（补一句有说话人动作的对白）；',
     '4) 把「姓X的」「那瘦高的」这类匿名指代替换为具名人物；',
-    '5) 删掉重复冗余的比喻（全章每千字不超过 2.1 处，约四到五段才留一处明喻）。',
+    `5) 删掉重复冗余的比喻（全章每千字不超过 ${profile.imageryPerKiloMax} 处，约四到五段才留一处明喻）。`,
     '禁止整段重写、禁止压缩段落、禁止改写情节与人物关系、禁止改变段落数量。',
     `每一段修订后的字数不得低于原段的 ${Math.round(REPAIR_MIN_KEEP * 100)}%。`,
     '只输出 JSON：{"paragraphs":[{"index":段号,"text":"修订后的整段"}]}，',
@@ -348,23 +349,23 @@ function parsePatches(raw) {
  * @param {Function} [options.now]
  * @returns {Promise<Object>}
  */
-async function runRepair({ body, plan, blockers, namedCast, chat, signal, now = Date.now }) {
+async function runRepair({ body, plan, blockers, namedCast, chat, signal, now = Date.now, profile = DEFAULT_PROFILE }) {
   const startedAt = now();
   const original = String(body || '');
   const originalChars = countWords(original);
-  const originalShape = checkParagraphShape(plan, original);
-  const originalDelivery = evaluateShapeDelivery(originalShape);
+  const originalShape = checkParagraphShape(plan, original, profile);
+  const originalDelivery = evaluateShapeDelivery(originalShape, profile);
   let current = original;
   let rounds = 0;
   let calls = 0;
   const changes = [];
   let lastError = '';
 
-  const local = localRepair({ text: current, blockers, namedCast });
+  const local = localRepair({ text: current, blockers, namedCast, profile });
   current = local.text;
   changes.push(...local.changes);
 
-  let measured = measureShape(plan, current);
+  let measured = measureShape(plan, current, profile);
 
   while (
     measured.delivery.blocking.some((row) => row.kind !== 'count') &&
@@ -393,6 +394,7 @@ async function runRepair({ body, plan, blockers, namedCast, chat, signal, now = 
       blockers: measured.delivery.blocking.filter((row) => row.kind !== 'count'),
       namedCast,
       deficitChars: measured.delivery.blocking.find((row) => row.kind === 'dialogue_low')?.deficitChars,
+      profile,
     });
 
     rounds += 1;
@@ -431,12 +433,13 @@ async function runRepair({ body, plan, blockers, namedCast, chat, signal, now = 
       // 所以每轮都允许再检查一次（比例没超时函数会原样返回）。
       blockers: [...measured.delivery.blocking, { kind: 'short_sentence' }, { kind: 'generic_reference' }],
       namedCast,
+      profile,
     });
     if (relocal.text !== current) {
       current = relocal.text;
       changes.push(...relocal.changes);
     }
-    measured = measureShape(plan, current);
+    measured = measureShape(plan, current, profile);
   }
 
   const remaining = measured.delivery.blocking.filter((row) => row.kind !== 'count');

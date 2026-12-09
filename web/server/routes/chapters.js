@@ -20,6 +20,8 @@ const progress = require('../services/progress');
 const chapterSummary = require('../services/summaries/chapterSummary');
 const memory = require('../services/memory/indexer');
 const planStore = require('../services/agent/planStore');
+const readiness = require('../services/materials/readiness');
+const prepare = require('../services/materials/prepare');
 
 const router = express.Router();
 const now = () => new Date().toISOString();
@@ -184,6 +186,118 @@ router.post('/:id/plans/:planId/choose', async (req, res) => {
     }
     if (result.error === 'bad_option') {
       return res.status(422).json({ error: '选项不存在', options: result.options || [] });
+    }
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * 查看本章最近一份事件链。
+ *
+ * 没有计划时返回 plan:null，前端显示「还没有拟过事件链」；
+ * 有计划但因正文/大纲改动而过期时，仍然返回内容，并标记 reusable:false。
+ */
+router.get('/:id/plan', async (req, res) => {
+  try {
+    const chapter = await ownedChapter(req.params.id, req.userId);
+    if (!chapter) return res.status(404).json({ error: '章节不存在' });
+
+    const result = await planStore.getChapterPlan({
+      workId: chapter.work_id,
+      chapterId: chapter.id,
+    });
+    if (!result.plan) {
+      return res.json({
+        plan: null,
+        reusable: false,
+        status: result.status || '',
+        reason: result.reason || '',
+      });
+    }
+    res.json({
+      plan: result.plan,
+      planId: result.row.id,
+      status: result.status,
+      source: result.source,
+      reusable: result.reusable,
+      updatedAt: result.updatedAt,
+      options: planStore.parseOptions(result.row.options),
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * 本章素材齐备度体检（只读）。
+ *
+ * 只读库、不调用模型、不写任何数据：告诉作者这一章开写前，
+ * 人物动机、设定事实、伏笔台账、上一章结束状态这四类素材齐不齐、缺什么。
+ */
+router.get('/:id/materials/readiness', async (req, res) => {
+  try {
+    const chapter = await ownedChapter(req.params.id, req.userId);
+    if (!chapter) return res.status(404).json({ error: '章节不存在' });
+
+    const report = await readiness.checkChapterReadiness({
+      userId: req.userId,
+      workId: chapter.work_id,
+      chapterId: chapter.id,
+    });
+    res.json(report);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * 让 agent 把本章缺的素材补齐（作者点一次，不是逐条录入）。
+ *
+ * 只补体检里标了「agent 可以自己补」的缺口；上一章摘要直接生成，
+ * 其余整理进素材库（可撤）。本次不做外部检索，所以不产生有出处的条目。
+ */
+router.post('/:id/materials/prepare', async (req, res) => {
+  try {
+    const chapter = await ownedChapter(req.params.id, req.userId);
+    if (!chapter) return res.status(404).json({ error: '章节不存在' });
+
+    const result = await prepare.runPrepare({
+      userId: req.userId,
+      workId: chapter.work_id,
+      chapterId: chapter.id,
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
+/**
+ * 保存作者改过的事件链。
+ *
+ * 保存即确认：下一轮写作直接按这一版写，不再重新规划覆盖它。
+ * 只接受 4–8 拍且每拍有目标；其余字段缺了沿用原拍或留空，
+ * 不要求作者理解模型那套 delta / infoGain 结构。
+ */
+router.put('/:id/plan/:planId', async (req, res) => {
+  try {
+    const chapter = await ownedChapter(req.params.id, req.userId);
+    if (!chapter) return res.status(404).json({ error: '章节不存在' });
+
+    const result = await planStore.updateChapterPlan({
+      workId: chapter.work_id,
+      chapterId: chapter.id,
+      planId: req.params.planId,
+      plan: req.body?.plan,
+    });
+    if (result.error === 'not_found') return res.status(404).json({ error: '计划不存在' });
+    if (result.error === 'abandoned') {
+      return res.status(409).json({ error: '这次规划已放弃，请重新生成事件链' });
+    }
+    if (result.error === 'bad_beats') {
+      return res.status(422).json({ error: result.message || '事件链格式不正确' });
     }
     res.json({ ok: true, ...result });
   } catch (err) {

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import RoleMark from '../components/Assistant/RoleMark';
 import {
   Tabs,
@@ -11,9 +11,11 @@ import {
   Typography,
   Switch,
   Checkbox,
+  InputNumber,
   Descriptions,
   Modal,
   Select,
+  Radio,
   Spin,
   Empty,
 } from 'antd';
@@ -26,7 +28,7 @@ import api from '../api/client';
 import { useAuth } from '../store/auth';
 import { useIsMobile } from '../hooks/useMediaQuery';
 import { useMemoryPref } from '../hooks/useMemoryPref';
-import { useSearchParams } from 'react-router-dom';
+import { useSearchParams, useNavigate } from 'react-router-dom';
 import HistorySettings from '../components/Pipeline/HistorySettings';
 import WorkInfoPanel from '../components/Sidebar/WorkInfoPanel';
 import ProgressPanel from '../components/Sidebar/ProgressPanel';
@@ -36,6 +38,12 @@ import {
   MAX_PREFS_COUNT,
   MIN_PREFS_COUNT,
 } from '../components/Sidebar/inspirationPromptModel';
+import {
+  buildReadinessView,
+  prepareReceipt,
+  FILL_FIELD_LABELS,
+  FILL_TARGET_LABELS,
+} from '../components/Editor/materialsReadinessView';
 
 const { Text, Paragraph } = Typography;
 const PROMPT_COUNT_OPTIONS = Array.from(
@@ -57,9 +65,18 @@ const PROMPT_COUNT_OPTIONS = Array.from(
 export default function SettingsPage() {
   const { user } = useAuth();
   const [params] = useSearchParams();
-  const initialTab = ['prompts', 'inspiration', 'memory', 'history', 'anchor', 'work', 'backup'].includes(
-    params.get('tab')
-  )
+  const initialTab = [
+    'prompts',
+    'inspiration',
+    'memory',
+    'history',
+    'quality',
+    'writing',
+    'materials',
+    'anchor',
+    'work',
+    'backup',
+  ].includes(params.get('tab'))
     ? params.get('tab')
     : 'prompts';
   // 作品信息与进度、历史悬疑都按作品取数，`?work=` 让入口能直接落到当前作品
@@ -74,6 +91,23 @@ export default function SettingsPage() {
       key: 'history',
       label: '历史悬疑',
       children: <HistorySettings initialWorkId={workParam} />,
+    },
+    {
+      key: 'quality',
+      label: '写作质量',
+      children: <QualityConfig initialWorkId={workParam} />,
+    },
+    {
+      key: 'writing',
+      label: '写法',
+      children: <WritingConfig initialWorkId={workParam} />,
+    },
+    {
+      key: 'materials',
+      label: '素材准备',
+      children: (
+        <MaterialsPrep initialWorkId={workParam} initialChapterId={params.get('chapter') || ''} />
+      ),
     },
     { key: 'anchor', label: '范文锚点', children: <AnchorConfig /> },
   ];
@@ -166,6 +200,751 @@ function WorkConfig({ initialWorkId }) {
 
       <Card size="small" title="进度">
         <ProgressPanel key={`${workId}-${refreshToken}`} workId={workId} />
+      </Card>
+    </div>
+  );
+}
+
+/** 十二条质量规则的说明，给作者看「这条到底在管什么」。 */
+const QUALITY_RULE_HINTS = {
+  singleEvent: '一章只推进一件事：目标、阻碍、结果串成一条线，不插无关支线。',
+  beatDelta: '每场戏结束时，人物的处境或关系要比开场时有所变化。',
+  infoEscalation: '读者知道的信息要一步步增加，不要一次把底牌全亮出来。',
+  evidenceCarry: '关键真相用一件物证或旁人的反应来证明，不靠人物自己说。',
+  emotionAction: '写情绪时落到手上的动作或身边的物件，不直接报心情。',
+  dialogueDelta: '每一轮对话都要改变点什么，不要互相确认已经知道的信息。',
+  concreteness: '用具体的名词、数字和细节撑起世界感，少用笼统的形容。',
+  chapterHook: '章末留一个读者想知道答案的具体问题，而不是空泛的悬念。',
+  setupPayoff: '埋下的伏笔要在合理篇幅内用上，不要只埋不收。',
+  factContinuity: '同一件道具、同一个人物，前面交出去了后面就不能还拿在手里。',
+  quantityDate: '同一件事的人数、马匹、日期前后要一致，不能前文四十人后文四十七人。',
+  factAnchor: '正文不能和你已确认的史实设定打架；没确认的草稿不参与检查。',
+};
+
+const QUALITY_STRICTNESS_OPTIONS = [
+  { value: 'loose', label: '宽松' },
+  { value: 'standard', label: '标准' },
+  { value: 'strict', label: '严格' },
+];
+
+/**
+ * 写作质量自审设置。
+ *
+ * 这里只决定「写完要不要审、怎么审」，不显示判定结果。
+ * 参数按作品保存，没配置过的作品一律按默认值工作。
+ */
+function QualityConfig({ initialWorkId }) {
+  const [works, setWorks] = useState([]);
+  const [loadingWorks, setLoadingWorks] = useState(true);
+  const [workId, setWorkId] = useState(initialWorkId || '');
+  const [payload, setPayload] = useState(null);
+  const [config, setConfig] = useState(null);
+  const [savedConfig, setSavedConfig] = useState(null);
+  const [loadingConfig, setLoadingConfig] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    api
+      .get('/works')
+      .then((res) => {
+        if (!alive) return;
+        const list = res.data || [];
+        setWorks(list);
+        setWorkId((prev) =>
+          prev && list.some((w) => w.id === prev) ? prev : list[0]?.id || ''
+        );
+      })
+      .catch(() => message.error('作品列表加载失败'))
+      .finally(() => {
+        if (alive) setLoadingWorks(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!workId) return undefined;
+    let alive = true;
+    setLoadingConfig(true);
+    api
+      .get(`/works/${workId}/quality-config`)
+      .then((res) => {
+        if (!alive) return;
+        setPayload(res.data);
+        setConfig(res.data?.config || null);
+        setSavedConfig(res.data?.config || null);
+      })
+      .catch(() => message.error('质量设置加载失败'))
+      .finally(() => {
+        if (alive) setLoadingConfig(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [workId]);
+
+  const isDirty =
+    Boolean(config) &&
+    Boolean(savedConfig) &&
+    JSON.stringify(config) !== JSON.stringify(savedConfig);
+
+  const update = (patch) => {
+    setConfig((prev) => (prev ? { ...prev, ...patch } : prev));
+  };
+
+  const updateRule = (id, checked) => {
+    setConfig((prev) =>
+      prev ? { ...prev, rules: { ...prev.rules, [id]: checked } } : prev
+    );
+  };
+
+  const save = async () => {
+    if (!config || !workId) return;
+    setSaving(true);
+    try {
+      const res = await api.put(`/works/${workId}/quality-config`, config);
+      setPayload(res.data);
+      setConfig(res.data?.config || null);
+      setSavedConfig(res.data?.config || null);
+      message.success('已保存');
+    } catch (e) {
+      message.error(e.response?.data?.error || '保存失败');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (loadingWorks) {
+    return (
+      <div className="ct-loading">
+        <Spin />
+      </div>
+    );
+  }
+
+  if (!works.length) {
+    return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有作品" />;
+  }
+
+  const ruleLabels = payload?.ruleLabels || {};
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+      <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+        <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>作品</span>
+        <Select
+          value={workId || undefined}
+          onChange={setWorkId}
+          style={{ minWidth: 220 }}
+          placeholder="选择作品"
+          options={works.map((w) => ({ value: w.id, label: w.title }))}
+        />
+        <span className="ct-hint" style={{ margin: 0 }}>
+          这些设置只对选中的作品生效，换一部作品可以单独调整。
+        </span>
+      </div>
+
+      <Card size="small" title="写作质量">
+        {loadingConfig || !config ? (
+          <div className="ct-loading">
+            <Spin />
+          </div>
+        ) : (
+          <Space direction="vertical" size={20} style={{ width: '100%' }}>
+            <div>
+              <Space>
+                <Switch
+                  checked={config.enabled}
+                  onChange={(enabled) => update({ enabled })}
+                />
+                <Text>写完自动自审并修改</Text>
+              </Space>
+              <Paragraph
+                type="secondary"
+                style={{ fontSize: 12, marginTop: 6, marginBottom: 0 }}
+              >
+                默认开启。开启后，AI 写完会先按下面的标准检查一遍，再把稿子交给你；
+                不想要可以随时关掉。
+              </Paragraph>
+            </div>
+
+            <div>
+              <div style={{ fontSize: 14, marginBottom: 8 }}>最多改几轮</div>
+              <Select
+                value={config.maxRounds}
+                onChange={(maxRounds) => update({ maxRounds })}
+                style={{ width: 120 }}
+                options={[1, 2, 3].map((n) => ({ value: n, label: `${n} 轮` }))}
+              />
+            </div>
+
+            <div>
+              <div style={{ fontSize: 14, marginBottom: 8 }}>判定严格度</div>
+              <Radio.Group
+                value={config.strictness}
+                onChange={(e) => update({ strictness: e.target.value })}
+                options={QUALITY_STRICTNESS_OPTIONS}
+                optionType="button"
+              />
+            </div>
+
+            <div>
+              <Space>
+                <Switch
+                  checked={Boolean(config.quantityDateMustFix)}
+                  onChange={(quantityDateMustFix) => update({ quantityDateMustFix })}
+                />
+                <Text>数量和日期对不上也必须改</Text>
+              </Space>
+              <Paragraph
+                type="secondary"
+                style={{ fontSize: 12, marginTop: 6, marginBottom: 0 }}
+              >
+                默认只提醒不改：AI 判不准两个数字说的是不是同一件事，硬改容易把你的数字改错。
+              </Paragraph>
+            </div>
+
+            <div>
+              <div style={{ fontSize: 14, marginBottom: 8 }}>检查哪些问题</div>
+              <Space direction="vertical" size={12} style={{ width: '100%' }}>
+                {Object.keys(ruleLabels).map((id) => (
+                  <div
+                    key={id}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'flex-start',
+                      justifyContent: 'space-between',
+                      gap: 16,
+                      paddingBottom: 10,
+                      borderBottom: '1px solid var(--border-faint)',
+                    }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: 13.5 }}>{ruleLabels[id]}</div>
+                      <div style={{ fontSize: 12, color: 'var(--text-tertiary)', marginTop: 2 }}>
+                        {QUALITY_RULE_HINTS[id]}
+                      </div>
+                    </div>
+                    <Switch
+                      checked={Boolean(config.rules?.[id])}
+                      onChange={(checked) => updateRule(id, checked)}
+                    />
+                  </div>
+                ))}
+              </Space>
+            </div>
+
+            <div>
+              <Space>
+                <Switch
+                  checked={config.allowEditUserText}
+                  onChange={(allowEditUserText) => update({ allowEditUserText })}
+                />
+                <Text>允许修改我自己写的段落</Text>
+              </Space>
+              <Paragraph
+                type="secondary"
+                style={{ fontSize: 12, marginTop: 6, marginBottom: 0 }}
+              >
+                关闭时只改本次 AI 新写的段落。
+              </Paragraph>
+            </div>
+
+            <div>
+              <Space>
+                <Switch
+                  checked={config.deliverOnFail}
+                  onChange={(deliverOnFail) => update({ deliverOnFail })}
+                />
+                <Text>改不到合格也照常交付</Text>
+              </Space>
+              <Paragraph
+                type="secondary"
+                style={{ fontSize: 12, marginTop: 6, marginBottom: 0 }}
+              >
+                关闭时会拦住不给正文。
+              </Paragraph>
+            </div>
+
+            <Space>
+              <Button
+                type="primary"
+                icon={<SaveOutlined />}
+                onClick={save}
+                loading={saving}
+                disabled={!isDirty}
+              >
+                保存
+              </Button>
+            </Space>
+          </Space>
+        )}
+      </Card>
+
+      {workId ? <QualityTrendPanel workId={workId} /> : null}
+    </div>
+  );
+}
+
+/**
+ * 质量趋势与「别再报」偏好。
+ *
+ * 数据全部来自已经发生的自审：通过率按「整章一次过」算，
+ * 高频问题只数还没改好的；样本只有一两次时如实标次数，不冒充趋势。
+ * 这里也是撤回免报的唯一入口：作者点「别再报」之后随时可以反悔。
+ */
+function QualityTrendPanel({ workId }) {
+  const [trends, setTrends] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [revoking, setRevoking] = useState('');
+
+  const load = useCallback(async () => {
+    try {
+      const res = await api.get('/quality/trends', { params: { workId } });
+      setTrends(res.data);
+    } catch (e) {
+      // 趋势是辅助信息：加载失败不打扰作者调质量设置。
+      setTrends(null);
+    } finally {
+      setLoading(false);
+    }
+  }, [workId]);
+
+  useEffect(() => {
+    setLoading(true);
+    load();
+  }, [load]);
+
+  const revoke = async (id) => {
+    if (!id || revoking) return;
+    setRevoking(id);
+    try {
+      await api.post('/quality/feedback/revoke', { id });
+      message.success('已恢复：这类意见以后会照常报告');
+      await load();
+    } catch (e) {
+      message.error(e.response?.data?.error || '撤回失败');
+    } finally {
+      setRevoking('');
+    }
+  };
+
+  if (loading) {
+    return (
+      <Card size="small" title="质量趋势">
+        <div className="ct-loading">
+          <Spin />
+        </div>
+      </Card>
+    );
+  }
+
+  if (!trends) return null;
+
+  const recent = trends.recent || [];
+  const mutedRules = trends.feedback?.mutedRules || [];
+  const mutedFindingItems = trends.feedback?.mutedFindingItems || [];
+  const sample = Number(trends.sampleSize) || 0;
+
+  return (
+    <Card size="small" title="质量趋势">
+      <Space direction="vertical" size={16} style={{ width: '100%' }}>
+        {trends.totalRuns > 0 ? (
+          <>
+            <div style={{ display: 'flex', gap: 28, flexWrap: 'wrap' }}>
+              <div>
+                <div style={{ fontSize: 26, lineHeight: 1.2 }}>
+                  {trends.passRate}%
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>
+                  一次通过率（最近 {sample} 次；免报越多越容易通过）
+                </div>
+              </div>
+              <div>
+                <div style={{ fontSize: 26, lineHeight: 1.2 }}>{trends.totalRuns}</div>
+                <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>累计自审次数</div>
+              </div>
+              <div>
+                <div style={{ fontSize: 26, lineHeight: 1.2 }}>
+                  {trends.feedback?.useful || 0}
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>
+                  你标记「说得对」的意见
+                </div>
+              </div>
+            </div>
+
+            {trends.topRules?.length ? (
+              <div>
+                <div style={{ fontSize: 13.5, marginBottom: 8 }}>最常卡住的问题</div>
+                {trends.topRules.map((rule) => (
+                  <div
+                    key={rule.ruleId}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      gap: 12,
+                      padding: '5px 0',
+                      fontSize: 12.5,
+                      borderBottom: '1px solid var(--border-faint)',
+                    }}
+                  >
+                    <span>{rule.ruleName}</span>
+                    <span style={{ color: 'var(--text-tertiary)', whiteSpace: 'nowrap' }}>
+                      {rule.count} 处 · 涉及 {rule.chapterCount} 章
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <Paragraph type="secondary" style={{ fontSize: 12, margin: 0 }}>
+                最近没有反复卡住的未解决问题。
+              </Paragraph>
+            )}
+
+            <div>
+              <div style={{ fontSize: 13.5, marginBottom: 8 }}>最近各章</div>
+              {recent.slice(-10).reverse().map((run) => (
+                <div
+                  key={run.id}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 10,
+                    padding: '5px 0',
+                    fontSize: 12.5,
+                    borderBottom: '1px solid var(--border-faint)',
+                  }}
+                >
+                  <span
+                    style={{
+                      color: run.passed ? 'var(--bamboo)' : 'var(--cinnabar)',
+                      minWidth: 52,
+                    }}
+                  >
+                    {run.passed ? '通过' : '未过'}
+                  </span>
+                  <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    第 {run.chapterSeq || '?'} 章{run.chapterTitle ? `《${run.chapterTitle}》` : ''}
+                  </span>
+                  <span style={{ color: 'var(--text-tertiary)', whiteSpace: 'nowrap' }}>
+                    {run.unresolved ? `${run.unresolved} 处未解决` : '无未解决'}
+                    {run.fixed ? ` · 已改 ${run.fixed}` : ''}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </>
+        ) : (
+          <Paragraph type="secondary" style={{ fontSize: 12.5, margin: 0 }}>
+            {trends.note}
+          </Paragraph>
+        )}
+
+        <div>
+          <div style={{ fontSize: 13.5, marginBottom: 6 }}>不再报告的问题</div>
+          {mutedRules.length || mutedFindingItems.length ? (
+            <Space direction="vertical" size={8} style={{ width: '100%' }}>
+              {mutedRules.map((rule) => (
+                <div
+                  key={rule.id}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 12,
+                    fontSize: 12.5,
+                  }}
+                >
+                  <span>{rule.ruleName}：这一类暂时都不报</span>
+                  <Button
+                    size="small"
+                    type="link"
+                    loading={revoking === rule.id}
+                    onClick={() => revoke(rule.id)}
+                  >
+                    恢复报告
+                  </Button>
+                </div>
+              ))}
+              {mutedFindingItems.map((item) => (
+                <div
+                  key={item.id}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 12,
+                    fontSize: 12.5,
+                  }}
+                >
+                  <span style={{ minWidth: 0 }}>
+                    {item.ruleName}
+                    {item.evidence ? `：“${String(item.evidence).slice(0, 40)}”` : '：这一条'}
+                  </span>
+                  <Button
+                    size="small"
+                    type="link"
+                    style={{ whiteSpace: 'nowrap' }}
+                    loading={revoking === item.id}
+                    onClick={() => revoke(item.id)}
+                  >
+                    恢复这条
+                  </Button>
+                </div>
+              ))}
+            </Space>
+          ) : (
+            <Paragraph type="secondary" style={{ fontSize: 12, margin: 0 }}>
+              还没有免报的问题。在自检意见下点「别再报」，可以只免报一条，也可以整类免报；
+              随时可以在这里恢复。
+            </Paragraph>
+          )}
+        </div>
+      </Space>
+    </Card>
+  );
+}
+
+/** 写法字段分组：顺序与标题只影响展示，字段本身由后端下发。 */
+const WRITING_GROUPS = [
+  { id: 'length', title: '篇幅' },
+  { id: 'paragraph', title: '段落节奏' },
+  { id: 'dialogue', title: '对白' },
+  { id: 'texture', title: '文字质感' },
+];
+
+/**
+ * 写法设置：这一章写多长、段落怎么分布、对白与文字质感按什么标准检查。
+ *
+ * 与「写作质量」分开：质量清单管事件与信息编排，这里管可计量的文字形态。
+ * 所有参数按作品保存；没配置过的作品使用默认值，行为与接入前一致。
+ */
+function WritingConfig({ initialWorkId }) {
+  const [works, setWorks] = useState([]);
+  const [loadingWorks, setLoadingWorks] = useState(true);
+  const [workId, setWorkId] = useState(initialWorkId || '');
+  const [payload, setPayload] = useState(null);
+  const [config, setConfig] = useState(null);
+  const [savedConfig, setSavedConfig] = useState(null);
+  const [loadingConfig, setLoadingConfig] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    api
+      .get('/works')
+      .then((res) => {
+        if (!alive) return;
+        const list = res.data || [];
+        setWorks(list);
+        setWorkId((prev) =>
+          prev && list.some((w) => w.id === prev) ? prev : list[0]?.id || ''
+        );
+      })
+      .catch(() => message.error('作品列表加载失败'))
+      .finally(() => {
+        if (alive) setLoadingWorks(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const loadConfig = useCallback(async (id) => {
+    if (!id) return;
+    setLoadingConfig(true);
+    try {
+      const res = await api.get(`/works/${id}/writing-config`);
+      setPayload(res.data);
+      setConfig(res.data?.config || null);
+      setSavedConfig(res.data?.config || null);
+    } catch (e) {
+      message.error(e.response?.data?.error || '写法设置加载失败');
+    } finally {
+      setLoadingConfig(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (workId) loadConfig(workId);
+  }, [workId, loadConfig]);
+
+  const isDirty =
+    Boolean(config) &&
+    Boolean(savedConfig) &&
+    JSON.stringify(config) !== JSON.stringify(savedConfig);
+
+  const update = (id, value) => {
+    setConfig((prev) => (prev ? { ...prev, [id]: value } : prev));
+  };
+
+  const save = async () => {
+    if (!config || !workId) return;
+    setSaving(true);
+    try {
+      const res = await api.put(`/works/${workId}/writing-config`, config);
+      setPayload(res.data);
+      setConfig(res.data?.config || null);
+      setSavedConfig(res.data?.config || null);
+      message.success('已保存，下一次写章生效');
+    } catch (e) {
+      message.error(e.response?.data?.error || '保存失败');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const restoreDefaults = () => {
+    if (!payload?.defaults) return;
+    setConfig({ ...payload.defaults });
+  };
+
+  if (loadingWorks) {
+    return (
+      <div className="ct-loading">
+        <Spin />
+      </div>
+    );
+  }
+
+  if (!works.length) {
+    return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有作品" />;
+  }
+
+  const specs = payload?.fieldSpecs || [];
+  const conflicts = payload?.styleConflicts || [];
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+      <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+        <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>作品</span>
+        <Select
+          value={workId || undefined}
+          onChange={setWorkId}
+          style={{ minWidth: 220 }}
+          placeholder="选择作品"
+          options={works.map((w) => ({ value: w.id, label: w.title }))}
+        />
+        <span className="ct-hint" style={{ margin: 0 }}>
+          只影响选中的作品。改过之后，下一次写新章节按这套标准分派篇幅、检查正文。
+        </span>
+      </div>
+
+      {conflicts.length ? (
+        <Alert
+          type="warning"
+          showIcon
+          message="写法标准与你的文风卡有冲突"
+          description={
+            <Space direction="vertical" size={4}>
+              {conflicts.map((row) => (
+                <div key={row.field}>{row.message}</div>
+              ))}
+            </Space>
+          }
+        />
+      ) : null}
+
+      <Card size="small" title="写法标准">
+        {loadingConfig || !config ? (
+          <div className="ct-loading">
+            <Spin />
+          </div>
+        ) : (
+          <Space direction="vertical" size={20} style={{ width: '100%' }}>
+            {specs
+              .filter((spec) => spec.group === 'general')
+              .map((spec) => (
+                <div key={spec.id}>
+                  <Space>
+                    <Switch
+                      checked={Boolean(config[spec.id])}
+                      onChange={(checked) => update(spec.id, checked)}
+                    />
+                    <Text>{spec.label}</Text>
+                  </Space>
+                  <Paragraph
+                    type="secondary"
+                    style={{ fontSize: 12, marginTop: 6, marginBottom: 0 }}
+                  >
+                    {spec.hint}
+                  </Paragraph>
+                </div>
+              ))}
+
+            {WRITING_GROUPS.map((group) => {
+              const rows = specs.filter((spec) => spec.group === group.id);
+              if (!rows.length) return null;
+              return (
+                <div key={group.id}>
+                  <div style={{ fontSize: 14, fontWeight: 500, marginBottom: 10 }}>
+                    {group.title}
+                  </div>
+                  <Space direction="vertical" size={14} style={{ width: '100%' }}>
+                    {rows.map((spec) => (
+                      <div
+                        key={spec.id}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'flex-start',
+                          justifyContent: 'space-between',
+                          gap: 16,
+                          paddingBottom: 10,
+                          borderBottom: '1px solid var(--border-faint)',
+                        }}
+                      >
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontSize: 13.5 }}>{spec.label}</div>
+                          <div
+                            style={{
+                              fontSize: 12,
+                              color: 'var(--text-tertiary)',
+                              marginTop: 2,
+                              maxWidth: 520,
+                            }}
+                          >
+                            {spec.hint}
+                          </div>
+                        </div>
+                        <InputNumber
+                          value={config[spec.id]}
+                          min={spec.min}
+                          max={spec.max}
+                          step={spec.step}
+                          onChange={(value) => {
+                            // 清空输入框时先存空串，保存时由后端回落默认值；
+                            // 不在这里立刻填回旧值，否则作者没法完整重输。
+                            update(spec.id, typeof value === 'number' ? value : '');
+                          }}
+                          addonAfter={spec.unit || undefined}
+                          style={{ width: 150, flex: '0 0 auto' }}
+                        />
+                      </div>
+                    ))}
+                  </Space>
+                </div>
+              );
+            })}
+
+            <Space>
+              <Button
+                type="primary"
+                icon={<SaveOutlined />}
+                onClick={save}
+                loading={saving}
+                disabled={!isDirty}
+              >
+                保存
+              </Button>
+              <Button icon={<UndoOutlined />} onClick={restoreDefaults} disabled={!isDirty}>
+                恢复默认
+              </Button>
+            </Space>
+          </Space>
+        )}
       </Card>
     </div>
   );
@@ -805,5 +1584,361 @@ function BackupConfig() {
         </div>
       )}
     </Card>
+  );
+}
+
+/**
+ * 设置页里的「素材准备」分区。
+ *
+ * 只做体检：这一章开写前，人物动机、设定事实、伏笔台账、上一章结束状态
+ * 这四类素材齐不齐、缺什么、该谁补。体检只读库，不调用模型、不改任何东西；
+ * 写作页只在章节头给一行徽标，明细放在这里，不占正文区。
+ */
+function MaterialsPrep({ initialWorkId, initialChapterId }) {
+  const navigate = useNavigate();
+  const [works, setWorks] = useState([]);
+  const [loadingWorks, setLoadingWorks] = useState(true);
+  const [workId, setWorkId] = useState(initialWorkId || '');
+  const [chapters, setChapters] = useState([]);
+  const [chapterId, setChapterId] = useState(initialChapterId || '');
+  const [report, setReport] = useState(null);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    api
+      .get('/works')
+      .then((res) => {
+        if (!alive) return;
+        const list = res.data || [];
+        setWorks(list);
+        setWorkId((prev) => prev || (list[0] ? list[0].id : ''));
+      })
+      .catch(() => message.error('作品列表加载失败'))
+      .finally(() => {
+        if (alive) setLoadingWorks(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!workId) return undefined;
+    let alive = true;
+    api
+      .get(`/works/${workId}/chapters`)
+      .then((res) => {
+        if (!alive) return;
+        const list = res.data || [];
+        setChapters(list);
+        setChapterId((prev) => {
+          if (prev && list.some((item) => item.id === prev)) return prev;
+          return list[0] ? list[0].id : '';
+        });
+      })
+      .catch(() => message.error('章节列表加载失败'));
+    return () => {
+      alive = false;
+    };
+  }, [workId]);
+
+  useEffect(() => {
+    if (!chapterId) {
+      setReport(null);
+      return undefined;
+    }
+    let alive = true;
+    setLoading(true);
+    api
+      .get(`/chapters/${chapterId}/materials/readiness`)
+      .then((res) => {
+        if (alive) setReport(res.data || null);
+      })
+      .catch(() => {
+        if (alive) setReport(null);
+        message.error('素材体检失败');
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [chapterId, reloadToken]);
+
+  const view = useMemo(() => buildReadinessView(report), [report]);
+  const [preparing, setPreparing] = useState(false);
+  const [receipt, setReceipt] = useState(null);
+  // 补齐后要重新体检：agent 备好的缺口不该还显示成缺口。
+  const [reloadToken, setReloadToken] = useState(0);
+  // agent 提的回填建议：确认前不写进卡片。
+  const [pendingFills, setPendingFills] = useState([]);
+  const [fillBusy, setFillBusy] = useState('');
+
+  const loadFills = useCallback(async () => {
+    if (!workId) {
+      setPendingFills([]);
+      return;
+    }
+    try {
+      const res = await api.get('/card-fills', { params: { workId, status: 'pending' } });
+      setPendingFills(res.data?.fills || []);
+    } catch (e) {
+      setPendingFills([]);
+    }
+  }, [workId]);
+
+  useEffect(() => {
+    loadFills();
+  }, [loadFills, reloadToken]);
+
+  const runFillAction = async (action, ids) => {
+    if (!ids.length || fillBusy) return;
+    setFillBusy(action);
+    try {
+      const res = await api.post(`/card-fills/${action}`, { ids });
+      const skipped = res.data?.skipped || [];
+      if (action === 'confirm') {
+        const confirmed = Number(res.data?.confirmed) || 0;
+        if (skipped.length) {
+          message.warning(`写进 ${confirmed} 条；${skipped.length} 条没写进去：${skipped[0].reason}`);
+        } else {
+          message.success(`已写进 ${confirmed} 条`);
+        }
+      } else {
+        message.success('已丢弃');
+      }
+      setReloadToken((token) => token + 1);
+    } catch (e) {
+      message.error(e.response?.data?.error || '操作失败');
+    } finally {
+      setFillBusy('');
+    }
+  };
+
+  const runPrepare = async () => {
+    if (!chapterId || preparing) return;
+    setPreparing(true);
+    setReceipt(null);
+    try {
+      const res = await api.post(`/chapters/${chapterId}/materials/prepare`);
+      setReceipt(prepareReceipt(res.data));
+      setReloadToken((token) => token + 1);
+    } catch (e) {
+      setReceipt(prepareReceipt({ ok: false, reason: 'error' }));
+    } finally {
+      setPreparing(false);
+    }
+  };
+
+  if (loadingWorks) {
+    return (
+      <div className="ct-loading">
+        <Spin />
+      </div>
+    );
+  }
+
+  if (!works.length) {
+    return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有作品" />;
+  }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+        <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>作品</span>
+        <Select
+          value={workId || undefined}
+          onChange={setWorkId}
+          style={{ minWidth: 200 }}
+          placeholder="选择作品"
+          options={works.map((w) => ({ value: w.id, label: w.title }))}
+        />
+        <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>章节</span>
+        <Select
+          value={chapterId || undefined}
+          onChange={setChapterId}
+          style={{ minWidth: 200 }}
+          placeholder="选择章节"
+          options={chapters.map((c) => ({ value: c.id, label: `第 ${c.seq} 章 ${c.title}` }))}
+        />
+      </div>
+
+      <Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 0 }}>
+        体检只读库：不调用模型，也不会改动任何内容。写作页章节头只显示一行徽标，明细在这里。
+        补齐时 agent 先从作品现有材料里整理；「设定事实」这类要外部资料才能确认的，会联网查证，
+        查到的才标出处，而且要你确认后才进写作检索。查不到就标「待补」，不会凭记忆编出处；
+        整理出来的条目随时可撤。缺口如果就是你卡片上的空字段，agent 只提回填建议，
+        你确认后才写进去。
+      </Paragraph>
+
+      {!chapterId ? (
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="这部作品还没有章节" />
+      ) : loading && !report ? (
+        <div className="ct-loading">
+          <Spin />
+        </div>
+      ) : (
+        <>
+          <Alert
+            type={view.ready ? 'success' : 'warning'}
+            showIcon
+            message={
+              view.ready
+                ? view.preparedCount > 0
+                  ? `这一章的素材已备好（${view.preparedCount} 项由 agent 备好，在素材库里，可撤）。`
+                  : '这一章的素材齐备，可以直接开写。'
+                : `这一章缺 ${view.gapCount} 项：agent 可以自己补 ${view.agentCount} 项，需要你补 ${view.authorCount} 项` +
+                  (view.confirmCount ? `，另有 ${view.confirmCount} 项已提回填建议等你确认。` : '。')
+            }
+          />
+
+          <Space>
+            <Button
+              type="primary"
+              loading={preparing}
+              disabled={!view.agentCount}
+              onClick={runPrepare}
+            >
+              让 agent 去补（{view.agentCount} 项）
+            </Button>
+            <Text type="secondary" style={{ fontSize: 12 }}>
+              补完可以在素材库里逐条看、逐条撤；有出处的条目要你确认后才生效。
+            </Text>
+          </Space>
+
+          {receipt ? (
+            <Alert
+              type={receipt.tone}
+              showIcon
+              message={receipt.title}
+              description={
+                <div style={{ fontSize: 12 }}>
+                  {receipt.lines.map((line, index) => (
+                    <div key={index} style={{ marginTop: 2 }}>
+                      {line}
+                    </div>
+                  ))}
+                  {receipt.tone === 'success' ? (
+                    <Button
+                      type="link"
+                      size="small"
+                      style={{ paddingLeft: 0, marginTop: 4 }}
+                      onClick={() => navigate('/materials')}
+                    >
+                      {receipt.action || '去素材库逐条看、可撤'}
+                    </Button>
+                  ) : null}
+                </div>
+              }
+            />
+          ) : null}
+
+          {pendingFills.length ? (
+            <Card
+              size="small"
+              title={`回填建议（${pendingFills.length} 条等你确认）`}
+              extra={
+                <Button
+                  size="small"
+                  type="primary"
+                  loading={fillBusy === 'confirm'}
+                  onClick={() => runFillAction('confirm', pendingFills.map((item) => item.id))}
+                >
+                  全部确认
+                </Button>
+              }
+            >
+              <Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 8 }}>
+                agent 建议往你卡片上的空字段里填内容。确认前一个字都不会写进去；只填空字段，
+                你自己写过的内容不会被覆盖。
+              </Paragraph>
+              {pendingFills.map((item) => (
+                <div
+                  key={item.id}
+                  style={{ padding: '8px 0', borderTop: '1px solid var(--border-faint)' }}
+                >
+                  <div style={{ fontSize: 13 }}>
+                    {FILL_TARGET_LABELS[item.targetKind] || '卡片'}「{item.title}」
+                    {item.field ? `的${FILL_FIELD_LABELS[item.field] || item.field}` : '（新建）'}
+                  </div>
+                  <div style={{ fontSize: 12.5, marginTop: 4, whiteSpace: 'pre-wrap' }}>
+                    {item.value}
+                  </div>
+                  <div style={{ fontSize: 11.5, marginTop: 4, color: 'var(--text-tertiary)' }}>
+                    {item.confidence === 'sourced'
+                      ? `有出处：${item.provenance}${item.sourceUrl ? `（${item.sourceUrl}）` : ''}`
+                      : '从作品材料推断，没有外部出处'}
+                  </div>
+                  <Space size={8} style={{ marginTop: 6 }}>
+                    <Button
+                      size="small"
+                      loading={fillBusy === 'confirm'}
+                      onClick={() => runFillAction('confirm', [item.id])}
+                    >
+                      确认写进去
+                    </Button>
+                    <Button
+                      size="small"
+                      type="text"
+                      loading={fillBusy === 'dismiss'}
+                      onClick={() => runFillAction('dismiss', [item.id])}
+                    >
+                      丢弃
+                    </Button>
+                  </Space>
+                </div>
+              ))}
+            </Card>
+          ) : null}
+
+          {view.categories.map((category) => (
+            <Card key={category.key} size="small" title={category.label}>
+              <div style={{ fontSize: 12, color: 'var(--text-tertiary)', marginBottom: 6 }}>
+                {category.statusLabel}
+                {category.checked ? ` · 检查了 ${category.checked} 项` : ''}
+              </div>
+              {category.note ? (
+                <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>{category.note}</div>
+              ) : null}
+              {category.gaps.map((item, index) => (
+                <div
+                  key={`${category.key}-${index}`}
+                  style={{
+                    padding: '8px 0',
+                    borderTop: '1px solid var(--border-faint)',
+                  }}
+                >
+                  <div style={{ fontSize: 13 }}>{item.what}</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-tertiary)', marginTop: 2 }}>
+                    {item.why}
+                  </div>
+                  <div
+                    style={{
+                      fontSize: 11.5,
+                      marginTop: 4,
+                      color: item.prepared
+                        ? 'var(--bamboo)'
+                        : item.pendingFill
+                          ? 'var(--cinnabar)'
+                          : item.fix === 'author'
+                            ? 'var(--cinnabar)'
+                            : 'var(--text-quaternary)',
+                    }}
+                  >
+                    {item.prepared
+                      ? `已备好：${item.preparedTitle}（在素材库，可撤）`
+                      : item.pendingFill
+                        ? 'agent 已提回填建议，等你确认'
+                        : item.fixLabel}
+                  </div>
+                </div>
+              ))}
+            </Card>
+          ))}
+        </>
+      )}
+    </div>
   );
 }

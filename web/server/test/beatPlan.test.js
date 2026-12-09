@@ -648,99 +648,68 @@ test('篇幅配比：模型给齐且合计接近 100 时保留原目标', () => 
   assert.deepStrictEqual(result.plan.beats.map((b) => b.wordShare), [10, 14, 30, 46]);
 });
 
-test('篇幅配比：按范文六段功能套用目标份额，识别不出的拍保留原份额', () => {
-  const goals = [
-    '杨平在雪地山中打猎，放走母鹿',
-    '两人下山回城，途中议论河内形势',
-    '杨平回城到家，交代身世与寄养旧事',
-    '父亲持符传突然到司马府',
-    '在门前告别，司马防托付给杨俊',
-    '杨平启程，登车离开温县',
-  ];
-  const functions = ['opening', 'discussion', 'identity', 'father', 'farewell', 'departure'];
-  const base = makePlan().beats;
-  const plan = makePlan({
-    beats: [
-      ...base.map((beat, index) => ({
-        ...beat,
-        goal: goals[index],
-        function: functions[index],
-        functionReason: `第${index + 1}拍：有人在场并发生了对应事件，处境改变`,
-      })),
-      { ...base[3], id: 'B5', type: '决定', goal: goals[4], function: 'farewell' },
-      { ...base[3], id: 'B6', type: '决定', goal: goals[5], function: 'departure' },
-    ],
+test('事件链：function 是自由标签，原样保留且不触发任何固定配比', () => {
+  const plan = sixBeatFunctionPlan(['入城', '试探', '交底', '对峙', '抉择', '离场']);
+  plan.beats.forEach((beat, index) => {
+    beat.wordShare = [12, 18, 22, 20, 18, 10][index];
   });
   const result = validateBeatPlan(plan);
   assert.strictEqual(result.ok, true);
-  assert.deepStrictEqual(result.plan.shareMissing, []);
-  assert.deepStrictEqual(result.plan.functionMissing, []);
   assert.deepStrictEqual(
-    result.plan.beats.map((b) => [b.id, b.shareRole, b.wordShare]),
-    [
-      ['B1', 'opening', 9],
-      ['B2', 'discussion', 25.2],
-      ['B3', 'identity', 16.2],
-      ['B4', 'father', 24.6],
-      ['B5', 'farewell', 18.4],
-      ['B6', 'departure', 6.7],
-    ]
+    result.plan.beats.map((b) => b.function),
+    ['入城', '试探', '交底', '对峙', '抉择', '离场']
   );
-});
-
-test('功能拍：六类缺一记 functionMissing，但不判计划作废（留给路由重排）', () => {
-  const functions = ['opening', 'discussion', 'identity', 'father', 'farewell', ''];
-  const plan = sixBeatFunctionPlan(functions);
-  const result = validateBeatPlan(plan);
-  assert.strictEqual(result.ok, true, '缺功能拍不能直接把计划作废，否则会掉进整章直写');
-  assert.deepStrictEqual(result.plan.functionMissing, ['departure']);
-  assert.ok(result.plan.functionReasonMissing.includes('B6:未分类'));
-});
-
-test('功能拍：分类只看显式 function，不按 goal 关键词猜', () => {
-  // B1 的 goal 含「雪地/猎鹿/启程」等旧规则会误判成 departure 的词，但 function=opening。
-  const plan = sixBeatFunctionPlan();
-  plan.beats[0].goal = '雪地里猎鹿，随后启程回城';
-  const result = validateBeatPlan(plan);
-  assert.strictEqual(result.ok, true);
-  assert.strictEqual(result.plan.beats[0].shareRole, 'opening');
-  assert.strictEqual(result.plan.beats[0].wordShare, 9);
-  assert.deepStrictEqual(result.plan.functionMissing, []);
-});
-
-test('篇幅配比：按 function 给出目标字数，wordShares 输出实值区间与命中', () => {
-  const plan = sixBeatFunctionPlan();
-  const result = validateBeatPlan(plan);
-  assert.strictEqual(result.ok, true);
   assert.deepStrictEqual(
     result.plan.beats.map((b) => b.wordShare),
-    [9, 25.2, 16.2, 24.6, 18.4, 6.7]
+    [12, 18, 22, 20, 18, 10],
+    '作者/模型给的份额不能被范文六类份额覆盖'
   );
-  // targetChars 是纯汉字：范文实测纯汉字 4433（countWords 5047）。
+  assert.deepStrictEqual(result.plan.functionMissing, []);
+  assert.deepStrictEqual(result.plan.shareMissing, []);
+  assert.strictEqual(result.plan.chainSource, 'draft');
+});
+
+test('事件链：旧六类标签也只当普通文字，不再决定篇幅', () => {
+  const plan = sixBeatFunctionPlan();
+  plan.beats.forEach((beat) => {
+    beat.wordShare = 100 / 6;
+  });
+  const result = validateBeatPlan(plan);
+  assert.strictEqual(result.ok, true);
+  assert.ok(!('shareRole' in result.plan.beats[0]), '不再有 shareRole 概念');
+  assert.ok(
+    result.plan.beats.every((b) => Math.abs(b.wordShare - 16.7) < 0.001),
+    '旧标签不能把份额改回 9/25/16…'
+  );
+});
+
+test('篇幅记账：目标字数来自这份拍表自己的 wordShare，不再按 function 换算', () => {
+  const plan = makePlan({
+    beats: makePlan().beats.map((beat, index) => ({
+      ...beat,
+      wordShare: [10, 14, 30, 46][index],
+    })),
+  });
+  const result = validateBeatPlan(plan);
+  assert.strictEqual(result.ok, true);
+  // targetChars 是纯汉字：全章目标 4433 个纯汉字。
   assert.deepStrictEqual(
     result.plan.beats.map((b) => b.targetChars),
-    [399, 1117, 718, 1091, 816, 297]
+    [443, 621, 1330, 2039]
   );
 
-  // 按计划段数写等长段落，实际份额应落在目标 ±5pp 内。
   const rows = result.plan.beats.flatMap((beat) =>
     Array.from({ length: beat.paragraphs }, () => '雪'.repeat(100))
   );
   const shares = checkWordShares(result.plan, rows.join('\n\n'));
   assert.strictEqual(shares.applicable, true);
-  assert.strictEqual(shares.beats.length, 6);
+  assert.strictEqual(shares.beats.length, 4);
+  assert.deepStrictEqual(shares.roleShares, [], '不再按六类功能汇总');
   for (const row of shares.beats) {
     assert.ok(Array.isArray(row.range), `${row.id} 必须有目标区间`);
     assert.strictEqual(typeof row.share, 'number');
     assert.strictEqual(typeof row.hit, 'boolean');
   }
-  const identity = shares.roleShares.find((row) => row.function === 'identity');
-  assert.deepStrictEqual(identity.range.map((v) => Math.round(v * 10) / 10), [11.2, 21.2]);
-  assert.ok(identity.share >= 11.2, `identity 实际 ${identity.share}% 应 ≥11.2%`);
-  assert.strictEqual(identity.hit, true);
-  const farewell = shares.roleShares.find((row) => row.function === 'farewell');
-  assert.deepStrictEqual(farewell.range.map((v) => Math.round(v * 10) / 10), [13.4, 23.4]);
-  assert.ok(farewell.share >= 13.4, `farewell 实际 ${farewell.share}% 应 ≥13.4%`);
 });
 
 test('R4：结构不合格时不返回 null，按最接近合法的版本交付', async () => {
@@ -781,26 +750,26 @@ test('R4：结构不合格时不返回 null，按最接近合法的版本交付'
   assert.ok(out.errors.length > 0);
 });
 
-test('篇幅配比：同类功能有多拍时按段数分摊该功能总份额', () => {
+test('事件链：两拍可以承担同一种功能标签，份额各按拍表目标，不做类别汇总', () => {
   const plan = makePlan({
     beats: makePlan().beats.map((beat, index) => ({
       ...beat,
       goal: index === 2 || index === 3 ? '回城交代身世' : beat.goal,
       function: index === 2 || index === 3 ? 'identity' : '',
       paragraphs: index === 2 ? 6 : index === 3 ? 4 : beat.paragraphs,
+      wordShare: index === 2 ? 12 : index === 3 ? 9 : 39.5,
     })),
   });
   const result = validateBeatPlan(plan);
   assert.strictEqual(result.ok, true);
-  const identity = result.plan.beats.filter((b) => b.shareRole === 'identity');
-  assert.deepStrictEqual(identity.map((b) => b.wordShare), [9.7, 6.5]);
-  assert.ok(
-    result.plan.shareMissing.includes('father') || result.plan.shareMissing.includes('opening'),
-    '未覆盖的功能要记在 shareMissing 里，不能静默'
+  assert.deepStrictEqual(
+    result.plan.beats.filter((b) => b.function === 'identity').map((b) => b.wordShare),
+    [12, 9]
   );
+  assert.deepStrictEqual(result.plan.shareMissing, []);
 });
 
-test('计划校验拒绝：回城/身世并进过渡拍且份额低于 16%', () => {
+test('计划校验：身世交代放在哪一拍、占多少，由本章事件决定，不再按范文比例拒绝', () => {
   const plan = makePlan({
     beats: makePlan().beats.map((beat, index) => ({
       ...beat,
@@ -809,23 +778,7 @@ test('计划校验拒绝：回城/身世并进过渡拍且份额低于 16%', () 
     })),
   });
   const result = validateBeatPlan(plan);
-  assert.strictEqual(result.ok, false);
-  assert.ok(
-    result.errors.some((error) => error.includes('把身世（寄养/年龄/籍贯/旧事）并进了过渡拍')),
-    `应拒绝合并身世，实际：${result.errors.join('；')}`
-  );
-});
-
-test('计划校验放行：回城路上的途中议论拍不算身世合并', () => {
-  const plan = makePlan({
-    beats: makePlan().beats.map((beat, index) => ({
-      ...beat,
-      wordShare: [10, 14, 30, 46][index],
-      ...(index === 1 ? { type: '过渡', goal: '两人下山回城，途中议论河内形势' } : {}),
-    })),
-  });
-  const result = validateBeatPlan(plan);
-  assert.strictEqual(result.ok, true, `途中议论拍不应被误判，实际：${result.errors.join('；')}`);
+  assert.strictEqual(result.ok, true, `不应再因身世份额被拒：${result.errors.join('；')}`);
 });
 
 test('计划校验拒绝：两拍都写完整交付', () => {
@@ -867,18 +820,15 @@ test('篇幅配比自检：正文纯汉字份额超出 ±5pp 的拍被列出', (
   assert.ok(shares.outOfRange.includes('B4'));
 });
 
-test('篇幅配比自检：缺功能拍时不拿绝对配比逐拍判越界，只报缺哪类拍', () => {
+test('篇幅记账：旧拍表里的 shareMissing 不再让整章退出篇幅统计', () => {
   const plan = validateBeatPlan(makePlan()).plan;
-  // 本章没有「回城/身世」功能拍：目标份额合计不到 100，
-  // 此时逐拍越界没有可比性，只能报告结构缺拍。
   plan.shareMissing = ['identity'];
   const body = ['甲乙丙丁戊己庚辛壬癸', '子丑寅卯辰巳午未申酉'].join('\n\n');
 
   const shares = checkWordShares(plan, body);
-  assert.strictEqual(shares.applicable, false);
-  assert.strictEqual(shares.reason, 'share_missing');
-  assert.deepStrictEqual(shares.shareMissing, ['identity']);
-  assert.deepStrictEqual(shares.outOfRange, [], '缺功能拍时不能把每一拍都判成越界');
+  assert.strictEqual(shares.applicable, true);
+  assert.deepStrictEqual(shares.shareMissing, []);
+  assert.ok(shares.total > 0, '每拍字数仍要算出来供扩写判断');
 });
 
 test('自检：超时返回 null 与 timeout，正文留空不发起请求', async () => {
@@ -912,10 +862,14 @@ test('自检：超时返回 null 与 timeout，正文留空不发起请求', asy
   assert.strictEqual(called, false);
 });
 
-test('规划提示词：明确 function 语义与 paragraphs/wordShare/targetChars 的关系', () => {
-  assert.match(PLAN_PROMPT, /function 只能取以下六类/);
-  assert.match(PLAN_PROMPT, /opening|discussion|identity|father|farewell|departure/);
-  assert.match(PLAN_PROMPT, /不许按关键词猜/);
+test('规划提示词：AI 起草事件链，明确禁止固定功能模板与范文配比', () => {
+  assert.match(PLAN_PROMPT, /本章没有作者写好的大纲。事件链由你/);
+  assert.match(PLAN_PROMPT, /作者会在开写前看到并可以改/);
+  assert.match(PLAN_PROMPT, /不要套用任何固定的功能模板或固定篇幅配比/);
+  assert.match(PLAN_PROMPT, /function（自由标签/);
+  assert.doesNotMatch(PLAN_PROMPT, /六类必须各出现至少一次/);
+  assert.doesNotMatch(PLAN_PROMPT, /opening：开场/);
+  assert.doesNotMatch(PLAN_PROMPT, /范文实测配比/);
   assert.match(PLAN_PROMPT, /paragraphs 是这一拍的段落数，硬上限 12/);
   assert.match(PLAN_PROMPT, /targetChars 与 wordShare 要能对上/);
 });
@@ -1191,16 +1145,13 @@ test('大纲模式：生成时提示词不要求六类，并附可用实体；�
   }
 });
 
-test('大纲模式：范文功能份额验收不适用', () => {
+test('篇幅记账：大纲模式与 AI 起草模式都按拍表目标统计每拍字数', () => {
   const raw = makeOutlinePlan();
   const plan = validateBeatPlan(raw, { mode: 'outline', ground: OUTLINE_GROUND }).plan;
   const body = Array.from({ length: 40 }, () => '这是正文里的一段话。').join('\n');
   const report = checkWordShares(plan, body);
 
-  assert.strictEqual(report.applicable, false);
-  assert.strictEqual(report.reason, 'outline_mode');
-  assert.deepStrictEqual(report.outOfRange, []);
-  // 不验配比，但每拍字数与总字数必须算出来：扩写闸门要看它。
+  assert.strictEqual(report.applicable, true);
   assert.ok(report.total > 0);
   assert.strictEqual(report.beats.length, plan.beats.length);
   assert.ok(report.beats.every((row) => row.chars > 0));

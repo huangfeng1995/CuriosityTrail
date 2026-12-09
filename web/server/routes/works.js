@@ -22,6 +22,18 @@ const { all, get, run } = require('../database');
 const { ownedWork } = require('../services/scope');
 const memory = require('../services/memory/indexer');
 const { TEMPLATES } = require('../services/pipeline/gate');
+const {
+  normalizeConfig,
+  serializeConfig,
+  settingsPayload,
+} = require('../services/agent/qualityConfig');
+const {
+  normalizeConfig: normalizeWritingConfig,
+  serializeConfig: serializeWritingConfig,
+  settingsPayload: writingSettingsPayload,
+  findStyleConflicts,
+} = require('../services/agent/writingConfig');
+const styleService = require('../services/style');
 
 const router = express.Router();
 
@@ -56,6 +68,9 @@ const WORK_CHILD_TABLES = [
   'chapter_versions',
   'plot_cards',
   'card_proposals',
+  'card_fill_proposals',
+  'quality_feedback',
+  'quality_runs',
   'knowledge_pending',
   'shape_repairs',
   'writing_events',
@@ -103,7 +118,10 @@ router.get('/', async (req, res) => {
        ORDER BY w.modified_at DESC`,
       [req.userId]
     );
-    res.json(rows);
+    // 质量自审配置与写法配置只在设置页按作品单独读取，列表保持轻量、不透出整份配置。
+    res.json(
+      rows.map(({ quality_config: _ignoredQuality, writing_config: _ignoredWriting, ...work }) => work)
+    );
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -184,6 +202,87 @@ router.put('/:id', async (req, res) => {
       ]
     );
     res.json(await get('SELECT * FROM works WHERE id = ? AND user_id = ?', [req.params.id, req.userId]));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * 质量自审配置：按作品单独存取。
+ * 空串表示未配置，GET 回落默认配置；PUT 一律先归一化再落库，
+ * 客户端多传、少传、传错类型都不会导致 500。
+ */
+router.get('/:id/quality-config', async (req, res) => {
+  try {
+    const work = await ownedWork(req.params.id, req.userId);
+    if (!work) return res.status(404).json({ error: '作品不存在' });
+
+    res.json(settingsPayload(work.quality_config));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.put('/:id/quality-config', async (req, res) => {
+  try {
+    const work = await ownedWork(req.params.id, req.userId);
+    if (!work) return res.status(404).json({ error: '作品不存在' });
+
+    const serialized = serializeConfig(normalizeConfig(req.body));
+    await run('UPDATE works SET quality_config = ? WHERE id = ? AND user_id = ?', [
+      serialized,
+      req.params.id,
+      req.userId,
+    ]);
+    res.json(settingsPayload(serialized));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * 写法配置：按作品单独存取。
+ * 空串表示未配置，GET 回落默认配置；PUT 一律先归一化再落库，
+ * 客户端多传、少传、传错类型都不会导致 500。
+ */
+router.get('/:id/writing-config', async (req, res) => {
+  try {
+    const work = await ownedWork(req.params.id, req.userId);
+    if (!work) return res.status(404).json({ error: '作品不存在' });
+
+    const payload = writingSettingsPayload(work.writing_config);
+    // 顺手检查与作者文风卡有没有无法同时满足的要求；失败不影响设置读取。
+    try {
+      const effectiveStyle = await styleService.resolveEffectiveStyle(req.userId, req.params.id);
+      payload.styleConflicts = findStyleConflicts(payload.config, effectiveStyle);
+    } catch (err) {
+      payload.styleConflicts = [];
+    }
+    res.json(payload);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.put('/:id/writing-config', async (req, res) => {
+  try {
+    const work = await ownedWork(req.params.id, req.userId);
+    if (!work) return res.status(404).json({ error: '作品不存在' });
+
+    const serialized = serializeWritingConfig(normalizeWritingConfig(req.body));
+    await run('UPDATE works SET writing_config = ? WHERE id = ? AND user_id = ?', [
+      serialized,
+      req.params.id,
+      req.userId,
+    ]);
+    const payload = writingSettingsPayload(serialized);
+    try {
+      const effectiveStyle = await styleService.resolveEffectiveStyle(req.userId, req.params.id);
+      payload.styleConflicts = findStyleConflicts(payload.config, effectiveStyle);
+    } catch (err) {
+      payload.styleConflicts = [];
+    }
+    res.json(payload);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

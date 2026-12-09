@@ -13,12 +13,14 @@
 const planBrief = require('./planBrief');
 const segmentWriter = require('./segmentWriter');
 const { checkWordShares } = require('./beatPlan');
+const { DEFAULT_PROFILE } = require('./shapeProfile');
 
 /**
  * @param {Object} params
  * @param {Object|null} params.plan 节拍表；规划降级时为 null
  * @param {Object|null} params.brief 分场 brief
  * @param {string} params.text 本次交付的正文
+ * @param {Object} [params.profile] 按作品的写法配置解析出的形态阈值档案；缺省即原硬编码常量
  * @returns {{
  *   handover: Object,
  *   withhold: Object,
@@ -29,7 +31,7 @@ const { checkWordShares } = require('./beatPlan');
  *   shapeIds: string[]
  * }}
  */
-function auditDraft({ plan = null, brief = null, text = '' } = {}) {
+function auditDraft({ plan = null, brief = null, text = '', profile = DEFAULT_PROFILE } = {}) {
   // 交付只允许一次：确定性扫正文，不依赖模型自检。
   const handover = planBrief.findHandoverDuplicates(brief, text, plan);
 
@@ -46,9 +48,9 @@ function auditDraft({ plan = null, brief = null, text = '' } = {}) {
   // 段落形态自检：分布校验（数值来自范文实测）。硬拦只有单段 >320；
   // 40–79 段占比超范文 +10pp、连续 3 段 <40、段均偏离 ±15%、每拍段数 ±2
   // 都算分布违规。违规只重写违规拍所在的组，不整章重写。
-  const shape = segmentWriter.checkParagraphShape(plan, text);
+  const shape = segmentWriter.checkParagraphShape(plan, text, profile);
   // 不再逐段卡 80–140：范文自己就有 24/45 段在这个区间外。
-  const shapeDelivery = segmentWriter.evaluateShapeDelivery(shape);
+  const shapeDelivery = segmentWriter.evaluateShapeDelivery(shape, profile);
   const shapeIds = [
     ...new Set(
       shapeDelivery.blocking

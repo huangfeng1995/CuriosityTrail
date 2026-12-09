@@ -15,6 +15,8 @@
 
 const { parseModelJson } = require('./parse');
 const { countWords } = require('../wordCount');
+// 形态阈值档案：规划器要跟着作品配置走，篇幅、段数与对白口径都从它推导。
+const { DEFAULT_PROFILE } = require('./shapeProfile');
 
 /** 节拍类型：七选一（险露 仅在历史悬疑模板启用时可用） */
 const BEAT_TYPES = ['行动', '转折', '冲突', '揭示', '决定', '过渡', '险露'];
@@ -47,22 +49,15 @@ const PAUSE_OPTION_MIN = 2;
 const PAUSE_OPTION_MAX = 3;
 
 /**
- * 功能拍枚举：这一拍在章节结构里承担什么。
+ * function 是自由标签：这一拍在事件链里承担什么，由规划器按本章自己的
+ * 事件命名（如「入场」「试探」「交底」），长度封顶即可。
  *
- * 与 type 是两件事：type 说「事件性质」（冲突/揭示），function 说
- * 「在全章曲线上负责哪一段」（开场/身世/告别）。篇幅配比只看 function，
- * 不再按 goal 文案里的关键词猜——「回城/猎鹿」这类地点词会把开场拍
- * 误判成启程拍，正文份额就会全盘错位。
+ * 早期版本要求 function 落在从一篇范文实测出来的六类里，并按那六类给
+ * 每拍派固定篇幅份额。那是把一篇范文的结构当成所有章节的模板——作者
+ * 没写大纲时 AI 就退回那六段套路，写出来的不是这一章该发生的事。
+ * 范文只做验收标尺，不做写作模板，所以六类枚举与固定配比一并删除。
  */
-const BEAT_FUNCTIONS = ['opening', 'discussion', 'identity', 'father', 'farewell', 'departure'];
-const FUNCTION_LABELS = {
-  opening: '开场',
-  discussion: '议论',
-  identity: '身世',
-  father: '长辈到',
-  farewell: '告别托付',
-  departure: '启程',
-};
+const MAX_FUNCTION_LABEL = 20;
 
 /** 变量：每拍至少改变一个 */
 const DELTA_VARIABLES = ['处境', '关系', '信息', '决心'];
@@ -70,8 +65,6 @@ const DELTA_VARIABLES = ['处境', '关系', '信息', '决心'];
 /** 节拍数范围 */
 const MIN_BEATS = 4;
 const MAX_BEATS = 8;
-/** 六类功能全覆盖的起算拍数：少于 6 拍不可能排进六类，不据此判降级。 */
-const MIN_BEATS_WITH_FUNCTIONS = 6;
 
 /**
  * 单拍段数与全章段数。
@@ -117,10 +110,10 @@ const DIALOGUE_TARGET_MAX = 27;
  * 下限与形态自检同一来源（范文 -20%），低于它说明把该说的交锋写成了概述。
  * 这里是「目标」不是验收线，越界不判计划作废，避免为配比再拒一轮。
  */
-function normalizeDialoguePercent(value) {
+function normalizeDialoguePercent(value, planProfile = resolvePlanProfile()) {
   const raw = Number(value);
-  if (!Number.isFinite(raw) || raw <= 0) return DIALOGUE_TARGET_DEFAULT;
-  return Math.min(DIALOGUE_TARGET_MAX, Math.max(DIALOGUE_TARGET_MIN, Math.round(raw)));
+  if (!Number.isFinite(raw) || raw <= 0) return planProfile.dialogueDefault;
+  return Math.min(planProfile.dialogueMax, Math.max(planProfile.dialogueMin, Math.round(raw)));
 }
 /**
  * 范文段均字数（docs/superpowers/baseline/measure.py 实测 sample.md）。
@@ -133,92 +126,181 @@ function normalizeDialoguePercent(value) {
 const SAMPLE_MEAN_CHARS = 112.16;
 const SAMPLE_MEAN_CJK = 98.5;
 
+/**
+ * 范文实测的全章字数（含标点）与段数。
+ *
+ * 只用来判断「作者有没有改过篇幅与段落口径」：没改过时提示词必须与改动前
+ * 逐字符相同，所以这些快照值一个都不能顺手取整。
+ */
+const SAMPLE_CHAPTER_WORDS = 5047;
+const SAMPLE_TOTAL_PARAGRAPHS = 45;
+/** 提示词里「长章大致多少段」的区间，同样按范文 45 段折算。 */
+const SAMPLE_TOTAL_BAND_LOW = 35;
+const SAMPLE_TOTAL_BAND_HIGH = 65;
+/**
+ * 单拍段数上限的来源：范文最大功能拍（议论 25.2%）装得下的段数。
+ *
+ * 上限不是拍脑袋定的——12 段 × 105 字 ≈ 1260 字，正好装下范文 25.2% 的份额。
+ * 作者把段均调小之后，同一份份额需要的段数更多，上限必须跟着放开，
+ * 否则大拍永远写不够字数，写手只能把每一段拉长。
+ */
+const MAX_BEAT_SHARE = 0.252;
+
+/**
+ * 规划口径：从形态档案推导出规划阶段要用的那几个数。
+ *
+ * 规划阶段回答三件事——这一章写多长、每拍分多少段、对白占多少。这三件事
+ * 原本写死成范文实测值；作者在设置里改了「全章写多少字」「一段大概多长」
+ * 「对白占比」之后必须跟着变，否则会变成「按 5000 字分派、按 8000 字验收」，
+ * 写手两头挨打。
+ *
+ * 推导规则只有一条：**段数 = 字数 ÷ 段均**。默认 profile 下
+ * 5047 / 112.16 = 45 段，正是范文实测的 45 段；单拍上限、全章区间与提示词里
+ * 「长章大致多少段」全部按这一个数等比折算，比例类（对白占比）不折算。
+ *
+ * @param {object} [profile] shapeProfile.resolveShapeProfile 的结果；
+ *   不是完整 profile（缺字数或段均）时一律回落 DEFAULT_PROFILE，
+ *   绝不让 undefined 流进提示词或校验。
+ * @returns {object} 冻结的规划口径
+ */
+function resolvePlanProfile(profile) {
+  // 已经是规划口径（调用方之前解析过）：原样使用，避免二次推导时把
+  // meanCjk 当成 paragraphMean 又退回默认。
+  if (
+    profile &&
+    typeof profile === 'object' &&
+    Number.isFinite(profile.maxParagraphsPerBeat) &&
+    Number.isFinite(profile.dialogueMin) &&
+    Number.isFinite(profile.chapterCjk)
+  ) {
+    return profile;
+  }
+  const source =
+    profile &&
+    typeof profile === 'object' &&
+    Number.isFinite(profile.chapterWords) &&
+    Number.isFinite(profile.paragraphMean)
+      ? profile
+      : DEFAULT_PROFILE;
+  const chapterWords = source.chapterWords;
+  const chapterCjk = Number.isFinite(source.chapterCjk)
+    ? source.chapterCjk
+    : Math.round((chapterWords * CHAPTER_TARGET_CJK) / SAMPLE_CHAPTER_WORDS);
+  const meanChars = source.paragraphMean;
+  // 段均是含标点的字数，拍目标 targetChars 是纯汉字：按本章的汉字占比折算。
+  // 默认值下 112.16 × 4433 / 5047 = 98.5，与原来的 SAMPLE_MEAN_CJK 相等。
+  const meanCjk = Math.round(((meanChars * chapterCjk) / chapterWords) * 10) / 10;
+  const totalParagraphs = Math.max(1, Math.round(chapterWords / meanChars));
+  const maxParagraphsPerBeat = Math.max(
+    MIN_PARAGRAPHS,
+    Math.ceil((MAX_BEAT_SHARE * chapterCjk) / meanCjk)
+  );
+  // 全章区间按 45 段等比折算，再用「4–8 拍 × 每拍段数」的可行范围夹一次：
+  // 段均调得极大时（1500 字 / 300 字一段 ≈ 5 段）字数根本不够排 4 拍，
+  // 硬卡 20 段会把每一份计划都判成非法；反过来篇幅翻倍时也不能把
+  // 下限误压到 24 段（8 拍 × 3 段），那会让 40 段的短计划蒙混过关。
+  const minFeasible = MIN_BEATS * MIN_PARAGRAPHS;
+  const maxFeasible = MAX_BEATS * maxParagraphsPerBeat;
+  const minTotalParagraphs = Math.min(
+    maxFeasible,
+    Math.max(
+      minFeasible,
+      Math.round((totalParagraphs * MIN_TOTAL_PARAGRAPHS) / SAMPLE_TOTAL_PARAGRAPHS)
+    )
+  );
+  const maxTotalParagraphs = Math.max(
+    minTotalParagraphs,
+    Math.min(
+      maxFeasible,
+      Math.round((totalParagraphs * MAX_TOTAL_PARAGRAPHS) / SAMPLE_TOTAL_PARAGRAPHS)
+    )
+  );
+  const totalBandLow = Math.max(
+    minTotalParagraphs,
+    Math.min(maxTotalParagraphs, Math.round((totalParagraphs * SAMPLE_TOTAL_BAND_LOW) / SAMPLE_TOTAL_PARAGRAPHS))
+  );
+  const totalBandHigh = Math.max(
+    totalBandLow,
+    Math.min(maxTotalParagraphs, Math.round((totalParagraphs * SAMPLE_TOTAL_BAND_HIGH) / SAMPLE_TOTAL_PARAGRAPHS))
+  );
+
+  const rawMin = Number.isFinite(source.dialogueRatioMin)
+    ? source.dialogueRatioMin
+    : DIALOGUE_TARGET_MIN;
+  const rawMax = Number.isFinite(source.dialogueRatioMax)
+    ? source.dialogueRatioMax
+    : DIALOGUE_TARGET_MAX;
+  // 作者可能把下限填得比上限还大：夹一下，保证提示词与校验里的区间自洽。
+  const dialogueMin = Math.round(Math.min(rawMin, rawMax));
+  const dialogueMax = Math.round(Math.max(rawMin, rawMax));
+  // 模型不给对白目标时按范文 18% 兜底，但必须落在作者自己的区间里。
+  // 文风卡与写法冲突并让路时，调用方会给出 styleDialogueTarget，
+  // 让规划目标直接朝文风卡靠拢（如卡要求 ≤10% 就按 10% 分派）。
+  const preferredDialogue = Number.isFinite(source.styleDialogueTarget)
+    ? source.styleDialogueTarget
+    : DIALOGUE_TARGET_DEFAULT;
+  const dialogueDefault = Math.min(
+    dialogueMax,
+    Math.max(dialogueMin, Math.round(preferredDialogue))
+  );
+
+  return Object.freeze({
+    chapterWords,
+    chapterCjk,
+    meanChars,
+    meanCjk,
+    totalParagraphs,
+    maxParagraphsPerBeat,
+    minTotalParagraphs,
+    maxTotalParagraphs,
+    totalBandLow,
+    totalBandHigh,
+    dialogueMin,
+    dialogueMax,
+    dialogueDefault,
+    // 没改过篇幅与段落口径：提示词保持改动前的原话，不把作者的数字说成范文。
+    sampleLength:
+      chapterWords === SAMPLE_CHAPTER_WORDS &&
+      chapterCjk === CHAPTER_TARGET_CJK &&
+      meanChars === SAMPLE_MEAN_CHARS &&
+      meanCjk === SAMPLE_MEAN_CJK &&
+      maxParagraphsPerBeat === MAX_PARAGRAPHS &&
+      minTotalParagraphs === MIN_TOTAL_PARAGRAPHS &&
+      maxTotalParagraphs === MAX_TOTAL_PARAGRAPHS,
+    sampleDialogue:
+      dialogueMin === DIALOGUE_TARGET_MIN &&
+      dialogueMax === DIALOGUE_TARGET_MAX &&
+      dialogueDefault === DIALOGUE_TARGET_DEFAULT,
+  });
+}
+
 /** 空钩子话术，出现即判不合格 */
 const EMPTY_HOOKS = ['且听下回分解', '欲知后事', '下回分解'];
 
-/** 回城/身世是本章的承重拍：并进「过渡」拍且份额过低，等于把身世交代糊过去。 */
-const ARC_BEAT_RE = /回城|到家|进城|身世|寄养|旧事|年龄|籍贯/;
 /**
- * 判「身世被并进过渡拍」只认身世语义，不认「回城」这个地点词。
+ * 逐拍份额的容差（百分点）。
  *
- * 范文里「下山议论」这一拍本来就发生在回城路上（25%），如果拿「回城」
- * 当判据，会把合法的途中议论拍全部打成「身世合并」，整章计划被拒后
- * 降级直写，后面的自检连跑都跑不到。
+ * 比的是「这一拍实际写了多少」与「拍表自己给这一拍定的目标」，
+ * 与任何范文无关：目标来自本章拍表，不是某一篇范文的固定配比。
  */
-const IDENTITY_MERGE_RE = /身世|寄养|旧事|年龄|籍贯|小时候|自幼|童年/;
-/** 身世拍的最低份额 = 范文实测 identity 16.2%（见 SAMPLE_SHARES），不是手调值。 */
-const ARC_MIN_SHARE = 16.2;
-
-/**
- * 范文实测的六段功能配比（百分点，纯汉字占比）。
- *
- * 切分依据（sample.md 45 段，1-based 段号）：
- *   - opening 1–5（9.0%）：瞄准母鹿→松弦→箭偏→起身苦笑，完成「放走母鹿」的损失。
- *   - discussion 6–17（25.2%）：司马懿从雪堆出来，两人争论仁心/猎杀，随后上路、
- *     回城并议论河内形势；段 18 起转入籍贯回忆，不属议论。
- *   - identity 18–23（16.2%）：P18「温县并非他的乡籍所在」起，插叙籍贯、父亲、
- *     寄养旧事与「如果一直这样生活下去」的安稳感，到 P23 止。
- *   - father 24–35（24.6%）：马蹄声打断→报信→回府→见杨俊→符传形制→司马防解释。
- *     P34–35 仍是长辈报信/解释，不是告别。
- *   - farewell 36–42（18.4%）：P36 末尾交弓起，接弓、拥抱、出府、上车、司马防托付。
- *   - departure 43–45（6.7%）：车出城，司马防喃喃与「许都」险恶的收束/钩子。
- *
- * 只看显式 function，不按文案关键词猜。模型可以写 6–8 拍，但每一类
- * 功能的目标份额是固定的；同类功能有多拍时按计划段数分摊。
- * 容差 ±5pp 由 checkWordShares 统一处理，这里只给中心值。
- *
- * 注：旧值 9 / 14 / 30 / 15.5 / 25 / 6.5 是推算值，全部作废；
- * 用户上一轮引用的 8.6 / 25.6 / 15.9 / 24.8 / 18.5 / 6.6 是同一刀切的
- * countWords（含标点）占比；本表按 targetChars 的口径换算成纯汉字。
- */
-const SAMPLE_SHARES = Object.freeze({
-  opening: 9.0,
-  discussion: 25.2,
-  identity: 16.2,
-  father: 24.6,
-  farewell: 18.4,
-  departure: 6.7,
-});
-
-const SHARE_ROLES = [
-  { role: 'opening', label: FUNCTION_LABELS.opening, target: SAMPLE_SHARES.opening },
-  { role: 'discussion', label: FUNCTION_LABELS.discussion, target: SAMPLE_SHARES.discussion },
-  { role: 'identity', label: FUNCTION_LABELS.identity, target: SAMPLE_SHARES.identity },
-  { role: 'father', label: FUNCTION_LABELS.father, target: SAMPLE_SHARES.father },
-  { role: 'farewell', label: FUNCTION_LABELS.farewell, target: SAMPLE_SHARES.farewell },
-  { role: 'departure', label: FUNCTION_LABELS.departure, target: SAMPLE_SHARES.departure },
-];
 const SHARE_TOLERANCE = 5;
-
-/** 功能拍覆盖：六类各至少一拍。 */
-function functionCoverage(beats) {
-  const covered = BEAT_FUNCTIONS.filter((fn) => beats.some((beat) => beat.function === fn));
-  return {
-    covered,
-    missing: BEAT_FUNCTIONS.filter((fn) => !covered.includes(fn)),
-  };
-}
-
-function classifyShareRole(beat) {
-  return BEAT_FUNCTIONS.includes(beat.function) ? beat.function : '';
-}
 
 /**
  * 把每拍的份额换回「目标字数」，并由目标字数反推该给的段落数。
  *
  * R3 的约束只允许调这一拍的 paragraphs 与目标字数，不许为配比重排整章。
- * 段数一律按范文段均 112 字（measure.py 实测）折算：1345 字约 12 段，
- * 960 字约 9 段。以前只对 reference 模式的 shareRole 拍做校正，
- * 大纲模式完全交给模型，于是出现「26 段 / 6328 字」——写手只能靠合并硬凑段数。
+ * 段数按本作品的段均折算（默认 98.5 纯汉字/段，来自范文实测），
+ * 不再只对某几类功能拍做校正——所有拍用同一把尺子，否则会出现
+ * 「26 段 / 6328 字」这种写手只能靠合并硬凑段数的表。
  */
-function applyTargetChars(beats) {
+function applyTargetChars(beats, planProfile = resolvePlanProfile()) {
   for (const beat of beats) {
     const share = Number(beat.wordShare);
     if (!Number.isFinite(share)) continue;
-    beat.targetChars = Math.round((share / 100) * CHAPTER_TARGET_CJK);
+    beat.targetChars = Math.round((share / 100) * planProfile.chapterCjk);
     const desired = Math.min(
-      MAX_PARAGRAPHS,
-      Math.max(MIN_PARAGRAPHS, Math.round(beat.targetChars / SAMPLE_MEAN_CJK))
+      planProfile.maxParagraphsPerBeat,
+      Math.max(MIN_PARAGRAPHS, Math.round(beat.targetChars / planProfile.meanCjk))
     );
     beat.targetParagraphs = desired;
     // 差 1 段属于模型正常的取整抖动，不必推翻它；差 2 段以上才说明
@@ -227,42 +309,6 @@ function applyTargetChars(beats) {
       beat.paragraphs = desired;
     }
   }
-}
-
-/**
- * 按功能给每拍套用范文配比。
- *
- * 同类功能有多拍时按 paragraphs 权重分摊该功能的总份额；
- * 功能未分类的拍保留模型/段落折算出来的原始份额，并记进 functionMissing，
- * 交给路由重排——这里绝不按文案关键词替它猜一个功能。
- */
-function applyReferenceShares(beats) {
-  const byRole = new Map();
-  for (const beat of beats) {
-    beat.shareRole = classifyShareRole(beat);
-    if (!beat.shareRole) continue;
-    const rows = byRole.get(beat.shareRole) || [];
-    rows.push(beat);
-    byRole.set(beat.shareRole, rows);
-  }
-
-  for (const rule of SHARE_ROLES) {
-    const rows = byRole.get(rule.role);
-    if (!rows || !rows.length) continue;
-    const totalParagraphs = rows.reduce((sum, beat) => sum + Math.max(1, beat.paragraphs || 1), 0);
-    for (const beat of rows) {
-      const weight = Math.max(1, beat.paragraphs || 1);
-      beat.wordShare = Math.round(rule.target * (weight / totalParagraphs) * 10) / 10;
-    }
-  }
-
-  // 未分类的拍也要有可比的区间：沿用原来折算出来的份额作为中心值。
-  for (const beat of beats) {
-    if (!beat.shareRole) beat.shareRole = '';
-  }
-
-  const coverage = functionCoverage(beats);
-  return coverage.missing;
 }
 
 /** 完整交付的机械识别：把某人交给某人。预备动作（递、接、握住手）不算。 */
@@ -276,78 +322,117 @@ function beatNarrative(beat) {
 const MAX_EVIDENCE_CHARS = 30;
 
 /**
- * 规划提示词。独立于 writer.js 的正文提示词——规划器只描述节拍表，
- * 不写正文，避免模型顺手开始写小说。
+ * 对白目标那一句话。
+ *
+ * 作者改过对白区间之后，提示词里不能再把范文的 18% 说成标准——范文是验收
+ * 标尺，不是作者的标准。默认 profile 下逐字符等于改动前的原话。
  */
-const PLAN_PROMPT = `你是章节节拍规划器。只输出一个 JSON 对象，不要解释、不要 markdown、不要正文。
+function dialogueTargetNote(planProfile) {
+  const band = `不得低于 ${planProfile.dialogueMin}%，不得超过 ${planProfile.dialogueMax}%`;
+  return planProfile.sampleDialogue
+    ? `范文实测 ${planProfile.dialogueDefault}%，${band}。`
+    : `目标 ${planProfile.dialogueDefault}%，${band}。`;
+}
+
+/**
+ * 全章篇幅那一句话。
+ *
+ * 同样只在作者改过篇幅/段均时换说法：默认 profile 下必须一字不差。
+ */
+function chapterScaleNote(planProfile) {
+  return planProfile.sampleLength
+    ? `单章是范文 ${SAMPLE_CHAPTER_WORDS} 个 countWords（含标点）量级的长章，其中纯汉字约 ${CHAPTER_TARGET_CJK}：`
+    : `单章按 ${planProfile.chapterWords} 个 countWords（含标点）量级写，其中纯汉字约 ${planProfile.chapterCjk}：`;
+}
+
+/**
+ * 规划提示词（作者没写本章大纲时用）。独立于 writer.js 的正文提示词——
+ * 规划器只描述节拍表，不写正文，避免模型顺手开始写小说。
+ *
+ * 没有大纲时事件链由 AI 起草：只能从给定资料里长出来，并且会在开写前
+ * 交给作者过目（作者可以改）。绝不能退回「某篇范文分成哪六段、每段占
+ * 多少篇幅」那种固定套路——那是把一篇范文的结构当成所有章节的模板。
+ *
+ * 篇幅、段数与对白口径全部从 planProfile 取：作者在设置里改了之后，
+ * 规划器分派篇幅用的尺子必须和写完验收用的尺子是同一把。
+ */
+function buildPlanPrompt(planProfile = resolvePlanProfile()) {
+  planProfile = resolvePlanProfile(planProfile);
+  return `你是章节节拍规划器。只输出一个 JSON 对象，不要解释、不要 markdown、不要正文。
+本章没有作者写好的大纲。事件链由你根据「可用实体」清单、上一章结尾、情节卡与作者本次指令拟出来，
+作者会在开写前看到并可以改。不要套用任何固定的功能模板或固定篇幅配比——排出来的是这一章该发生的事。
 字段：chapterGoal, protagonistIntent, obstacle, cost, hook, avoidRepeat（数组，可为空）, mainType, beats[], dialoguePercent, namedCast[], namedPlaces[]。
-dialoguePercent：本章直接引语占全章正文字数的目标百分比；范文实测 18%，不得低于 14%，不得超过 27%。
+dialoguePercent：本章直接引语占全章正文字数的目标百分比；${dialogueTargetNote(planProfile)}
 对白承载不了的背景、判断与心理要写进 beats[].goal/infoGain，用叙述、动作与停顿推进，
 不要把整拍的信息全塞进对话；夜宴、审问这类场景也要给叙述和动作留出份额，
 但关键交锋不能只写概述——该由人物亲口说的，要排成有来有回的对白。
-beats 6–8 个；每拍含 id（B1…Bn）、function、functionReason、type（行动|转折|冲突|揭示|决定|过渡|险露）、
-goal、obstacle、cost、delta{variable:处境|关系|信息|决心, from, to}、infoGain、paragraphs（3–12）、
+beats ${MIN_BEATS}–${MAX_BEATS} 个；每拍含 id（B1…Bn）、
+function（自由标签，按本章事件命名，如「入场」「试探」「交底」，不超过 ${MAX_FUNCTION_LABEL} 字）、
+functionReason（一句话说明「谁在场、发生什么、改变了什么」）、
+type（行动|转折|冲突|揭示|决定|过渡|险露）、
+goal、obstacle、turn（这一拍的转折）、cost、delta{variable:处境|关系|信息|决心, from, to}、
+infoGain、paragraphs（${MIN_PARAGRAPHS}–${planProfile.maxParagraphsPerBeat}）、
 targetChars、wordShare、endHook（这一拍结束时的悬念或钩子）、entities（数组）、
-scale（small|medium|large，默认 small）、pressure（心理|对峙|误导|动作）。
-险露=人物在险境中被迫暴露信息（被试探、说漏、错拿），不是单纯遇险；每章至多 1 拍。
-决定拍若会改变后文走向，设 critical=true 并给 options（2–3 个 {id,label,consequence}），
-consequence 写清选它之后人物付出什么、失去什么；每章至多 1 拍 critical=true，其余拍不要给 options。
-entities 列出这一拍出现的人名、物名、关键道具；只能用给定资料里出现过的人或物，
-没有出处的一律不许写，也不许用「父亲/老师/领导」这类新角色代替已有角色。
-namedCast：2–5 个本章会出场、有名有姓的配角（主角不计），每项 {name, role, beat, action}：
-name 必须取自「人物与设定」清单或给定资料；role 是他的身份；action 是他在本章具体做的一件事（至少 6 字）；
-beat 是所在拍的 id。只报名字、没有具体动作的人物一律不要——为凑密度硬塞人名比缺名字更差。
-namedPlaces：1–4 个本章会写到、有名可称的地点或官署，每项 {name, kind: place|office, beat}；
-name 必须取自设定或本章大纲。地点与官署第一次出现要用这个全称，不要写成「一座官署」「城外」。
-function 只能取以下六类，且全章六类必须各出现至少一次（可以有同类多拍）：
-- opening：开场。有外部对手施加压力、主角被叫走/被传唤，外部压力先一步打断当前场景。
-  这一拍的 obstacle 必须写清对手是谁、用什么方式阻碍，正文会据此校验对手是否落进开场。
-- discussion：同行议论且发生信息交换（谁告诉谁什么新信息）。
-- identity：交代身世与旧日（年龄、籍贯、寄养、旧事）。
-- father：长辈到场并带符传/传诏等制度性信物。
-- farewell：交割与托付（交物、交人、留下可引用的话）。
-- departure：上车出城/启程离场。
-function 按事件语义判，不许按关键词猜：判断依据写进 functionReason，一句话说明「谁在场、发生什么、改变了什么」。
-错误示例：把雪地猎鹿的开场拍写成 departure、把门前告别写成 departure、把回城身世并进过渡拍。
-单章是范文 5047 个 countWords（含标点）量级的长章，其中纯汉字约 4433：每拍 3–12 段，且全章合计必须落在 20–80 段之间（长章大致 35–65 段即可，
-不必凑固定段数）；单拍上限与全章总区间同时生效，不能只满足其中一个。
-paragraphs 是这一拍的段落数，硬上限 12；targetChars 是这一拍的目标纯汉字数（不含标点），
-wordShare 是这一拍占全章正文的百分比。范文实测配比（纯汉字）：
-opening 9%、discussion 25%、identity 16%、father 25%、farewell 18%、departure 7%，允许 ±5pp。
-targetChars 与 wordShare 要能对上：targetChars ≈ wordShare × 4433 / 100。
-身世只占 16%：范文把籍贯、父亲、寄养旧事拆进回城路上与府门口的对话里穿插交代（6 段），
-不单独集中铺陈成长篇回忆；议论才是第二长拍（25%），靠一来一回的信息交换推进。
-回城/身世这一拍不能并进过渡拍，目标份额低于 16% 会被判不合格。
-每个节拍必须让至少一个变量发生改变，必须写出代价，禁止空转抒情段。
-mainType 必须与某一个 beats[].type 相同。只依据给定上下文，不新增未提供的人物或设定；
-情节卡里待写/进行中的节点要排进拍表，不要当作已发生事件写进 avoidRepeat；已完成的只承接不重演。`;
-
-/**
- * 有本章大纲时的规划提示词。
- *
- * 这是 P1 的核心改动：不再套用范文的六类功能与固定份额，而是把作者
- * 给的本章大纲按因果拆成 4–8 拍。每拍仍要求「目标 / 阻碍 / 转折 / 代价」，
- * 保证写手拿到的是事件链，不是功能标签。
- *
- * 六类功能与份额只在没有本章大纲时走 PLAN_PROMPT 兜底。
- */
-const OUTLINE_PLAN_PROMPT = `你是章节节拍规划器。只输出一个 JSON 对象，不要解释、不要 markdown、不要正文。
-本章已有作者写好的大纲。请把大纲里的事件按因果顺序拆成 4–8 拍，不要套用任何固定功能模板。
-字段：chapterGoal, protagonistIntent, obstacle, cost, hook, avoidRepeat（数组，可为空）, mainType, beats[], dialoguePercent, namedCast[], namedPlaces[]。
-dialoguePercent：本章直接引语占全章正文字数的目标百分比；范文实测 18%，不得低于 14%，不得超过 27%。
-对白承载不了的背景、判断与心理要写进 beats[].goal/infoGain，用叙述、动作与停顿推进，
-不要把整拍的信息全塞进对话；宴席、审问这类多对话场景也要给叙述和动作留出份额，
-但关键交锋不能只写概述——该由人物亲口说的，要排成有来有回的对白。
-每拍含 id（B1…Bn）、function（自由标签，如「入场」「试探」「冲突」「决定」，不要求六类）、
-type（行动|转折|冲突|揭示|决定|过渡|险露）、goal、obstacle、turn（这一拍的转折）、cost、
-delta{variable:处境|关系|信息|决心, from, to}、infoGain、paragraphs（3–12）、wordShare、endHook、entities（数组）、
 scale（small|medium|large，默认 small）、pressure（心理|对峙|误导|动作）。
 险露=人物在险境中被迫暴露信息（被试探、说漏、错拿），不是单纯遇险；每章至多 1 拍。
 决定拍若会改变后文走向，设 critical=true 并给 options（2–3 个 {id,label,consequence}），
 consequence 写清选它之后人物付出什么、失去什么；每章至多 1 拍 critical=true，其余拍不要给 options。
 
 硬规则：
-1. 4–8 拍；每拍 3–12 段，全章合计 20–80 段。
+1. 每拍必须有主角的一个具体目标（他要做什么、想得到什么）、一个阻碍、一个转折、一个代价。
+   主角不能只被事件推着走：他要主动做出至少一个选择，并承担选择的后果。
+2. 事件必须从给定资料里长出来：上一章结尾留下的处境、情节卡里待写/进行中的节点、
+   人物卡的目标与弱点、作者本次指令。资料里没有的因果不要凭空补；确实需要新东西时，
+   只补人物卡与设定能支撑的场面细节，不新增人物、设定与关键道具。
+3. entities 列出这一拍出现的人名、物名、关键道具。只能用「可用实体」清单、上一章结尾、
+   本章情节卡里已经出现过的名字；这些来源之外的人名、物名、关键道具一律不许出现，
+   也不许用「父亲/老师/领导/陌生人」这类新角色来补拍。
+4. 情节卡里 status=待写/进行中的节点是本章要发生的事件，应排进拍表，不要写进 avoidRepeat；
+   status=已完成的节点才是已经写过的内容，只能承接、不得重演。
+5. ${chapterScaleNote(planProfile)}每拍 ${MIN_PARAGRAPHS}–${planProfile.maxParagraphsPerBeat} 段，且全章合计必须落在 ${planProfile.minTotalParagraphs}–${planProfile.maxTotalParagraphs} 段之间（长章大致 ${planProfile.totalBandLow}–${planProfile.totalBandHigh} 段即可，
+   不必凑固定段数）；单拍上限与全章总区间同时生效，不能只满足其中一个。
+   paragraphs 是这一拍的段落数，硬上限 ${planProfile.maxParagraphsPerBeat}；targetChars 是这一拍的目标纯汉字数（不含标点），
+   wordShare 是这一拍占全章正文的百分比。份额按事件轻重自己分，全章合计 100%；
+   targetChars 与 wordShare 要能对上：targetChars ≈ wordShare × ${planProfile.chapterCjk} / 100。
+   不要为了凑某个固定比例把一拍拉长或压缩。
+6. 每个节拍必须让至少一个变量发生改变，必须写出代价，禁止空转抒情段。
+7. mainType 必须与某一个 beats[].type 相同。
+8. namedCast：2–5 个本章会出场、有名有姓的配角（主角不计），每项 {name, role, beat, action}：
+   name 必须取自「人物与设定」清单或给定资料；role 是他的身份；action 是他在本章具体做的一件事（至少 6 字）；
+   beat 是所在拍的 id。只报名字、没有具体动作的人物一律不要——为凑密度硬塞人名比缺名字更差。
+9. namedPlaces：1–4 个本章会写到、有名可称的地点或官署，每项 {name, kind: place|office, beat}；
+   name 必须取自设定或给定资料。地点与官署第一次出现要用这个全称，不要写成「一座官署」「城外」。`;
+}
+
+/** 默认 profile 下的规划提示词；导出名保持不变，外部与测试都按它比对。 */
+const PLAN_PROMPT = buildPlanPrompt();
+
+/**
+ * 有本章大纲时的规划提示词。
+ *
+ * 把作者给的本章大纲按因果拆成 4–8 拍。每拍仍要求「目标 / 阻碍 / 转折 / 代价」，
+ * 保证写手拿到的是事件链，不是功能标签。没有大纲时走 buildPlanPrompt，
+ * 由 AI 起草事件链，但同样不套任何固定功能模板与配比。
+ */
+function buildOutlinePlanPrompt(planProfile = resolvePlanProfile()) {
+  planProfile = resolvePlanProfile(planProfile);
+  return `你是章节节拍规划器。只输出一个 JSON 对象，不要解释、不要 markdown、不要正文。
+本章已有作者写好的大纲。请把大纲里的事件按因果顺序拆成 4–8 拍，不要套用任何固定功能模板。
+字段：chapterGoal, protagonistIntent, obstacle, cost, hook, avoidRepeat（数组，可为空）, mainType, beats[], dialoguePercent, namedCast[], namedPlaces[]。
+dialoguePercent：本章直接引语占全章正文字数的目标百分比；${dialogueTargetNote(planProfile)}
+对白承载不了的背景、判断与心理要写进 beats[].goal/infoGain，用叙述、动作与停顿推进，
+不要把整拍的信息全塞进对话；宴席、审问这类多对话场景也要给叙述和动作留出份额，
+但关键交锋不能只写概述——该由人物亲口说的，要排成有来有回的对白。
+每拍含 id（B1…Bn）、function（自由标签，如「入场」「试探」「冲突」「决定」，不要求六类）、
+type（行动|转折|冲突|揭示|决定|过渡|险露）、goal、obstacle、turn（这一拍的转折）、cost、
+delta{variable:处境|关系|信息|决心, from, to}、infoGain、paragraphs（${MIN_PARAGRAPHS}–${planProfile.maxParagraphsPerBeat}）、wordShare、endHook、entities（数组）、
+scale（small|medium|large，默认 small）、pressure（心理|对峙|误导|动作）。
+险露=人物在险境中被迫暴露信息（被试探、说漏、错拿），不是单纯遇险；每章至多 1 拍。
+决定拍若会改变后文走向，设 critical=true 并给 options（2–3 个 {id,label,consequence}），
+consequence 写清选它之后人物付出什么、失去什么；每章至多 1 拍 critical=true，其余拍不要给 options。
+
+硬规则：
+1. 4–8 拍；每拍 ${MIN_PARAGRAPHS}–${planProfile.maxParagraphsPerBeat} 段，全章合计 ${planProfile.minTotalParagraphs}–${planProfile.maxTotalParagraphs} 段。
 2. 每拍必须有主角的一个具体目标（他要做什么、想得到什么）、一个阻碍、一个转折、一个代价。
    主角不能只被事件推着走：他要主动做出至少一个选择，并承担选择的后果。
 3. entities 列出这一拍出现的人名、物名、关键道具。只能用「可用实体」清单、本章大纲、
@@ -364,6 +449,10 @@ consequence 写清选它之后人物付出什么、失去什么；每章至多 1
    只报名字、没有具体动作的人物不要写——为凑密度硬塞人名比缺名字更差。
 8. namedPlaces：1–4 个本章会写到、有名可称的地点或官署，每项 {name, kind: place|office, beat}。
    name 只能取自设定/本章大纲。写手会在它们首次出现时用全称，不要写成「那座官署」「城里」。`;
+}
+
+/** 默认 profile 下的大纲规划提示词；导出名保持不变，外部与测试都按它比对。 */
+const OUTLINE_PLAN_PROMPT = buildOutlinePlanPrompt();
 
 /** 代词与泛称：不算「新实体」，不需要在资料里有出处。 */
 const GENERIC_ENTITIES = new Set([
@@ -753,7 +842,7 @@ function normalizeDecisionOptions(raw) {
  *
  * @param {Object|string} candidate 模型输出（对象或 JSON 原文）
  * @param {Object} [options]
- * @param {'outline'|'reference'} [options.mode] outline=按本章大纲规划；reference=无大纲时用范文六类兜底
+ * @param {'outline'|'reference'} [options.mode] outline=按本章大纲规划；reference=无大纲时由 AI 起草事件链
  * @param {Object} [options.ground] 实体接地资料（本章大纲/人物卡/设定/素材）
  * @param {string[]} [options.allowedTypes] 本作品允许的节拍类型；险露 只在模板启用时传入
  * @param {string} [options.previousMainType] 上一章 mainType，用于相邻章不得同为 险露
@@ -765,6 +854,7 @@ function validateBeatPlan(candidate, options = {}) {
   const outlineMode = options.mode === 'outline';
   const ground = options.ground || null;
   const corpus = groundCorpus(ground);
+  const planProfile = resolvePlanProfile(options.profile);
   const allowedTypes = Array.isArray(options.allowedTypes)
     ? options.allowedTypes.filter((type) => BEAT_TYPES.includes(type))
     : BEAT_TYPES;
@@ -812,7 +902,6 @@ function validateBeatPlan(candidate, options = {}) {
   }
 
   const beats = [];
-  const functionReasonMissing = [];
   let totalParagraphs = 0;
 
   rawBeats.forEach((beat, index) => {
@@ -824,14 +913,8 @@ function validateBeatPlan(candidate, options = {}) {
 
     const id = text(beat.id) || `B${index + 1}`;
     const type = text(beat.type);
-    const rawFunction = text(beat.function);
-    // 有大纲时 function 只是自由标签（入场/试探/冲突…），不再要求落在六类里；
-    // 没有大纲时才用六类功能与范文份额兜底。
-    const beatFunction = outlineMode
-      ? rawFunction.slice(0, 20)
-      : BEAT_FUNCTIONS.includes(rawFunction)
-        ? rawFunction
-        : '';
+    // function 始终是自由标签：只做长度封顶，不要求属于任何固定类别。
+    const beatFunction = text(beat.function).slice(0, MAX_FUNCTION_LABEL);
     const functionReason = text(beat.functionReason);
     const goal = text(beat.goal);
     const beatObstacle = text(beat.obstacle);
@@ -879,14 +962,6 @@ function validateBeatPlan(candidate, options = {}) {
         );
       }
     }
-    // function 缺失/非法不直接判计划作废：作废会掉进整章直写，比缺分类更糟。
-    // 这里只记为「未分类」，由路由重排一次；重排后仍缺才写进 plan_degraded。
-    if (!outlineMode && !beatFunction) {
-      functionReasonMissing.push(`${id}:未分类${rawFunction ? `(${rawFunction})` : ''}`);
-    } else if (!outlineMode && functionReason.length < 8) {
-      functionReasonMissing.push(`${id}:缺判定依据`);
-    }
-
     // 实体接地：有大纲时必须给 entities（可为空数组），且每一项都要有出处。
     // 没有大纲时只记警告，不拒绝——此时作者就是让模型从零构思。
     if (entities === null) {
@@ -909,8 +984,8 @@ function validateBeatPlan(candidate, options = {}) {
     if (from && to && from === to) errors.push(`${where}的 delta.from 与 to 不能相同`);
     if (infoGain.length < 8) errors.push(`${where}的 infoGain 至少 8 个字`);
     if (!endHook) errors.push(`${where}的 endHook 不能为空`);
-    if (!Number.isInteger(paragraphs) || paragraphs < MIN_PARAGRAPHS || paragraphs > MAX_PARAGRAPHS) {
-      errors.push(`${where}的 paragraphs 必须是 ${MIN_PARAGRAPHS}–${MAX_PARAGRAPHS} 的整数`);
+    if (!Number.isInteger(paragraphs) || paragraphs < MIN_PARAGRAPHS || paragraphs > planProfile.maxParagraphsPerBeat) {
+      errors.push(`${where}的 paragraphs 必须是 ${MIN_PARAGRAPHS}–${planProfile.maxParagraphsPerBeat} 的整数`);
     } else {
       totalParagraphs += paragraphs;
     }
@@ -980,52 +1055,29 @@ function validateBeatPlan(candidate, options = {}) {
     beat.plannedShare = beat.wordShare;
   }
 
-  // 范文配比优先：有合法 function 的拍改用实测目标；未分类的拍保留原份额，
-  // 但绝不按文案关键词补猜一个功能（猜错会让整章份额错位）。
-  // 有大纲时完全按大纲自己的节奏，不再套范文份额。
-  const shareMissing = outlineMode ? [] : applyReferenceShares(beats);
-  const fnCoverage = functionCoverage(beats);
-  // 六类功能是「5000 字长章 6–8 拍」的结构要求。短章（<6 拍）本来就排不下
-  // 六类，不拿它判降级；功能字段仍按拍使用，只是不做全覆盖硬校验。
-  const requireFunctions = !outlineMode && beats.length >= MIN_BEATS_WITH_FUNCTIONS;
   // 先按模型给的原始段数卡 20–80，再按目标字数反推段数。
   // 顺序不能反：反推后的段数几乎总在区间内，会把「模型给 96 段」这种
   // 明显越界的输入悄悄洗成合格计划。
   const rawParagraphs = beats.reduce((sum, beat) => sum + (Number(beat.paragraphs) || 0), 0);
   const rawParagraphsValid =
-    rawParagraphs >= MIN_TOTAL_PARAGRAPHS && rawParagraphs <= MAX_TOTAL_PARAGRAPHS;
+    rawParagraphs >= planProfile.minTotalParagraphs && rawParagraphs <= planProfile.maxTotalParagraphs;
   if (beats.length && !rawParagraphsValid) {
-    errors.push(`全章段落数必须在 ${MIN_TOTAL_PARAGRAPHS}–${MAX_TOTAL_PARAGRAPHS} 之间，收到 ${rawParagraphs}`);
+    errors.push(`全章段落数必须在 ${planProfile.minTotalParagraphs}–${planProfile.maxTotalParagraphs} 之间，收到 ${rawParagraphs}`);
   }
-  if (rawParagraphsValid) applyTargetChars(beats);
+  if (rawParagraphsValid) applyTargetChars(beats, planProfile);
   const adjustedParagraphs = beats.reduce((sum, beat) => sum + (beat.paragraphs || 0), 0);
   totalParagraphs = adjustedParagraphs;
   if (mainType && beats.length && !beats.some((b) => b.type === mainType)) {
     errors.push('mainType 必须与某一个节拍的 type 相同');
   }
 
-  // 身世不能并进过渡拍：计划份额低于 20% 说明这一拍只是顺带提一句。
-  // 只认身世语义，不认「回城」地点词——途中议论拍本来就发生在回城路上。
-  // 这是范文结构规则，只在无大纲的兜底模式里生效。
-  if (!outlineMode) {
-    for (const beat of beats) {
-      const planned = Number.isFinite(beat.plannedShare) ? beat.plannedShare : beat.wordShare;
-      const identitySemantic = beat.function === 'identity' || IDENTITY_MERGE_RE.test(beatNarrative(beat));
-      if (beat.type === '过渡' && identitySemantic && planned < ARC_MIN_SHARE) {
-        errors.push(
-          `${beat.id}把身世（寄养/年龄/籍贯/旧事）并进了过渡拍（计划份额仅 ${planned}%，应 ≥${ARC_MIN_SHARE}%），` +
-            '身世必须单独成拍'
-        );
-      }
-    }
-
-    // 完整交付只能有一拍；两拍都写「把某人交给某人」就是重复交付。
-    const deliveryBeats = beats.filter((beat) => DELIVERY_FULL_RE.test(beatNarrative(beat)));
-    if (deliveryBeats.length > 1) {
-      errors.push(
-        `${deliveryBeats.map((b) => b.id).join('、')} 两拍都写了完整交付；交付全章只写一次`
-      );
-    }
+  // 完整交付只能有一拍；两拍都写「把某人交给某人」就是重复交付。
+  // 这是情节一致性，不是范文结构：两种规划模式都要查。
+  const deliveryBeats = beats.filter((beat) => DELIVERY_FULL_RE.test(beatNarrative(beat)));
+  if (deliveryBeats.length > 1) {
+    errors.push(
+      `${deliveryBeats.map((b) => b.id).join('、')} 两拍都写了完整交付；交付全章只写一次`
+    );
   }
 
   if (errors.length) return { ok: false, plan: null, errors };
@@ -1055,16 +1107,20 @@ function validateBeatPlan(candidate, options = {}) {
       hook,
       avoidRepeat,
       mainType,
-      dialoguePercent: normalizeDialoguePercent(data.dialoguePercent),
+      dialoguePercent: normalizeDialoguePercent(data.dialoguePercent, planProfile),
       namedCast,
       namedPlaces,
       beats,
       totalParagraphs,
-      shareMissing,
-      functionCovered: fnCoverage.covered,
-      functionMissing: requireFunctions ? fnCoverage.missing : [],
-      functionReasonMissing: requireFunctions ? functionReasonMissing : [],
+      // 新事件链没有「六类功能」概念；这几个字段保留空值，
+      // 让旧版前端/旧诊断不会读到 undefined。
+      shareMissing: [],
+      functionCovered: [],
+      functionMissing: [],
+      functionReasonMissing: [],
       groundingWarnings,
+      // 事件链来源：outline=按作者大纲拆；draft=AI 起草（作者尚未确认）。
+      chainSource: outlineMode ? 'outline' : 'draft',
     },
     errors: [],
   };
@@ -1087,6 +1143,7 @@ function salvageBeatPlan(candidate, options = {}) {
   const outlineMode = options.mode === 'outline';
   const ground = options.ground || null;
   const corpus = groundCorpus(ground);
+  const planProfile = resolvePlanProfile(options.profile);
   const allowedTypes = Array.isArray(options.allowedTypes)
     ? options.allowedTypes.filter((type) => BEAT_TYPES.includes(type))
     : BEAT_TYPES;
@@ -1100,7 +1157,7 @@ function salvageBeatPlan(candidate, options = {}) {
     const delta = beat.delta && typeof beat.delta === 'object' ? beat.delta : {};
     const rawParagraphs = Number(beat.paragraphs);
     const paragraphs = Number.isInteger(rawParagraphs)
-      ? Math.min(MAX_PARAGRAPHS, Math.max(MIN_PARAGRAPHS, rawParagraphs))
+      ? Math.min(planProfile.maxParagraphsPerBeat, Math.max(MIN_PARAGRAPHS, rawParagraphs))
       : MIN_PARAGRAPHS;
     const rawShare = Number(beat.wordShare);
     const entities = Array.isArray(beat.entities)
@@ -1114,11 +1171,7 @@ function salvageBeatPlan(candidate, options = {}) {
     return {
       id: '',
       planMode: outlineMode ? 'outline' : 'reference',
-      function: outlineMode
-        ? text(beat.function).slice(0, 20)
-        : BEAT_FUNCTIONS.includes(text(beat.function))
-          ? text(beat.function)
-          : '',
+      function: text(beat.function).slice(0, MAX_FUNCTION_LABEL),
       functionReason: text(beat.functionReason),
       type: allowedSet.has(rawType) ? rawType : '过渡',
       goal: text(beat.goal) || '（原计划缺目标，按章目标推进）',
@@ -1212,19 +1265,7 @@ function salvageBeatPlan(candidate, options = {}) {
     }
     beat.plannedShare = beat.wordShare;
   }
-  const shareMissing = outlineMode ? [] : applyReferenceShares(beats);
-  applyTargetChars(beats);
-  const fnCoverage = functionCoverage(beats);
-  const requireFunctions = !outlineMode && beats.length >= MIN_BEATS_WITH_FUNCTIONS;
-  const functionReasonMissing = [];
-  if (requireFunctions) {
-    for (const beat of beats) {
-      if (!beat.function) functionReasonMissing.push(`${beat.id}:未分类`);
-      else if (!beat.functionReason || beat.functionReason.length < 8) {
-        functionReasonMissing.push(`${beat.id}:缺判定依据`);
-      }
-    }
-  }
+  applyTargetChars(beats, planProfile);
   const { namedCast, namedPlaces } = resolveNamedEntities(data, beats, corpus, ground);
 
   return {
@@ -1238,39 +1279,43 @@ function salvageBeatPlan(candidate, options = {}) {
       ? data.avoidRepeat.map((x) => text(x)).filter(Boolean)
       : [],
     mainType,
-    dialoguePercent: normalizeDialoguePercent(data.dialoguePercent),
+    dialoguePercent: normalizeDialoguePercent(data.dialoguePercent, planProfile),
     namedCast,
     namedPlaces,
     beats,
     totalParagraphs: beats.reduce((sum, beat) => sum + (beat.paragraphs || 0), 0),
-    shareMissing,
-    functionCovered: fnCoverage.covered,
-    functionMissing: requireFunctions ? fnCoverage.missing : [],
-    functionReasonMissing,
+    shareMissing: [],
+    functionCovered: [],
+    functionMissing: [],
+    functionReasonMissing: [],
+    chainSource: outlineMode ? 'outline' : 'draft',
     salvaged: true,
   };
 }
 
 /**
- * 功能拍重排指令：只补缺的功能分类，不重写已经合格的事件。
+ * 把一份已有拍表的篇幅口径重新对齐到当前作品配置。
+ *
+ * 复用已落库拍表时不会重新规划（事件链与作者的暂停选择都要保留），
+ * 但旧拍表里的 targetChars / paragraphs 是按上一次的篇幅配置算的。
+ * 作者在设置里改了「全章多少字」「一段多长」之后，只重算这几项，
+ * 不动任何事件、功能分类、份额与选项。
+ *
+ * 新规划出来的表本来就算过一遍，再调用是幂等的；默认 profile 下
+ * 对旧拍表也不会产生任何变化。
  */
-function buildFunctionReplanInstruction(plan, missing, reasonMissing = []) {
-  const labels = missing.map((fn) => `${fn}（${FUNCTION_LABELS[fn]}）`).join('、');
-  const current = (plan && plan.beats ? plan.beats : [])
-    .map((beat) => `${beat.id}=${beat.function || '未分类'}`)
-    .join('、');
-  return [
-    '（功能拍自检：节拍表的功能分类不完整，只做一次重排。）',
-    `当前功能：${current || '无'}；缺少：${labels || '无'}。`,
-    reasonMissing.length ? `判定依据缺失：${reasonMissing.join('、')}。` : '',
-    '给每拍补 function（opening|discussion|identity|father|farewell|departure）与 functionReason（谁在场、发生什么、改变了什么）。',
-    '按事件语义判，不许按关键词猜：opening=外部对手施压/被叫走；discussion=同行议论且信息交换；',
-    'identity=交代身世旧日；father=长辈到场并带符传；farewell=交割托付；departure=上车出城。',
-    '六类必须各至少一拍，全章 6–8 拍；每拍 3–12 段，全章合计 20–80 段；其余已经合格的拍保留原目标与事件，不要重写成新剧情。',
-    '只输出完整节拍表 JSON，不要解释。',
-  ]
-    .filter(Boolean)
-    .join('\n');
+function reconcilePlanTargets(plan, profile = null) {
+  if (!plan || !Array.isArray(plan.beats) || !plan.beats.length) return plan;
+  const planProfile = resolvePlanProfile(profile);
+  applyTargetChars(plan.beats, planProfile);
+  plan.totalParagraphs = plan.beats.reduce(
+    (sum, beat) => sum + (Number(beat.paragraphs) || 0),
+    0
+  );
+  if (plan.dialoguePercent !== undefined) {
+    plan.dialoguePercent = normalizeDialoguePercent(plan.dialoguePercent, planProfile);
+  }
+  return plan;
 }
 
 /**
@@ -1282,8 +1327,9 @@ function buildFunctionReplanInstruction(plan, missing, reasonMissing = []) {
  * @param {Object} plan validateBeatPlan 归一化后的 plan
  * @returns {string}
  */
-function formatBeatPlan(plan) {
+function formatBeatPlan(plan, profile = null) {
   if (!plan) return '';
+  const planProfile = resolvePlanProfile(profile);
   // 选项只在暂停面板里给作者看。写手拿到的是「已定」的那一项（由路由追加），
   // 这里若仍列出全部选项，模型会自己挑一个，作者的选择就白做了。
   const beats = Array.isArray(plan.beats)
@@ -1312,10 +1358,13 @@ function formatBeatPlan(plan) {
     }
     namedLines.push('地点与官署第一次出现要用上面这个全称，不要写「一座官署」「城里」「那边」。');
   }
+  const dialogueLine = planProfile.sampleDialogue
+    ? `本章对白占比目标 ${planProfile.dialogueMin}–${planProfile.dialogueMax}%（默认 ${planProfile.dialogueDefault}%，范文 ${SAMPLE_DIALOGUE_PERCENT}%）：`
+    : `本章对白占比目标 ${planProfile.dialogueMin}–${planProfile.dialogueMax}%（未指定时按 ${planProfile.dialogueDefault}%）：`;
   return [
     '## 本章节拍表（硬约束，必须覆盖）',
     '按 B1→Bn 顺序推进；每拍至少改变一个变量；不得把两拍合并成一段总结；正文里不要写节拍编号。',
-    `本章对白占比目标 ${DIALOGUE_TARGET_MIN}–${DIALOGUE_TARGET_MAX}%（默认 ${DIALOGUE_TARGET_DEFAULT}%，范文 ${SAMPLE_DIALOGUE_PERCENT}%）：` +
+    dialogueLine +
       '同一轮交流写进同一段，不要一句一引号；低于下限要把关键交锋写成直接引语，' +
       '超出对白承载的背景、心理与判断改成叙述、动作和停顿。',
     ...namedLines,
@@ -1639,7 +1688,7 @@ function buildBeatTypeBlock({ allowedTypes = BEAT_TYPES, previousMainType = '' }
  * @param {string} params.systemPrompt 与写作共用的上下文快照
  * @param {string} params.instruction 作者本次的写作指令
  * @param {Object} [params.options] temperature/model/thinking/signal
- * @param {'outline'|'reference'} [params.planMode] 有本章大纲时按大纲拆拍；否则用范文六类兜底
+ * @param {'outline'|'reference'} [params.planMode] 有本章大纲时按大纲拆拍；否则由 AI 起草事件链
  * @param {Object} [params.ground] 实体接地资料
  * @param {string[]} [params.allowedTypes] 本作品允许的节拍类型
  * @param {string} [params.previousMainType] 上一章 mainType
@@ -1654,10 +1703,14 @@ async function generateBeatPlan({
   ground = null,
   allowedTypes = BEAT_TYPES,
   previousMainType = '',
+  profile = null,
 }) {
   const signal = options.signal || null;
   const outlineMode = planMode === 'outline';
-  const prompt = outlineMode ? OUTLINE_PLAN_PROMPT : PLAN_PROMPT;
+  const planProfile = resolvePlanProfile(profile);
+  const prompt = outlineMode
+    ? buildOutlinePlanPrompt(planProfile)
+    : buildPlanPrompt(planProfile);
   const groundBlock = ground ? buildGroundBlock(ground) : '';
   const typeBlock = buildBeatTypeBlock({ allowedTypes, previousMainType });
   let lastRaw = '';
@@ -1673,7 +1726,7 @@ async function generateBeatPlan({
       ? '按错误清单修正，必须保留本章大纲的事件与结果；只使用可用实体里的人名、物名、关键道具，' +
         '不得新增大纲没有的人物、证明、名额之类的东西；4–8 拍，每拍写清目标/阻碍/转折/代价。'
       : '请在保留可用节拍的前提下按错误清单修正：格式/段数/份额错误的拍就地改，' +
-        '缺身世拍或对手拍就补一拍；只输出完整的合格 JSON，不要解释，不要省略任何一拍。';
+        '缺目标/阻碍/转折/代价的拍就地补齐；只输出完整的合格 JSON，不要解释，不要省略任何一拍。';
 
     const userContent = attempt === 0
       ? `请为这一章生成节拍表。选题：${instruction}`
@@ -1703,6 +1756,7 @@ async function generateBeatPlan({
         ground,
         allowedTypes,
         previousMainType,
+        profile,
       });
       if (check.ok) {
         return { plan: check.plan, raw: lastRaw, errors: [], reason: '', usage: lastUsage };
@@ -1730,6 +1784,7 @@ async function generateBeatPlan({
     ground,
     allowedTypes,
     previousMainType,
+    profile,
   });
   if (salvaged) {
     return { plan: salvaged, raw: lastRaw, errors: lastErrors, reason: 'salvaged', usage: lastUsage };
@@ -1818,32 +1873,23 @@ function checkWordShares(plan, body, tolerance = SHARE_TOLERANCE) {
     .split(/\n+/)
     .map((row) => row.trim())
     .filter(Boolean);
-  const emptyRoleShares = SHARE_ROLES.map((rule) => ({
-    function: rule.role,
-    label: rule.label,
-    target: rule.target,
-    range: [rule.target - tolerance, rule.target + tolerance],
-    share: null,
-    hit: false,
-    present: false,
-  }));
   if (!beats.length || !paragraphs.length) {
     return {
       applicable: false,
       total: 0,
       countTotal: 0,
       beats: [],
-      roleShares: emptyRoleShares,
+      // 旧版交付里有「按功能汇总」一栏；六类固定功能已删除，保留空数组，
+      // 避免前端读到 undefined。
+      roleShares: [],
       outOfRange: [],
       shareMissing: [],
     };
   }
 
-  // 按大纲拆拍时不套范文的功能份额：function 是自由标签，没有「discussion 25%」
-  // 这种目标。份额验收只在无大纲的六类兜底模式里生效；但每拍的字数与总字数
-  // 仍要算出来——扩写判断靠它，不能因为不验配比就看不到「全章只有 4735 字」。
-  const outlineMode = Boolean(plan && plan.planMode === 'outline');
-
+  // 每拍的目标份额来自这份拍表自己（作者大纲或 AI 起草的事件链），
+  // 不是范文的固定配比。两种规划模式都按同一口径记账：
+  // 每拍字数与全章总字数是扩写判断的依据，不能因为没有六类功能就不算。
   const ranges = shareParagraphRanges(beats, paragraphs.length);
   const rows = [];
   const total = cjkCount(paragraphs.join(''));
@@ -1855,12 +1901,11 @@ function checkWordShares(plan, body, tolerance = SHARE_TOLERANCE) {
     const chars = to > from ? cjkCount(paragraphs.slice(from, to).join('')) : 0;
     const share = total > 0 ? Math.round((chars / total) * 1000) / 10 : 0;
     const target = Number(beats[i].wordShare);
-    const beatFunction = BEAT_FUNCTIONS.includes(beats[i].function) ? beats[i].function : '';
     const hasTarget = Number.isFinite(target);
     rows.push({
       id: beats[i].id,
-      function: beatFunction,
-      label: FUNCTION_LABELS[beatFunction] || '',
+      function: text(beats[i].function),
+      label: text(beats[i].function),
       target: hasTarget ? target : null,
       range: hasTarget ? [Math.round((target - tolerance) * 10) / 10, Math.round((target + tolerance) * 10) / 10] : null,
       share,
@@ -1870,63 +1915,23 @@ function checkWordShares(plan, body, tolerance = SHARE_TOLERANCE) {
     });
   }
 
-  if (outlineMode) {
-    return {
-      applicable: false,
-      reason: 'outline_mode',
-      total,
-      countTotal,
-      beats: rows,
-      roleShares: emptyRoleShares,
-      outOfRange: [],
-      shareMissing: [],
-    };
-  }
-
-  // 按功能汇总：检查表要的是「discussion 25%、farewell 18%」这类实测配比，
-  // 不是逐拍数字。同类功能多拍时把实际份额相加再和规则目标比。
-  const roleShares = SHARE_ROLES.map((rule) => {
-    const sameRole = rows.filter((row) => row.function === rule.role);
-    const share = sameRole.length
-      ? Math.round(sameRole.reduce((sum, row) => sum + row.share, 0) * 10) / 10
-      : null;
-    return {
-      function: rule.role,
-      label: rule.label,
-      target: rule.target,
-      range: [rule.target - tolerance, rule.target + tolerance],
-      share,
-      hit: sameRole.length ? Math.abs(share - rule.target) <= tolerance : false,
-      present: sameRole.length > 0,
-    };
-  });
-
-  const shareMissing = Array.isArray(plan?.shareMissing) ? plan.shareMissing : [];
-  // 六段功能拍没排齐时，剩余目标份额合计不到 100：再按绝对配比逐个判越界，
-  // 等于把「计划缺拍」伪装成「正文每一拍都写错」。这里只报缺哪类功能拍，
-  // 不产出逐拍越界清单；结构问题归规划层，不赖在写手身上。
-  if (shareMissing.length) {
-    return {
-      applicable: false,
-      reason: 'share_missing',
-      shareMissing,
-      total,
-      countTotal,
-      beats: rows,
-      roleShares,
-      outOfRange: [],
-    };
-  }
   const outOfRange = rows
     .filter((row) => row.target !== null && Math.abs(row.delta) > tolerance)
     .map((row) => row.id);
-  return { applicable: true, total, countTotal, beats: rows, roleShares, outOfRange, shareMissing };
+  return {
+    applicable: true,
+    total,
+    countTotal,
+    beats: rows,
+    roleShares: [],
+    outOfRange,
+    shareMissing: [],
+  };
 }
 
 module.exports = {
   BEAT_TYPES,
-  BEAT_FUNCTIONS,
-  FUNCTION_LABELS,
+  MAX_FUNCTION_LABEL,
   DELTA_VARIABLES,
   DANGER_TYPE,
   DECISION_TYPE,
@@ -1934,16 +1939,16 @@ module.exports = {
   PAUSE_OPTION_MAX,
   SCALE_VALUES,
   PRESSURE_VALUES,
-  SAMPLE_SHARES,
-  SHARE_ROLES,
   SHARE_TOLERANCE,
+  resolvePlanProfile,
+  buildPlanPrompt,
+  buildOutlinePlanPrompt,
   PLAN_PROMPT,
   OUTLINE_PLAN_PROMPT,
   COVERAGE_PROMPT,
   validateBeatPlan,
   salvageBeatPlan,
-  functionCoverage,
-  buildFunctionReplanInstruction,
+  reconcilePlanTargets,
   checkWordShares,
   validateCoverage,
   formatBeatPlan,

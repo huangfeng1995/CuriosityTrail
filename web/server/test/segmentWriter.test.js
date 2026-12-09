@@ -1868,8 +1868,9 @@ test('起草默认按场景合并段落，同时保留合并前的形态，可�
   assert.strictEqual(raw.content, raw.contentBeforeMerge, '关闭后交付的就是未合并正文');
 });
 
-test('全章超过 7000 字安全上限时截到最后一个完整段并标记', async () => {
+test('全章超过跑飞上限时删去末段之前的段落，最后一段（章末钩子）始终保留', async () => {
   const plan = makePlan(8);
+  const marker = '章末钩子：那匹马的鞍下藏着一枚本不该存在的官印。';
   const runner = makeRunner([body('甲', 60), body('乙', 60), body('丙', 60)]);
 
   const draft = await segmentWriter.draftInSegments({ plan, runSegment: runner });
@@ -1877,8 +1878,66 @@ test('全章超过 7000 字安全上限时截到最后一个完整段并标记',
   assert.strictEqual(draft.truncated, true);
   assert.ok(draft.originalChars > segmentWriter.MAX_CHAPTER_CHARS);
   assert.ok(draft.chars <= segmentWriter.MAX_CHAPTER_CHARS);
-  const last = segmentWriter.splitParagraphs(draft.content).pop();
+  const paragraphs = segmentWriter.splitParagraphs(draft.content);
+  const last = paragraphs.pop();
   assert.match(last, /[。！？]$/, '截断必须落在完整段，不能切半句');
+  // 直接对「带明确末段」的正文验证：即使删到只剩一段，末段也不能丢。
+  const withHook = [...paragraphs, marker].join('\n\n');
+  const capped = segmentWriter.trimToChars(withHook, 1);
+  assert.strictEqual(segmentWriter.splitParagraphs(capped.text).pop(), marker);
+});
+
+test('trimToChars 超限时保留原末段、记录删除段数；未超限时不动正文', () => {
+  const rows = ['开头第一段。', '中间铺陈第二段。', '中间铺陈第三段。', '章末钩子：门外有人。'];
+  const text = rows.join('\n\n');
+  const last = rows[rows.length - 1];
+
+  const small = segmentWriter.trimToChars(text, 10000);
+  assert.strictEqual(small.trimmed, false);
+  assert.strictEqual(small.removedParagraphs, 0);
+  assert.strictEqual(small.text, text);
+
+  // 上限只够容纳开头和末段：中间两段必须删掉，末段原样保留。
+  const cap = countWords(`${rows[0]}\n\n${last}`);
+  const capped = segmentWriter.trimToChars(text, cap);
+  assert.strictEqual(capped.trimmed, true);
+  assert.strictEqual(capped.keptLast, true);
+  assert.strictEqual(segmentWriter.splitParagraphs(capped.text).pop(), last);
+  assert.ok(capped.removedParagraphs >= 1);
+  assert.ok(!capped.text.includes(rows[2]), '应先删靠近末尾的铺陈段');
+
+  // 只剩末段仍超限时也不能删末段。
+  const tiny = segmentWriter.trimToChars(text, 1);
+  assert.strictEqual(segmentWriter.splitParagraphs(tiny.text).length, 1);
+  assert.strictEqual(segmentWriter.splitParagraphs(tiny.text)[0], last);
+  assert.strictEqual(tiny.removedParagraphs, 3);
+});
+
+test('buildLengthCompressionInstruction 只选末段之前的长段，末段永不入选', () => {
+  const longBody = '他把同一件事反复解释了很多遍，房间里的人都没有说话。'.repeat(8);
+  const last = '章末钩子：信封里掉出半枚兵符。';
+  const paragraphs = [longBody, longBody, longBody, last];
+  const text = paragraphs.join('\n\n');
+
+  const plan = segmentWriter.buildLengthCompressionInstruction(text, {
+    maxChapterChars: 300,
+  });
+  assert.ok(plan);
+  assert.ok(plan.excess > 0);
+  assert.ok(plan.targets.length >= 1);
+  assert.ok(plan.targets.every((row) => row.index < paragraphs.length - 1));
+  assert.match(plan.instruction, /最后一段.*原样保留/);
+  assert.doesNotMatch(plan.instruction, new RegExp(`【第 ${paragraphs.length - 1} 段】`));
+
+  // 未超限或只有一段时不需要压缩。
+  assert.strictEqual(
+    segmentWriter.buildLengthCompressionInstruction('短短一段。', { maxChapterChars: 300 }),
+    null
+  );
+  assert.strictEqual(
+    segmentWriter.buildLengthCompressionInstruction(last, { maxChapterChars: 1 }),
+    null
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -2352,6 +2411,55 @@ test('P4 全章时间顺序：跨日重置与回溯提示都不误报', () => {
     issues.filter((issue) => issue.kind === 'timeline'),
     [],
     '同一天的先后之外，跨日与回溯都不是倒序'
+  );
+});
+
+test('P4 全章时间顺序：夜里开场、天亮收尾是自然推进，不能误判成倒序', () => {
+  const rows = [
+    '入夜，陈默跟着引路的差役进了城门。',
+    '街上没有什么行人，只有卖水的担子从巷口过去。',
+    '他在县衙外的石阶上等了半个时辰。',
+    '门房把他领进偏厅，桌上摆着一盏冷茶。',
+    '天亮时，差役把名帖送了出来。',
+    '陈默把名帖收进袖中，跟着差役往外走。',
+    '城门外已经停着一辆马车。',
+    '他掀开车帘，回头看了一眼城楼。',
+  ];
+
+  const { issues, blocking } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(),
+    body: chapterText(rows),
+  });
+
+  assert.deepStrictEqual(
+    issues.filter((issue) => issue.kind === 'timeline'),
+    [],
+    '夜里写到天亮是这一夜结束，不是时间倒回'
+  );
+  assert.deepStrictEqual(blocking, [], '误判会整章拒交付，必须拦住');
+});
+
+test('P4 全章时间顺序：「天亮之前」是预告未来，不是场景所在的时间点', () => {
+  const rows = [
+    '入夜，陈默跟着引路的差役进了城门。',
+    '天亮之前，他必须把名帖送到。',
+    '街上没有什么行人，只有卖水的担子从巷口过去。',
+    '他在县衙外的石阶上等了半个时辰。',
+    '门房把他领进偏厅，桌上摆着一盏冷茶。',
+    '他把茶喝了一口，又放下。',
+    '窗外传来一两声更鼓。',
+    '陈默起身，把外袍理了理。',
+  ];
+
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(),
+    body: chapterText(rows),
+  });
+
+  assert.deepStrictEqual(
+    issues.filter((issue) => issue.kind === 'timeline'),
+    [],
+    '提到尚未到来的时刻不算时间倒回'
   );
 });
 

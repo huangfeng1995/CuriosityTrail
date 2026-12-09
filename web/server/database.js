@@ -65,8 +65,16 @@ let db = new sqlite3.Database(config.dbPath);
  *              回滚方式：旧代码不读这张表，但会拒绝启动更高的 user_version，
  *              需恢复升级前备份，或 `DROP TABLE research_items; PRAGMA user_version = 21;`
  *              后再退回上一版。
+ * 版本 22 → 23：质量自审配置（works.quality_config）。只加空列，老作品回落到
+ *              默认配置，不改变现有行为。
+ * 版本 23 → 24：写法配置（works.writing_config）。只加空列，老作品回落到
+ *              默认写法配置，不改变现有行为。
+ *              回滚方式：旧代码不读这一列，但旧代码会拒绝启动更高的 user_version，
+ *              所以要么恢复升级前备份，要么执行
+ *              `ALTER TABLE works DROP COLUMN writing_config; PRAGMA user_version = 23;`
+ *              再把服务端退回上一版。
  */
-const SCHEMA_VERSION = 22;
+const SCHEMA_VERSION = 24;
 
 /**
  * 版本号之前的老库遗留表。
@@ -124,6 +132,10 @@ CREATE TABLE IF NOT EXISTS works (
   target_words INTEGER DEFAULT 0,
   -- 项目级创作模板。'' 表示未启用；白名单见 services/pipeline/gate.js。
   template     TEXT NOT NULL DEFAULT '',
+  -- 按作品的质量自审配置（JSON）。'' 表示未配置，读取时回落默认配置。
+  quality_config TEXT NOT NULL DEFAULT '',
+  -- 按作品的写法配置（JSON）。'' 表示未配置，读取时回落默认配置。
+  writing_config TEXT NOT NULL DEFAULT '',
   created_at   TEXT NOT NULL,
   modified_at  TEXT NOT NULL
 );
@@ -279,6 +291,106 @@ CREATE TABLE IF NOT EXISTS card_proposals (
 );
 CREATE INDEX IF NOT EXISTS idx_card_proposals_work
   ON card_proposals(work_id, status, created_at);
+
+-- 回填建议。
+--
+-- 素材补齐时，agent 可能发现「人物卡的动机是空的」「伏笔卡没写内容」这类
+-- 卡片本身的空缺。它可以提建议，但不许直接改作者亲手写的卡片：
+--   · 只填空字段：目标字段已有内容时，建议作废，绝不覆盖；
+--   · 未确认的建议不写卡片表，上下文装配拿不到它；
+--   · 作者点确认才落库，点丢弃就结束。
+--
+-- 这张表由 SCHEMA 每次启动时 CREATE IF NOT EXISTS 建出来，
+-- 老库不需要额外的迁移步骤，所以 SCHEMA_VERSION 不用跟着动。
+CREATE TABLE IF NOT EXISTS card_fill_proposals (
+  id           TEXT PRIMARY KEY,
+  user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  work_id      TEXT NOT NULL REFERENCES works(id) ON DELETE CASCADE,
+  chapter_id   TEXT REFERENCES chapters(id) ON DELETE CASCADE,
+  -- 回填目标：character（人物卡）/ setting（设定）/ foreshadow（伏笔卡）
+  target_kind  TEXT NOT NULL CHECK (target_kind IN ('character','setting','foreshadow')),
+  -- 已有卡片 id；新建设定时为空串
+  target_id    TEXT NOT NULL DEFAULT '',
+  -- 回填哪个字段：goal / identity / content；新建设定时为空串
+  field        TEXT NOT NULL DEFAULT '',
+  -- 目标名：人物名 / 设定名 / 伏笔卡标题
+  title        TEXT NOT NULL,
+  -- 建议写入的内容
+  value        TEXT NOT NULL,
+  -- 新建设定时的分类
+  category     TEXT NOT NULL DEFAULT '',
+  confidence   TEXT NOT NULL DEFAULT 'inferable',
+  provenance   TEXT NOT NULL DEFAULT '',
+  source_url   TEXT NOT NULL DEFAULT '',
+  evidence     TEXT NOT NULL DEFAULT '',
+  -- 对应体检里的哪条缺口
+  gap          TEXT NOT NULL DEFAULT '',
+  status       TEXT NOT NULL DEFAULT 'pending'
+                 CHECK (status IN ('pending','confirmed','dismissed')),
+  created_at   TEXT NOT NULL,
+  updated_at   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_card_fill_proposals_work
+  ON card_fill_proposals(work_id, status, created_at);
+CREATE INDEX IF NOT EXISTS idx_card_fill_proposals_user
+  ON card_fill_proposals(user_id, work_id, status);
+
+-- 写后自审记录：每次自动自审一行。
+--
+-- 只存「结果快照」，不存正文：规则状态、问题条数、改了几轮、是否通过。
+-- 用途是让作者看见趋势（最近通过没有、哪类问题反复出现），
+-- 以及把某条意见的反馈挂到具体记录上。
+CREATE TABLE IF NOT EXISTS quality_runs (
+  id              TEXT PRIMARY KEY,
+  user_id         TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  work_id         TEXT NOT NULL REFERENCES works(id) ON DELETE CASCADE,
+  chapter_id      TEXT REFERENCES chapters(id) ON DELETE CASCADE,
+  message_id      TEXT NOT NULL DEFAULT '',
+  chapter_seq     INTEGER NOT NULL DEFAULT 0,
+  chapter_title   TEXT NOT NULL DEFAULT '',
+  passed          INTEGER NOT NULL DEFAULT 0,
+  rounds          INTEGER NOT NULL DEFAULT 0,
+  total_findings  INTEGER NOT NULL DEFAULT 0,
+  unresolved      INTEGER NOT NULL DEFAULT 0,
+  fixed           INTEGER NOT NULL DEFAULT 0,
+  -- [{ruleId, ruleName, status}]
+  rules_json      TEXT NOT NULL DEFAULT '[]',
+  -- 只留可反馈的问题：[{key, ruleId, ruleName, paragraphIndex, evidence, suggestion, severity}]
+  findings_json   TEXT NOT NULL DEFAULT '[]',
+  created_at      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_quality_runs_work
+  ON quality_runs(work_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_quality_runs_chapter
+  ON quality_runs(chapter_id, created_at);
+
+-- 作者对某条自审意见的反馈。
+--
+-- useful    ：这条说得对（正面样本，用于判断哪些规则真有用）
+-- irrelevant：别再报这类（按作品沉淀成评审偏好，可在设置里撤回）
+--
+-- scope='rule' 表示同类问题整体免报（同作品 + 同规则），
+-- scope='finding' 只免报这一条（同作品 + 同规则 + 同摘句指纹）。
+CREATE TABLE IF NOT EXISTS quality_feedback (
+  id           TEXT PRIMARY KEY,
+  user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  work_id      TEXT NOT NULL REFERENCES works(id) ON DELETE CASCADE,
+  run_id       TEXT NOT NULL DEFAULT '',
+  rule_id      TEXT NOT NULL,
+  rule_name    TEXT NOT NULL DEFAULT '',
+  finding_key  TEXT NOT NULL DEFAULT '',
+  evidence     TEXT NOT NULL DEFAULT '',
+  verdict      TEXT NOT NULL CHECK (verdict IN ('useful','irrelevant')),
+  scope        TEXT NOT NULL DEFAULT 'finding' CHECK (scope IN ('finding','rule')),
+  -- 1=在生效；作者在设置里撤回后置 0，历史反馈仍保留
+  active       INTEGER NOT NULL DEFAULT 1,
+  created_at   TEXT NOT NULL,
+  updated_at   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_quality_feedback_work
+  ON quality_feedback(work_id, active, created_at);
+CREATE INDEX IF NOT EXISTS idx_quality_feedback_rule
+  ON quality_feedback(work_id, rule_id, active);
 
 -- 一致性检查结论（规则层 + 跨章总检）。
 --
@@ -1042,6 +1154,10 @@ async function migrate(fromVersion) {
     await ensureColumn('card_proposals', 'origin_ref', "TEXT NOT NULL DEFAULT ''");
     // 7 → 8：模板开关。SCHEMA 已含该列，老库必须单独补。
     await ensureColumn('works', 'template', "TEXT NOT NULL DEFAULT ''");
+    // 22 → 23：质量自审配置。只加空列，老作品回落到默认配置，不改变现有行为。
+    await ensureColumn('works', 'quality_config', "TEXT NOT NULL DEFAULT ''");
+    // 23 → 24：写法配置。只加空列，老作品回落到默认写法配置，不改变现有行为。
+    await ensureColumn('works', 'writing_config', "TEXT NOT NULL DEFAULT ''");
     // 8 → 9：人物卡四列。老行保持 NULL，formatCharacter 不会输出空标签。
     await ensureColumn('characters', 'canon', 'TEXT');
     await ensureColumn('characters', 'stance', 'TEXT');
