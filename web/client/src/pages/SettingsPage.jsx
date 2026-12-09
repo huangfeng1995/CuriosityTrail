@@ -1603,6 +1603,8 @@ function MaterialsPrep({ initialWorkId, initialChapterId }) {
   const [chapterId, setChapterId] = useState(initialChapterId || '');
   const [report, setReport] = useState(null);
   const [loading, setLoading] = useState(false);
+  // 补齐后要重新体检：agent 备好的缺口不该还显示成缺口。
+  const [reloadToken, setReloadToken] = useState(0);
 
   useEffect(() => {
     let alive = true;
@@ -1670,8 +1672,6 @@ function MaterialsPrep({ initialWorkId, initialChapterId }) {
   const view = useMemo(() => buildReadinessView(report), [report]);
   const [preparing, setPreparing] = useState(false);
   const [receipt, setReceipt] = useState(null);
-  // 补齐后要重新体检：agent 备好的缺口不该还显示成缺口。
-  const [reloadToken, setReloadToken] = useState(0);
   // agent 提的回填建议：确认前不写进卡片。
   const [pendingFills, setPendingFills] = useState([]);
   const [fillBusy, setFillBusy] = useState('');
