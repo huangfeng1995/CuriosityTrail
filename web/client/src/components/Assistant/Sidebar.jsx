@@ -1499,7 +1499,7 @@ export default function AssistantSidebar() {
           placement="left"
           mouseEnterDelay={0.15}
           mouseLeaveDelay={0.2}
-          overlayInnerStyle={{ padding: 0 }}
+          styles={{ body: { padding: 0 } }}
           content={
             <HistoryPanel
               variant="flyout"

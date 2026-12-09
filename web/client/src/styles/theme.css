@@ -3057,12 +3057,15 @@ body.ct-resizing * {
   background: transparent;
   color: var(--text-tertiary);
   border-radius: 999px;
-  height: var(--btn-h-xs);
-  padding: 0 10px;
+  /* 窄栏里长建议允许换行长高，不再被固定 24px 裁掉。 */
+  min-height: var(--btn-h-xs);
+  height: auto;
+  padding: 4px 10px;
   font-size: var(--btn-fs-xs);
   font-weight: 500;
   font-family: inherit;
-  line-height: 1;
+  line-height: 1.45;
+  text-align: left;
   cursor: pointer;
   transition:
     background-color 0.18s ease,
@@ -4538,6 +4541,22 @@ body.ct-resizing * {
   background: var(--bg-elevated) !important;
   border: 1px solid var(--border);
   box-shadow: var(--shadow-float) !important;
+}
+
+/* 长表单在短视口里不再把 footer 顶出屏幕：内容区自己滚，标题/按钮固定。 */
+.ant-modal-content {
+  max-height: calc(100vh - 48px);
+  display: flex;
+  flex-direction: column;
+}
+.ant-modal-header,
+.ant-modal-footer {
+  flex-shrink: 0;
+}
+.ant-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
 }
 .ant-dropdown-menu-item {
   color: var(--text-secondary);
