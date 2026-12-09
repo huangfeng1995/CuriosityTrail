@@ -272,6 +272,8 @@ export default function ActionCard({
   // 勾选顺序就是发给写手的顺序：用数组保存，Set 会丢掉顺序。
   const [selectedKeys, setSelectedKeys] = useState([]);
   const [adopting, setAdopting] = useState(false);
+  // 意见列表默认只看未处理；失效/已采纳都能单独筛出来回看。
+  const [findingFilter, setFindingFilter] = useState('open');
 
   // 失效意见由作者手动清除，不自动删；清除后记在本地，
   // 刷新再进来也不会又冒出来。只影响这一份意见的展示。
@@ -310,10 +312,22 @@ export default function ActionCard({
     (finding) => !clearedKeys.has(finding.key) && !finding.handled
   );
   const handledCount = findings.filter((finding) => finding.handled).length;
-  const locatedFindings = visibleFindings.filter((finding) => finding.status === 'located');
-  const otherFindings = visibleFindings.filter((finding) => finding.status !== 'located');
-  const staleCount = otherFindings.filter((finding) => finding.status === 'stale').length;
-  const unlocatedCount = otherFindings.length - staleCount;
+  const staleCount = visibleFindings.filter((finding) => finding.status === 'stale').length;
+  const adoptedCount = visibleFindings.filter((finding) => adopted.has(finding.key)).length;
+  const openCount = visibleFindings.filter(
+    (finding) => finding.status !== 'stale' && !adopted.has(finding.key)
+  ).length;
+
+  const scopedFindings = visibleFindings.filter((finding) => {
+    if (findingFilter === 'open') {
+      return finding.status !== 'stale' && !adopted.has(finding.key);
+    }
+    if (findingFilter === 'adopted') return adopted.has(finding.key);
+    if (findingFilter === 'stale') return finding.status === 'stale';
+    return true;
+  });
+  const locatedFindings = scopedFindings.filter((finding) => finding.status === 'located');
+  const otherFindings = scopedFindings.filter((finding) => finding.status !== 'located');
 
   const toggle = (key) => {
     setSelectedKeys((prev) =>
@@ -371,6 +385,16 @@ export default function ActionCard({
           isAdopted ? ' is-adopted' : ''
         }${isSelected ? ' is-selected' : ''}`}
         onClick={located ? () => onJumpToFinding?.(finding) : undefined}
+        onMouseEnter={
+          located
+            ? () =>
+                window.dispatchEvent(
+                  new CustomEvent('ct:highlight-finding', {
+                    detail: { findingKey: finding.key },
+                  })
+                )
+            : undefined
+        }
         title={
           located
             ? isBlockLevel
@@ -379,29 +403,34 @@ export default function ActionCard({
             : undefined
         }
       >
-        {located ? (
-          <span className="ct-finding-no">{finding.marker}</span>
-        ) : (
-          <span className="ct-finding-no is-blank" aria-hidden="true">
-            ·
-          </span>
-        )}
+        <span
+          className={`ct-finding-dot${stale ? ' is-stale' : ''}`}
+          aria-hidden="true"
+        />
         <div className="ct-finding-main">
           <div className="ct-finding-text">{finding.text}</div>
-          {finding.quote && <div className="ct-finding-quote">原文：{finding.quote}</div>}
+          {finding.quote && (
+            <div className="ct-finding-quote" title={finding.quote}>
+              原文：{finding.quote}
+            </div>
+          )}
+          {located && (
+            <span className="ct-finding-tag is-located">
+              {isBlockLevel
+                ? '整段级意见'
+                : finding.paragraphLabel
+                  ? `第 ${finding.paragraphLabel} 段`
+                  : '正文'}
+            </span>
+          )}
           {stale && (
             <span className="ct-finding-tag is-stale">
-              失效 · {REASON_LABEL[finding.reason] || '原文已改动'}
+              原文已改动 · {REASON_LABEL[finding.reason] || '失效'}
             </span>
           )}
           {!located && !stale && (
             <span className="ct-finding-tag">
               全章建议 · {REASON_LABEL[finding.reason] || '未定位'}
-            </span>
-          )}
-          {isBlockLevel && (
-            <span className="ct-finding-tag is-block-level">
-              整段级意见 · {REASON_LABEL[finding.reason] || '原文未命中'}
             </span>
           )}
         </div>
@@ -428,6 +457,67 @@ export default function ActionCard({
       </div>
     );
   };
+
+  const findingList =
+    visibleFindings.length > 0 ? (
+      <div className="ct-finding-list">
+        <div className="ct-finding-head">
+          <span className="ct-finding-head-title">审稿意见</span>
+          <span className="ct-finding-head-count">{visibleFindings.length} 条</span>
+          <span style={{ flex: 1 }} />
+          <span className="ct-finding-head-hint">点一条定位正文</span>
+        </div>
+        <div className="ct-finding-filter" role="group" aria-label="筛选审稿意见">
+          {[
+            ['open', '未处理', openCount],
+            ['all', '全部', visibleFindings.length],
+            ['adopted', '已采纳', adoptedCount],
+            ['stale', '失效', staleCount],
+          ].map(([value, label, count]) => (
+            <button
+              key={value}
+              type="button"
+              className={`ct-finding-filter-btn${
+                findingFilter === value ? ' is-active' : ''
+              }`}
+              onClick={() => setFindingFilter(value)}
+              aria-pressed={findingFilter === value}
+            >
+              {label}
+              <span className="ct-finding-filter-count">{count}</span>
+            </button>
+          ))}
+        </div>
+        <div className="ct-finding-scroll">
+          {locatedFindings.map((finding) => renderFinding(finding))}
+          {otherFindings.length > 0 && (
+            <div className="ct-finding-group">
+              <span className="ct-finding-group-title">其他建议</span>
+              <span className="ct-finding-group-count">{otherFindings.length} 条</span>
+            </div>
+          )}
+          {otherFindings.map((finding) => renderFinding(finding))}
+          {scopedFindings.length === 0 && (
+            <p className="ct-finding-empty">没有符合条件的意见。</p>
+          )}
+        </div>
+        <div className="ct-finding-batch">
+          <Button
+            size="small"
+            type="primary"
+            disabled={!selected.length}
+            loading={adopting}
+            onClick={adoptSelected}
+          >
+            采纳选中（{selected.length}）
+          </Button>
+        </div>
+      </div>
+    ) : handledCount > 0 ? (
+      <div className="ct-finding-done" role="status">
+        本轮审稿意见已处理 {handledCount} 条
+      </div>
+    ) : null;
 
   return (
     <div className={`ct-action-card${applied ? ' is-applied' : ''}`}>
@@ -557,6 +647,8 @@ export default function ActionCard({
         </div>
       )}
 
+      {findingList}
+
       {body && <div className="ct-action-body">{body}</div>}
 
       {/* 形态自检 / 后台修订：正文已经交付，这里只给缺口与可选修订版。
@@ -660,59 +752,6 @@ export default function ActionCard({
         </div>
       )}
 
-      {visibleFindings.length > 0 ? (
-        <div className="ct-finding-list">
-          {/* 两侧对账：列表有几条、真正进了正文沟槽几处。
-              未编号的（失效/未定位）单独报，和正文编号口径一致。 */}
-          <div className={`ct-finding-audit${otherFindings.length ? ' is-mismatch' : ''}`}>
-            <span>
-              意见 {visibleFindings.length} 条 · 正文沟槽 {locatedFindings.length} 个
-            </span>
-            {otherFindings.length > 0 ? (
-              <span className="ct-finding-audit-warn">
-                未编号 {otherFindings.length} 条（
-                {[
-                  staleCount ? `失效 ${staleCount}` : '',
-                  unlocatedCount ? `未定位 ${unlocatedCount}` : '',
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-                ），只在面板
-              </span>
-            ) : (
-              <span className="ct-finding-audit-ok">两侧编号一一对应</span>
-            )}
-          </div>
-
-          {locatedFindings.map((finding) => renderFinding(finding))}
-
-          {otherFindings.length > 0 && (
-            <div className="ct-finding-group">
-              <span className="ct-finding-group-title">全章 · 未定位</span>
-              <span className="ct-finding-group-count">{otherFindings.length} 条</span>
-            </div>
-          )}
-          {otherFindings.map((finding) => renderFinding(finding))}
-
-          <div className="ct-finding-batch">
-            <Button
-              size="small"
-              type="primary"
-              disabled={!selected.length}
-              loading={adopting}
-              onClick={adoptSelected}
-            >
-              采纳选中（{selected.length}）
-            </Button>
-          </div>
-        </div>
-      ) : handledCount > 0 ? (
-        // 全部意见都已按采纳结果改完：不再保留可点的意见列表，
-        // 只留一行状态，证明这轮审稿来过、已经处理。
-        <div className="ct-finding-done" role="status">
-          本轮审稿意见已处理 {handledCount} 条
-        </div>
-      ) : null}
     </div>
   );
 }

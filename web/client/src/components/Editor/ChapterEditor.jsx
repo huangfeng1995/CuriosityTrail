@@ -202,8 +202,17 @@ export default function ChapterEditor() {
       setActiveFindingKey(detail.findingKey || '');
       setFindingFocusSeq((n) => n + 1);
     };
+    // 侧栏悬停只点亮正文对应句，不触发滚动。
+    const onHighlightFinding = (e) => {
+      const detail = e.detail || {};
+      if (detail.findingKey) setActiveFindingKey(detail.findingKey);
+    };
     window.addEventListener('ct:focus-block', onFocusBlock);
-    return () => window.removeEventListener('ct:focus-block', onFocusBlock);
+    window.addEventListener('ct:highlight-finding', onHighlightFinding);
+    return () => {
+      window.removeEventListener('ct:focus-block', onFocusBlock);
+      window.removeEventListener('ct:highlight-finding', onHighlightFinding);
+    };
   }, []);
 
   // 采纳回执：侧栏对话卡片改完正文后会广播这一批的 key。

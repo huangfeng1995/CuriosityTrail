@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useCallback, useState } from 'react';
-import { Upload, Button, Dropdown, Modal, message } from 'antd';
+import { Upload, Button, Dropdown, Modal, Popover, message } from 'antd';
 import {
   DeleteOutlined,
   ArrowUpOutlined,
@@ -446,41 +446,64 @@ export default function Block({
     >
       {renderBody()}
 
-      {/* 审稿意见序号。绝对定位在左侧预留的 44px 沟槽里，
+      {/* 审稿意见标记。绝对定位在左侧预留的 44px 沟槽里，
           不参与文档流，块高与 34px 格线不受影响；窄屏交给侧栏。
-          同一段有多条意见时并列显示成「1·2」，与侧栏用同一套号码。 */}
+          不再显示全局号码：改稿后号码会重排，改成「圆点 + 条数」，
+          悬停展开本段意见，点击直接定位。 */}
       {hasFindings && (
         <div
           className="ct-block-finding"
           role="group"
-          aria-label={`本段审稿意见 ${findings.map((f) => f.marker).join('、')}`}
+          aria-label={`本段审稿意见 ${findings.length} 条`}
         >
-          {findings.map((finding, i) => (
-            <React.Fragment key={finding.key}>
-              {i > 0 && (
-                <span className="ct-block-finding-sep" aria-hidden="true">
-                  ·
-                </span>
+          <Popover
+            trigger="hover"
+            placement="right"
+            content={
+              <div className="ct-block-finding-pop">
+                {findings.map((finding) => (
+                  <button
+                    key={finding.key}
+                    type="button"
+                    className={`ct-block-finding-pop-item${
+                      finding.key === activeFindingKey ? ' is-active' : ''
+                    }${finding.adopted ? ' is-adopted' : ''}`}
+                    onClick={() => onFindingClick?.(finding)}
+                  >
+                    <span className="ct-block-finding-pop-text">
+                      {finding.text}
+                    </span>
+                    <span className="ct-block-finding-pop-loc">
+                      {finding.precision === 'block'
+                        ? '整段级意见'
+                        : finding.paragraphLabel
+                          ? `第 ${finding.paragraphLabel} 段`
+                          : '正文'}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            }
+          >
+            <button
+              type="button"
+              className={`ct-block-finding-trigger${
+                findings.some((finding) => finding.key === activeFindingKey)
+                  ? ' is-active'
+                  : ''
+              }${findings.every((finding) => finding.adopted) ? ' is-adopted' : ''}`}
+              title={`本段有 ${findings.length} 条审稿意见，点击定位`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onFindingClick?.(findings[0]);
+              }}
+            >
+              <span className="ct-block-finding-dot" aria-hidden="true" />
+              {findings.length > 1 && (
+                <span className="ct-block-finding-count">{findings.length}</span>
               )}
-              <button
-                type="button"
-                title={
-                  finding.precision === 'block'
-                    ? `第 ${finding.marker} 条（整段级意见）：${finding.text}`
-                    : `第 ${finding.marker} 条：${finding.text}`
-                }
-                className={`ct-block-finding-no${
-                  finding.key === activeFindingKey ? ' is-active' : ''
-                }${finding.adopted ? ' is-adopted' : ''}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onFindingClick?.(finding);
-                }}
-              >
-                {finding.marker}
-              </button>
-            </React.Fragment>
-          ))}
+            </button>
+          </Popover>
         </div>
       )}
 

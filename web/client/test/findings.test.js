@@ -354,6 +354,27 @@ test('collectCriticFindings: 已处理意见不占号，保留 handled 供整块
   assert.equal(list.filter((f) => f.handled).length, 2);
 });
 
+test('collectCriticFindings: 可定位意见带段落标签，供界面替代全局编号', () => {
+  const messages = [
+    {
+      id: 'a1',
+      role: 'assistant',
+      roleKey: 'critic',
+      action: 'comment',
+      findings: [
+        { id: 'f1', quote: '陈默把伞收了', text: '动作太急。' },
+        { id: 'f2', quote: '林叙把灯芯挑亮', text: '细节多余。' },
+      ],
+    },
+  ];
+
+  const list = collectCriticFindings(messages, blocks);
+  assert.deepEqual(
+    list.map((finding) => finding.paragraphLabel),
+    [1, 2]
+  );
+});
+
 // ---------------------------------------------------------------------------
 // 采纳指令
 // ---------------------------------------------------------------------------

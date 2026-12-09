@@ -213,6 +213,7 @@ export function locateFindings(blocks, findings) {
         precision: 'block',
         blockId: list[claimedIndex].id,
         index: claimedIndex,
+        paragraphLabel: claimedIndex + 1,
         reason,
       };
     };
@@ -231,6 +232,7 @@ export function locateFindings(blocks, findings) {
           precision: 'quote',
           blockId: list[claimedIndex].id,
           index: claimedIndex,
+          paragraphLabel: claimedIndex + 1,
           range,
         };
       }
@@ -247,6 +249,7 @@ export function locateFindings(blocks, findings) {
           precision: 'quote',
           blockId: list[hits[0]].id,
           index: hits[0],
+          paragraphLabel: hits[0] + 1,
           range,
         };
       }
