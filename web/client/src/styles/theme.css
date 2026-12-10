@@ -1415,14 +1415,19 @@ body.ct-resizing * {
   align-items: center;
   gap: 7px;
   padding: 6px 8px;
-  border-radius: 6px;
-  transition: background-color 0.16s ease;
+  border-radius: var(--btn-r-sm);
+  transition:
+    background-color 0.16s ease,
+    box-shadow 0.16s ease;
 }
 .ct-tree-row:hover {
   background: var(--bg-hover);
 }
+/* 选中态与面板导航、内容 Tab 同一套：抬起为亮纸、主文字、轻阴影。
+   不再单独用浅朱砂底 + 朱砂字，左栏里两种选中语言并存会显得乱。 */
 .ct-tree-row.is-active {
-  background: var(--accent-dim);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-lift);
 }
 .ct-tree-icon {
   font-size: 13px;
@@ -1430,13 +1435,13 @@ body.ct-resizing * {
   flex-shrink: 0;
 }
 .ct-tree-row.is-active .ct-tree-icon {
-  color: var(--accent);
+  color: var(--text-secondary);
 }
 .ct-tree-label {
   flex: 1;
   min-width: 0;
   font-family: inherit;
-  font-size: 13px;
+  font-size: var(--fs-ui);
   line-height: 1.6;
   text-align: left;
   background: none;
@@ -1449,11 +1454,11 @@ body.ct-resizing * {
   white-space: nowrap;
 }
 .ct-tree-row.is-active .ct-tree-label {
-  color: var(--accent);
+  color: var(--text-primary);
   font-weight: 600;
 }
 .ct-tree-count {
-  font-size: 11px;
+  font-size: var(--fs-micro);
   color: var(--text-quaternary);
   flex-shrink: 0;
   font-variant-numeric: tabular-nums;
@@ -1856,7 +1861,7 @@ body.ct-resizing * {
 
 /* ---------- 章节头 ---------- */
 .ct-editor-head {
-  padding: 14px 32px 10px;
+  padding: var(--ct-space-4) var(--ct-space-8) var(--ct-space-3);
   border-bottom: 1px solid var(--border);
   background: var(--bg-container);
   flex-shrink: 0;
@@ -1889,10 +1894,10 @@ body.ct-resizing * {
   padding: 3px 6px 3px 5px;
   margin-left: -5px;
   border: none;
-  border-radius: 4px;
+  border-radius: var(--btn-r-xs);
   background: transparent;
   color: var(--text-tertiary);
-  font-size: 12.5px;
+  font-size: var(--fs-ui-sm);
   line-height: 1.5;
   text-align: left;
   cursor: pointer;
@@ -1923,16 +1928,16 @@ body.ct-resizing * {
 .ct-outline-entry-mode {
   flex: 0 0 auto;
   padding: 0 6px;
-  border-radius: 20px;
+  border-radius: var(--ct-r-pill);
   background: var(--accent-dim);
   color: var(--accent);
-  font-size: 11px;
+  font-size: var(--fs-micro);
   line-height: 17px;
 }
 .ct-outline-entry-hint {
   flex: 0 0 auto;
   color: var(--text-quaternary);
-  font-size: 11.5px;
+  font-size: var(--fs-mini);
 }
 .ct-outline-caret {
   flex: 0 0 auto;
@@ -1947,7 +1952,7 @@ body.ct-resizing * {
   margin: 8px 0 4px;
   padding: 10px 12px 8px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--ct-r-card);
   background: var(--bg-sunken);
 }
 .ct-outline-panel textarea.ant-input {
@@ -1964,7 +1969,7 @@ body.ct-resizing * {
 }
 .ct-outline-mode-hint {
   color: var(--text-quaternary);
-  font-size: 11.5px;
+  font-size: var(--fs-mini);
   line-height: 1.6;
 }
 .ct-outline-mode-hint.is-active {
@@ -2284,7 +2289,7 @@ body.ct-resizing * {
 }
 
 .ct-wordcount {
-  font-size: 12.5px;
+  font-size: var(--fs-ui-sm);
   color: var(--text-tertiary);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -2299,7 +2304,7 @@ body.ct-resizing * {
   color: var(--text-quaternary);
 }
 .ct-save-state {
-  font-size: 12px;
+  font-size: var(--fs-mini);
   color: var(--text-quaternary);
   white-space: nowrap;
   transition: color 0.2s ease;
@@ -2847,7 +2852,7 @@ body.ct-resizing * {
   padding: 0;
   border: 1px solid var(--border-strong);
   border-left: 0;
-  border-radius: 0 8px 8px 0;
+  border-radius: 0 var(--ct-r-card) var(--ct-r-card) 0;
   background: var(--bg-elevated);
   color: var(--text-secondary);
   box-shadow: 3px 0 12px rgba(28, 25, 23, 0.12);
@@ -2941,38 +2946,33 @@ body.ct-resizing * {
   height: var(--btn-h);
   padding: 0 1px;
   line-height: 1;
-  border-radius: 6px 6px 0 0;
+  border-radius: var(--ct-tab-r);
   min-width: 0;
   cursor: pointer;
   white-space: nowrap;
   position: relative;
   transition:
     color 0.2s ease,
-    background-color 0.2s ease;
+    background-color 0.2s ease,
+    box-shadow 0.2s ease;
 }
 .ct-role-tab::after {
-  /* 底部朱砂线：比整块变色柔和，切换时像笔锋划过 */
-  content: '';
-  position: absolute;
-  left: 4px;
-  right: 4px;
-  bottom: -1px;
-  height: 2px;
-  background: var(--accent);
-  border-radius: 2px 2px 0 0;
-  transform: scaleX(0);
-  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  /* 选中态改用抬起的纸面，不再画底部朱砂线；
+     与设置页内容 Tab、左栏面板导航同一套语言。 */
+  display: none;
 }
 .ct-role-tab:hover {
   color: var(--text-primary);
   background: var(--bg-hover);
 }
 .ct-role-tab.is-active {
-  color: var(--accent);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
   font-weight: 600;
+  box-shadow: var(--shadow-lift);
 }
 .ct-role-tab.is-active::after {
-  transform: scaleX(1);
+  display: none;
 }
 /* 「更多」入口：右侧一枚小三角。当前角色被折叠时，
    入口直接换成该角色的图标 + 名字，下划线也落在入口上。 */
