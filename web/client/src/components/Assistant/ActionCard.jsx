@@ -391,7 +391,7 @@ export default function ActionCard({
         title={
           located
             ? isBlockLevel
-              ? '跳到正文对应段落（整段级意见）'
+              ? '跳到正文对应段落'
               : '跳到正文对应原句'
             : undefined
         }
@@ -410,7 +410,7 @@ export default function ActionCard({
           {located && (
             <span className="ct-finding-tag is-located">
               {isBlockLevel
-                ? '整段级意见'
+                ? '针对整段'
                 : finding.paragraphLabel
                   ? `第 ${finding.paragraphLabel} 段`
                   : '正文'}
@@ -418,12 +418,12 @@ export default function ActionCard({
           )}
           {stale && (
             <span className="ct-finding-tag is-stale">
-              原文已改动 · {REASON_LABEL[finding.reason] || '失效'}
+              这条对不上：{REASON_LABEL[finding.reason] || '正文已经改过'}
             </span>
           )}
           {!located && !stale && (
             <span className="ct-finding-tag">
-              全章建议 · {REASON_LABEL[finding.reason] || '未定位'}
+              不属于某一段：{REASON_LABEL[finding.reason] || '只能按整章参考'}
             </span>
           )}
         </div>
@@ -433,7 +433,7 @@ export default function ActionCard({
               type="button"
               className="ct-finding-clear"
               onClick={() => clearFinding(finding.key)}
-              title="从面板清除这条失效意见，正文不受影响"
+              title="从面板移除这条对不上的意见，正文不受影响"
             >
               清除
             </button>
@@ -458,7 +458,7 @@ export default function ActionCard({
           <span className="ct-finding-head-title">审稿意见</span>
           <span className="ct-finding-head-count">{visibleFindings.length} 条</span>
           <span style={{ flex: 1 }} />
-          <span className="ct-finding-head-hint">点一条定位正文</span>
+          <span className="ct-finding-head-hint">点一条，跳到正文</span>
         </div>
         <div className="ct-finding-scroll">
           {locatedFindings.map((finding) => renderFinding(finding))}

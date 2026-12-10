@@ -15,7 +15,6 @@ import {
 } from './proposalScan';
 import { collectCriticFindings, sendAdoptionBatch } from './findings';
 import {
-  saveChapterConversation,
   clearChapterConversation,
   mapConversationMessages,
 } from './conversationStore';
@@ -1488,10 +1487,8 @@ export default function AssistantSidebar() {
         const list = mapConversationMessages(data.messages || [], roles, chapter?.id || '');
 
         dispatch({ type: 'conversation/load', conversationId: data.id, messages: list });
-        // 手动打开的对话就是这一章之后的对话：记下指针，刷新也回到它
-        if (data.id && work?.id && chapter?.id) {
-          saveChapterConversation(work.id, chapter.id, data.id);
-        }
+        // 只是查看旧对话，不改这一章的会话指针：否则作者回来时会以为
+        // 刚才那章被换掉了。真正接着这条旧对话发问时，发送流程会再绑定。
 
         // 沿用这条对话最后用的角色：切回旧对话却换了人设，
         // 接着问下去的回答风格会突然变掉。

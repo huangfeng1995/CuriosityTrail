@@ -43,10 +43,10 @@ const PUNCTUATION = {
 };
 
 export const REASON_LABEL = {
-  ambiguous: '多处命中',
-  not_found: '未找到',
-  changed: '原文已改动',
-  invalid: '片段过短',
+  ambiguous: '正文里有多处相同句子',
+  not_found: '正文里找不到这句',
+  changed: '正文已经改过',
+  invalid: '原句太短，只能按整段看',
 };
 
 /** 归一化：空白、全半角标点、省略号。 */
