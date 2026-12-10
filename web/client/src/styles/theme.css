@@ -70,6 +70,11 @@ html[data-theme='light'] {
   --shadow-float: 0 8px 28px rgba(94, 82, 56, 0.13);
   --shadow-lift: 0 2px 6px rgba(94, 82, 56, 0.08);
 
+  /* 浮层遮罩与深色浮层上的悬停 / 文字 */
+  --overlay-scrim: rgba(30, 26, 20, 0.42);
+  --overlay-hover: rgba(255, 255, 255, 0.14);
+  --text-on-accent: #fff;
+
   /* 稿纸横格线：一个格子 = 一行正文的行高（约 16.5px 字号 × 2.06）。
      必须是整像素：textarea 量出来的内容高度会被取整，
      格子若是 33.825px 这种小数，每块都会差零点几像素，
@@ -204,6 +209,8 @@ html[data-theme='dark'] {
   --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
 
   /* 字号阶梯：正文 14 · 控件 13 · 紧凑 12.5 · 迷你 12 · 注脚 11 */
+  --fs-title-page: 24px;
+  --fs-title-section: 18px;
   --fs-body: 14px;
   --fs-ui: 13px;
   --fs-ui-sm: 12.5px;
@@ -229,6 +236,7 @@ html[data-theme='dark'] {
      浮层再叠 --shadow-float；控件（按钮/输入框）继续用 --btn-r。
      这样提示条不会再单独长一副边框，浮层与卡片也不会各写一套圆角。 */
   --ct-r-card: 10px;
+  --ct-r-inner: 8px;
   --ct-r-float: 12px;
   --ct-r-bubble: 10px;
   --ct-r-pill: 999px;
@@ -828,10 +836,10 @@ body.ct-resizing * {
   min-width: 15px;
   height: 15px;
   padding: 0 4px;
-  border-radius: 8px;
+  border-radius: var(--ct-r-inner);
   background: var(--accent);
-  color: #fff;
-  font-size: 10px;
+  color: var(--text-on-accent);
+  font-size: var(--fs-micro);
   line-height: 15px;
   font-weight: 500;
   text-align: center;
@@ -1474,7 +1482,7 @@ body.ct-resizing * {
   height: 18px;
   padding: 0 5px;
   border: none;
-  border-radius: 9px;
+  border-radius: var(--ct-r-pill);
   background: var(--cinnabar-dim);
   color: var(--cinnabar);
   font-family: inherit;
@@ -1778,7 +1786,7 @@ body.ct-resizing * {
 .ct-drawer-scrim {
   position: absolute;
   inset: 0;
-  background: rgba(30, 26, 20, 0.42);
+  background: var(--overlay-scrim);
   opacity: 0;
   transition: opacity 0.28s ease;
   backdrop-filter: blur(2px);
@@ -2147,7 +2155,7 @@ body.ct-resizing * {
   width: 100%;
   padding: 7px 8px 7px 10px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--ct-r-inner);
   background: var(--bg-sunken);
 }
 .ct-compare-body {
@@ -2228,7 +2236,7 @@ body.ct-resizing * {
   margin-top: 8px;
   padding: 8px 10px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--ct-r-inner);
   background: var(--bg-sunken);
 }
 .ct-shape-repair-head {
@@ -2682,7 +2690,7 @@ body.ct-resizing * {
 .ct-block-finding-trigger:hover,
 .ct-block-finding-trigger.is-active {
   background: var(--gold);
-  color: #fff;
+  color: var(--text-on-accent);
 }
 .ct-block-finding-trigger.is-adopted {
   opacity: 0.45;
@@ -3120,7 +3128,7 @@ body.ct-resizing * {
   min-width: 76px;
   padding: 4px;
   background: var(--ink-0);
-  border-radius: 8px;
+  border-radius: var(--ct-r-float);
   box-shadow: var(--shadow-float);
   animation: ct-pop-in 0.16s cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -3130,7 +3138,7 @@ body.ct-resizing * {
   color: var(--paper-0);
 }
 .ct-tone-menu .ct-inline-btn:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.14);
+  background: var(--overlay-hover);
   color: var(--paper-0);
 }
 /* ---------- 建议气泡 ---------- */
@@ -3443,7 +3451,7 @@ body.ct-resizing * {
   width: 100%;
   border: 1px solid var(--border-faint);
   background: transparent;
-  border-radius: 8px;
+  border-radius: var(--ct-r-inner);
   padding: 10px 12px;
   font-family: inherit;
   cursor: pointer;
@@ -4176,7 +4184,7 @@ body.ct-resizing * {
 .ct-memory {
   margin-bottom: 8px;
   border: 1px solid var(--border-faint);
-  border-radius: 8px;
+  border-radius: var(--ct-r-inner);
   background: var(--bg-sunken);
   overflow: hidden;
 }
@@ -4276,7 +4284,7 @@ body.ct-resizing * {
 .ct-tool {
   margin-bottom: 8px;
   border: 1px solid var(--border-faint);
-  border-radius: 8px;
+  border-radius: var(--ct-r-inner);
   background: var(--bg-sunken);
   overflow: hidden;
 }
@@ -4519,7 +4527,7 @@ body.ct-resizing * {
 /* 登录页提示条：antd 默认蓝/粉底，在纸色卡片里像贴了一张贴纸。
    开发模式提示走泥金，失败提示走朱砂。 */
 .ct-login .ant-alert {
-  border-radius: 8px;
+  border-radius: var(--ct-r-card);
   padding: 8px 10px;
   font-size: 12.5px;
 }
@@ -4573,7 +4581,7 @@ body.ct-resizing * {
 }
 .ct-page-title {
   margin: 0;
-  font-size: 24px;
+  font-size: var(--fs-title-page);
   font-weight: 600;
   color: var(--text-primary);
   letter-spacing: 0.04em;
@@ -4699,7 +4707,7 @@ body.ct-resizing * {
   gap: var(--ct-space-6);
 }
 .ct-metric-value {
-  font-size: 26px;
+  font-size: var(--fs-title-page);
   font-weight: 600;
   line-height: 1.2;
   color: var(--text-primary);
@@ -5707,59 +5715,61 @@ textarea.ant-input:-webkit-autofill {
 .ct-insight-cards {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 12px;
-  margin-bottom: 22px;
+  gap: var(--ct-space-3);
+  margin-bottom: var(--ct-space-5);
 }
 .ct-insight-card {
-  background: var(--bg-elevated);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 14px 16px;
+  background: var(--bg-container);
+  border: var(--ct-card-line);
+  border-radius: var(--ct-r-card);
+  padding: var(--ct-space-4);
 }
 .ct-insight-card-label {
-  font-size: 12px;
+  font-size: var(--fs-mini);
   color: var(--text-tertiary);
   letter-spacing: 0.05em;
 }
 .ct-insight-card-value {
-  font-size: 22px;
-  font-weight: 600;
-  color: var(--text-primary);
   margin: 4px 0 2px;
+  font-size: var(--fs-title-page);
+  font-weight: 600;
+  line-height: var(--lh-tight);
+  color: var(--text-primary);
   font-family: var(--font-serif, serif);
+  font-variant-numeric: tabular-nums;
 }
 .ct-insight-card-sub {
-  font-size: 12px;
+  font-size: var(--fs-mini);
   color: var(--text-tertiary);
 }
 
 .ct-insight-section {
-  background: var(--bg-elevated);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 16px 18px;
-  margin-bottom: 16px;
+  background: var(--bg-container);
+  border: var(--ct-card-line);
+  border-radius: var(--ct-r-card);
+  padding: var(--ct-space-4);
+  margin-bottom: var(--ct-space-4);
 }
 .ct-insight-section-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 12px;
+  gap: var(--ct-space-3);
+  margin-bottom: var(--ct-space-3);
 }
 .ct-insight-section-title {
-  font-size: 13px;
-  color: var(--text-secondary);
-  letter-spacing: 0.06em;
-  margin-bottom: 10px;
+  margin-bottom: var(--ct-space-2);
+  font-size: var(--fs-ui);
+  font-weight: 600;
+  color: var(--text-primary);
 }
 .ct-insight-section-head .ct-insight-section-title {
   margin-bottom: 0;
 }
 .ct-insight-note {
-  font-size: 12px;
+  margin-top: var(--ct-space-2);
+  font-size: var(--fs-mini);
   color: var(--text-tertiary);
-  margin-top: 8px;
 }
 
 .ct-insight-labels {
@@ -5844,7 +5854,7 @@ textarea.ant-input:-webkit-autofill {
 }
 .ct-insight-badge {
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--ct-r-card);
   padding: 12px 14px;
   background: var(--bg-container);
   opacity: 0.66;
@@ -5872,12 +5882,12 @@ textarea.ant-input:-webkit-autofill {
 .ct-feedback-list {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--ct-space-3);
 }
 .ct-feedback-item {
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 12px 14px;
+  border: var(--ct-card-line);
+  border-radius: var(--ct-r-card);
+  padding: var(--ct-card-pad);
   background: var(--bg-container);
 }
 .ct-feedback-item-head {
@@ -5893,13 +5903,13 @@ textarea.ant-input:-webkit-autofill {
   white-space: pre-wrap;
 }
 .ct-feedback-item-reply {
-  font-size: 12.5px;
-  color: var(--text-secondary);
-  background: var(--bamboo-dim);
-  border-left: 2px solid var(--bamboo);
-  padding: 7px 10px;
-  border-radius: 0 6px 6px 0;
   margin-top: 6px;
+  padding: var(--ct-hint-pad);
+  border-left: 2px solid var(--bamboo);
+  border-radius: 0 var(--btn-r) var(--btn-r) 0;
+  background: var(--bamboo-dim);
+  color: var(--text-secondary);
+  font-size: var(--fs-ui-sm);
 }
 
 @media (max-width: 768px) {
@@ -5924,7 +5934,7 @@ textarea.ant-input:-webkit-autofill {
 .ct-anchor-draft {
   background: var(--bg-elevated);
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--ct-r-card);
   padding: 16px 18px;
 }
 
@@ -5962,7 +5972,7 @@ textarea.ant-input:-webkit-autofill {
 
 .ct-anchor-tier {
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--ct-r-card);
   padding: 12px 14px;
   background: var(--bg-container);
 }
@@ -6009,7 +6019,7 @@ textarea.ant-input:-webkit-autofill {
   gap: 10px;
   padding: 10px 12px;
   border: 1px solid var(--border-faint);
-  border-radius: 8px;
+  border-radius: var(--ct-r-inner);
   background: var(--bg-elevated);
   cursor: pointer;
 }
@@ -6114,7 +6124,7 @@ textarea.ant-input:-webkit-autofill {
 
 .ct-anchor-blank-areas {
   border: 1px dashed var(--border-strong);
-  border-radius: 10px;
+  border-radius: var(--ct-r-card);
   padding: 12px 14px;
   background: var(--bg-sunken);
 }
@@ -6175,7 +6185,7 @@ textarea.ant-input:-webkit-autofill {
   gap: 12px;
   padding: 12px 14px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--ct-r-card);
   background: var(--bg-container);
 }
 
@@ -6248,7 +6258,7 @@ textarea.ant-input:-webkit-autofill {
 
 .ct-pending-section {
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--ct-r-card);
   padding: 12px 14px;
   background: var(--bg-container);
 }
@@ -6284,7 +6294,7 @@ textarea.ant-input:-webkit-autofill {
   gap: 12px;
   padding: 10px 12px;
   border: 1px solid var(--border-faint);
-  border-radius: 8px;
+  border-radius: var(--ct-r-inner);
   background: var(--bg-elevated);
 }
 
@@ -6332,10 +6342,10 @@ textarea.ant-input:-webkit-autofill {
 
 /* 模型自行指出、无候选命中的待确认条目：低可信，需人工核对 */
 .ct-pending-source {
-  font-size: 11px;
-  color: #b45309;
-  border: 1px solid #d97706;
-  background: rgba(217, 119, 6, 0.08);
+  font-size: var(--fs-micro);
+  color: var(--amber);
+  border: 1px solid var(--amber);
+  background: var(--amber-dim);
   border-radius: var(--ct-r-pill);
   padding: 1px 8px;
 }
@@ -6384,14 +6394,14 @@ textarea.ant-input:-webkit-autofill {
   padding: 8px 10px;
   margin-bottom: 10px;
   border: 1px dashed var(--border-strong);
-  border-radius: 8px;
+  border-radius: var(--ct-r-inner);
   background: var(--bg-sunken);
 }
 
 .ct-boundary-card {
   padding: 10px 12px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--ct-r-inner);
   background: var(--bg-container);
 }
 
@@ -6555,7 +6565,7 @@ textarea.ant-input:-webkit-autofill {
 .ct-md-preview {
   margin-top: 2px;
   border: 1px solid var(--border-faint);
-  border-radius: 8px;
+  border-radius: var(--ct-r-inner);
   background: var(--bg-base);
   overflow: hidden;
 }
@@ -6942,7 +6952,7 @@ textarea.ant-input:-webkit-autofill {
   margin-bottom: 12px;
   padding: 9px 10px 10px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--ct-r-inner);
   background: var(--bg-container);
 }
 
@@ -7248,7 +7258,7 @@ textarea.ant-input:-webkit-autofill {
   overflow: auto;
   padding: 28px 32px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--ct-r-card);
   background-color: var(--bg-base);
   background-image: radial-gradient(var(--border) 1px, transparent 1px);
   background-size: 18px 18px;
@@ -7279,9 +7289,9 @@ textarea.ant-input:-webkit-autofill {
   min-height: 34px;
   padding: 5px 8px 5px 12px;
   border: 1px solid var(--border-strong);
-  border-radius: 9px;
+  border-radius: var(--ct-r-inner);
   background: var(--bg-container);
-  box-shadow: 0 1px 3px rgba(94, 82, 56, 0.07);
+  box-shadow: var(--shadow-lift);
 }
 
 .ct-mm-node.is-root {
@@ -7459,7 +7469,7 @@ textarea.ant-input:-webkit-autofill {
   overflow: auto;
   padding: 8px 10px;
   border: 1px solid var(--border-faint);
-  border-radius: 8px;
+  border-radius: var(--ct-r-inner);
   background: var(--bg-base);
 }
 
@@ -7571,7 +7581,7 @@ textarea.ant-input:-webkit-autofill {
   margin: 8px 0 16px;
   padding: 0 12px;
   border: 1px solid var(--border-faint);
-  border-radius: 8px;
+  border-radius: var(--ct-r-inner);
 }
 
 .ct-advanced-details > summary {

@@ -273,7 +273,7 @@ export default function StylePage() {
       <section style={{ marginBottom: 36 }}>
         <div className="ct-page-head" style={{ marginBottom: 14 }}>
           <div>
-            <h3 className="ct-page-title font-serif" style={{ fontSize: 18 }}>
+            <h3 className="ct-page-title font-serif" style={{ fontSize: 'var(--fs-title-section)' }}>
               {title}
             </h3>
             <p className="ct-page-sub">{desc}</p>
@@ -356,7 +356,7 @@ export default function StylePage() {
                         ) : null}
                         {card.rules?.bannedWords?.length ? (
                           <div style={{ marginTop: 4 }}>
-                            <Text type="secondary" style={{ fontSize: 12, marginRight: 6 }}>
+                            <Text type="secondary" style={{ fontSize: 'var(--fs-mini)', marginRight: 6 }}>
                               禁用词
                             </Text>
                             {card.rules.bannedWords.map((w) => (
@@ -535,7 +535,7 @@ export default function StylePage() {
         onCancel={() => setEditing(null)}
       >
         {editing ? (
-          <Paragraph type="secondary" style={{ fontSize: 12 }}>
+          <Paragraph type="secondary" style={{ fontSize: 'var(--fs-mini)' }}>
             提炼出来的规则可以手改。留空表示这一项不约束。
             {editing.kind === 'bad' ? '坏样例的数值是「上限」，超过就算违规。' : ''}
           </Paragraph>
@@ -568,7 +568,7 @@ export default function StylePage() {
                     min={0}
                   />
                 </Form.Item>
-                <Text type="secondary" style={{ fontSize: 12 }}>
+                <Text type="secondary" style={{ fontSize: 'var(--fs-mini)' }}>
                   {m.unit}
                 </Text>
               </div>

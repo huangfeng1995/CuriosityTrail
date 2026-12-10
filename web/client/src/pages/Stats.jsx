@@ -128,7 +128,7 @@ function StatsTab() {
         </div>
 
         {!hasOutput ? (
-          <Text type="secondary" style={{ fontSize: 13 }}>
+          <Text type="secondary" style={{ fontSize: 'var(--fs-ui)' }}>
             这段时间还没有写作记录。写点字，曲线就出来了。
           </Text>
         ) : (
@@ -236,7 +236,7 @@ function FingerprintTab() {
             ))}
           </div>
         ) : (
-          <Text type="secondary" style={{ fontSize: 13 }}>
+          <Text type="secondary" style={{ fontSize: 'var(--fs-ui)' }}>
             样本还太少，暂时给不出稳定的结论。
           </Text>
         )}

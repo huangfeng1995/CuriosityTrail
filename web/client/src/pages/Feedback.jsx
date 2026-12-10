@@ -144,11 +144,11 @@ export default function FeedbackPage() {
               <div key={item.id} className="ct-feedback-item">
                 <div className="ct-feedback-item-head">
                   <Tag>{CATEGORY_LABEL[item.category] || item.category}</Tag>
-                  <Text type="secondary" style={{ fontSize: 12 }}>
+                  <Text type="secondary" style={{ fontSize: 'var(--fs-mini)' }}>
                     {new Date(item.created_at).toLocaleString('zh-CN')}
                   </Text>
                   <span style={{ flex: 1 }} />
-                  <Text type="secondary" style={{ fontSize: 12 }}>
+                  <Text type="secondary" style={{ fontSize: 'var(--fs-mini)' }}>
                     {STATUS_LABEL[item.status] || item.status}
                   </Text>
                 </div>
