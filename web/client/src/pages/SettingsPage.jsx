@@ -1,8 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import RoleMark from '../components/Assistant/RoleMark';
 import {
   Tabs,
-  Input,
   Button,
   Card,
   message,
@@ -54,19 +52,36 @@ const PROMPT_COUNT_OPTIONS = Array.from(
   }
 );
 
+/** 设置项旁边的一句人话说明：一句解释 + 一个具体例子，不堆长段。 */
+function SettingHint({ children, style }) {
+  return (
+    <div
+      style={{
+        fontSize: 12,
+        lineHeight: 1.6,
+        color: 'var(--text-tertiary)',
+        marginTop: 4,
+        ...style,
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
 /**
  * 设置页。
  *
  * 供应商配置、连接状态、模型/温度/深度思考这些参数都是部署期
  * 的运维细节，客户写作用不到，所以设置页里一个不留。
- * 留下的是客户真正需要的：作品信息与进度、调每个 AI 角色的提示词、
- * 长期记忆、历史悬疑模板、以及稿件的备份。
+ * 留下的是客户真正需要的：作品信息与进度、灵感与长期记忆、
+ * 历史悬疑模板、写法与质量，以及稿件的备份。
+ * 角色提示词属于内部维护项，不再向用户暴露编辑入口。
  */
 export default function SettingsPage() {
   const { user } = useAuth();
   const [params] = useSearchParams();
   const initialTab = [
-    'prompts',
     'inspiration',
     'memory',
     'history',
@@ -78,12 +93,11 @@ export default function SettingsPage() {
     'backup',
   ].includes(params.get('tab'))
     ? params.get('tab')
-    : 'prompts';
+    : 'work';
   // 作品信息与进度、历史悬疑都按作品取数，`?work=` 让入口能直接落到当前作品
   const workParam = params.get('work') || '';
 
   const items = [
-    { key: 'prompts', label: '角色提示词', children: <PromptConfig /> },
     { key: 'inspiration', label: '灵感提示', children: <InspirationPromptConfig /> },
     { key: 'memory', label: '长期记忆', children: <MemoryConfig /> },
     { key: 'work', label: '作品', children: <WorkConfig initialWorkId={workParam} /> },
@@ -192,6 +206,9 @@ function WorkConfig({ initialWorkId }) {
       </div>
 
       <Card size="small" title="作品信息">
+        <SettingHint style={{ marginTop: 0, marginBottom: 12 }}>
+          决定 AI 按什么方向写。例：目标字数填 20 万，分章节奏会按 20 万来排。
+        </SettingHint>
         <WorkInfoPanel
           workId={workId}
           onSaved={() => setRefreshToken((n) => n + 1)}
@@ -365,8 +382,7 @@ function QualityConfig({ initialWorkId }) {
                 type="secondary"
                 style={{ fontSize: 12, marginTop: 6, marginBottom: 0 }}
               >
-                默认开启。开启后，AI 写完会先按下面的标准检查一遍，再把稿子交给你；
-                不想要可以随时关掉。
+                AI 交稿前先按下面的标准检查，不合格就改。例：发现章末没留钩子，会补一个具体问题再交。
               </Paragraph>
             </div>
 
@@ -378,6 +394,9 @@ function QualityConfig({ initialWorkId }) {
                 style={{ width: 120 }}
                 options={[1, 2, 3].map((n) => ({ value: n, label: `${n} 轮` }))}
               />
+              <SettingHint>
+                给 AI 几次返工机会，轮次越多越慢。例：设 2 轮，第一次没改好会再试一次。
+              </SettingHint>
             </div>
 
             <div>
@@ -388,6 +407,9 @@ function QualityConfig({ initialWorkId }) {
                 options={QUALITY_STRICTNESS_OPTIONS}
                 optionType="button"
               />
+              <SettingHint>
+                越严越容易打回重写。例：宽松只看硬伤，严格连「情绪写得虚」也会要求改。
+              </SettingHint>
             </div>
 
             <div>
@@ -402,12 +424,15 @@ function QualityConfig({ initialWorkId }) {
                 type="secondary"
                 style={{ fontSize: 12, marginTop: 6, marginBottom: 0 }}
               >
-                默认只提醒不改：AI 判不准两个数字说的是不是同一件事，硬改容易把你的数字改错。
+                默认只提醒不改，避免 AI 把两个不相干的数字强行统一。例：前文「四十人」后文「四十七人」会先标出来，打开后才直接改。
               </Paragraph>
             </div>
 
             <div>
               <div style={{ fontSize: 14, marginBottom: 8 }}>检查哪些问题</div>
+              <SettingHint style={{ marginTop: 0, marginBottom: 8 }}>
+                关掉哪条，AI 就不再报哪类问题。例：关掉「章末留钩子」，章末平淡也不会再要求重写。
+              </SettingHint>
               <Space direction="vertical" size={12} style={{ width: '100%' }}>
                 {Object.keys(ruleLabels).map((id) => (
                   <div
@@ -448,7 +473,7 @@ function QualityConfig({ initialWorkId }) {
                 type="secondary"
                 style={{ fontSize: 12, marginTop: 6, marginBottom: 0 }}
               >
-                关闭时只改本次 AI 新写的段落。
+                打开后 AI 也能改你手写的部分。例：你手写的一段和设定冲突，也会被调整。
               </Paragraph>
             </div>
 
@@ -464,7 +489,7 @@ function QualityConfig({ initialWorkId }) {
                 type="secondary"
                 style={{ fontSize: 12, marginTop: 6, marginBottom: 0 }}
               >
-                关闭时会拦住不给正文。
+                打开后即使没改到满意，也先把正文给你。例：改了两轮仍不达标，仍会显示稿子而不是一直卡住。
               </Paragraph>
             </div>
 
@@ -849,6 +874,9 @@ function WritingConfig({ initialWorkId }) {
       ) : null}
 
       <Card size="small" title="写法标准">
+        <SettingHint style={{ marginTop: 0, marginBottom: 12 }}>
+          调的是「一章里怎么写」的比例，不是内容对错。例：把对白比例调高，下一章人物对话会更多。
+        </SettingHint>
         {loadingConfig || !config ? (
           <div className="ct-loading">
             <Spin />
@@ -1015,7 +1043,7 @@ function MemoryConfig() {
         <div>
           <div style={{ fontSize: 14 }}>在对话中使用长期记忆</div>
           <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>
-            关掉后 AI 不再自动回忆前情。
+            关掉后 AI 不再自动回忆前情。例：上一章主角丢了钥匙，这一章它会记得进不了门。
           </div>
         </div>
         <Switch checked={enabled} onChange={setEnabled} />
@@ -1084,8 +1112,8 @@ function MemoryConfig() {
       </Space>
 
       <Paragraph type="secondary" style={{ fontSize: 12, marginTop: 12 }}>
-        重建只动索引，不改你的稿子。章节、人物、设定改动后会自动增量更新，
-        一般不需要手动重建。
+        重建只动索引，不改你的稿子。例：换过记忆服务后旧索引对不上，重建一次即可。
+        章节、人物、设定改动后会自动增量更新，一般不需要手动重建。
       </Paragraph>
     </Card>
   );
@@ -1162,6 +1190,9 @@ function AnchorConfig() {
         从基线范文里按节拍挑出的编排示范。它示范「怎么编排」——目标如何受阻、
         变量怎么变、章末怎么留钩子——不是给模型抄的句子。默认关闭。
       </Paragraph>
+      <SettingHint style={{ marginTop: 0, marginBottom: 12 }}>
+        例：范文用「先给目标、再设阻碍」的编排，AI 会照着骨架写，但不抄原句。
+      </SettingHint>
 
       <div
         style={{
@@ -1217,115 +1248,6 @@ function AnchorConfig() {
           description="默认不注入。开启并确认后才会把锚点交给写手。"
         />
       )}
-    </Card>
-  );
-}
-
-/**
- * 角色提示词编辑。
- *
- * 客户可以按自己的喜好微调每个 AI 角色的默认提示词（写手、编辑、
- * 审稿人、灵感师、资料员）。模型、温度、深度思考这些参数不暴露，
- * 由服务端统一配置。
- */
-function PromptConfig() {
-  const [roles, setRoles] = useState([]);
-  const [activeKey, setActiveKey] = useState('writer');
-  const [draft, setDraft] = useState('');
-  const [saving, setSaving] = useState(false);
-
-  // 把某个角色的当前提示词搬进编辑区
-  const fill = (role) => {
-    if (!role) return;
-    setDraft(role.systemPrompt);
-  };
-
-  const load = async () => {
-    try {
-      const res = await api.get('/ai/roles');
-      setRoles(res.data);
-      fill(res.data.find((r) => r.key === activeKey));
-    } catch (e) {
-      message.error('角色加载失败');
-    }
-  };
-
-  useEffect(() => {
-    load();
-  }, []);
-
-  const select = (key) => {
-    setActiveKey(key);
-    fill(roles.find((r) => r.key === key));
-  };
-
-  const save = async () => {
-    setSaving(true);
-    try {
-      await api.post(`/ai/prompts/${activeKey}`, {
-        systemPrompt: draft,
-      });
-      message.success('已保存');
-      load();
-    } catch (e) {
-      message.error(e.response?.data?.error || '保存失败');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const restore = async () => {
-    try {
-      await api.delete(`/ai/prompts/${activeKey}`);
-      message.success('已恢复默认');
-      load();
-    } catch (e) {
-      message.error('恢复失败');
-    }
-  };
-
-  const active = roles.find((r) => r.key === activeKey);
-
-  return (
-    <Card size="small">
-      <div className="ct-role-picker">
-        {roles.map((r) => (
-          <button
-            key={r.key}
-            type="button"
-            className={`ct-role-pick${r.key === activeKey ? ' is-active' : ''}`}
-            onClick={() => select(r.key)}
-          >
-            <span className="ct-role-pick-icon" aria-hidden="true">
-              <RoleMark roleKey={r.key} size={15} />
-            </span>
-            <span className="ct-role-pick-name">{r.name}</span>
-            {r.overridden ? <span className="ct-role-pick-dot" title="已自定义" /> : null}
-          </button>
-        ))}
-      </div>
-
-      {active && (
-        <Paragraph type="secondary" style={{ fontSize: 13 }}>
-          {active.description}
-        </Paragraph>
-      )}
-
-      <Input.TextArea
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-        rows={20}
-        style={{ fontFamily: 'var(--font-mono)', fontSize: 12.5, lineHeight: 1.7 }}
-      />
-
-      <Space style={{ marginTop: 12 }}>
-        <Button type="primary" icon={<SaveOutlined />} loading={saving} onClick={save}>
-          保存
-        </Button>
-        <Button icon={<UndoOutlined />} onClick={restore}>
-          恢复默认
-        </Button>
-      </Space>
     </Card>
   );
 }
@@ -1400,6 +1322,7 @@ function InspirationPromptConfig() {
         <div>
           <Paragraph type="secondary" style={{ fontSize: 13, marginBottom: 10 }}>
             写作页「灵感」面板顶部的方向提示。关掉后只保留原来的灵感列表与脑图。
+            例：写到卡住时，面板会按你勾选的方向给几条具体点子。
           </Paragraph>
           <Space>
             <Switch
@@ -1412,6 +1335,9 @@ function InspirationPromptConfig() {
 
         <div>
           <Text strong>启用维度</Text>
+          <SettingHint style={{ marginTop: 4 }}>
+            勾哪个维度，灵感就往哪个方向想。例：勾「人物动机」，会给「他为什么这么做」的点子。
+          </SettingHint>
           {loading ? (
             <div className="ct-loading">
               <Spin />
@@ -1458,7 +1384,7 @@ function InspirationPromptConfig() {
             />
           </div>
           <Paragraph type="secondary" style={{ fontSize: 12, marginTop: 8, marginBottom: 0 }}>
-            是所有维度合计，宁可少而准。
+            是所有维度合计，宁可少而准。例：设 5 条，就是所有维度加起来最多 5 条。
           </Paragraph>
         </div>
 
@@ -1470,6 +1396,9 @@ function InspirationPromptConfig() {
             />
             <Text>打开灵感面板时自动生成一组</Text>
           </Space>
+          <SettingHint>
+            例：打开面板就自动生成，不用再点一次「换一批」。
+          </SettingHint>
         </div>
 
         <Space>
@@ -1540,7 +1469,7 @@ function BackupConfig() {
         showIcon
         style={{ marginBottom: 16 }}
         message="服务器每天凌晨 3 点自动备份一次，保留最近 7 份。"
-        description="备份包含全部稿件、素材库、人物卡与设定。也可以现在手动生成一份，或直接下载完整备份到本地。"
+        description="备份包含全部稿件、素材库、人物卡与设定。也可以现在手动生成一份，或直接下载完整备份到本地。例：改完一大章后点「立即备份」，多一份可回退的副本。"
       />
 
       <Space wrap style={{ marginBottom: 16 }}>
@@ -1767,6 +1696,7 @@ function MaterialsPrep({ initialWorkId, initialChapterId }) {
 
       <Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 0 }}>
         体检只读库：不调用模型，也不会改动任何内容。写作页章节头只显示一行徽标，明细在这里。
+        例：发现「主角动机」为空，会提醒你先补，而不是让 AI 自由发挥。
         补齐时 agent 先从作品现有材料里整理；「设定事实」这类要外部资料才能确认的，会联网查证，
         查到的才标出处，而且要你确认后才进写作检索。查不到就标「待补」，不会凭记忆编出处；
         整理出来的条目随时可撤。缺口如果就是你卡片上的空字段，agent 只提回填建议，

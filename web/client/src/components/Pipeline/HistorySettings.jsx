@@ -59,7 +59,8 @@ function PressureTest({ workId }) {
       }
     >
       <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 8 }}>
-        按当前设定与章节检查可能穿帮的地方。需要已有设定和章节；结果只作提示，不会自动改稿。
+        按当前设定与章节检查可能穿帮的地方，结果只作提示，不会自动改稿。
+        例：第 8 章写三匹马，第 12 章出现五匹，会被标出来。
       </Typography.Paragraph>
       {risks === null ? (
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>
@@ -198,18 +199,35 @@ export default function HistorySettings({ initialWorkId }) {
           {
             key: 'anchors',
             label: '锚点库',
-            children: <AnchorLibrary workId={workId} />,
+            children: (
+              <>
+                <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 8 }}>
+                  已经确认过的史实与出处。例：写到「雍正三年铸炮」，先在这里挂上出处再引用。
+                </Typography.Paragraph>
+                <AnchorLibrary workId={workId} />
+              </>
+            ),
           },
           {
             key: 'pending',
             label: '待确认',
-            children: <PendingQueue workId={workId} />,
+            children: (
+              <>
+                <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 8 }}>
+                  AI 新找到、还没经你点头的内容。例：查到一条「年羹尧被贬」的日期，先放这里等你确认。
+                </Typography.Paragraph>
+                <PendingQueue workId={workId} />
+              </>
+            ),
           },
           {
             key: 'boundary',
             label: '知情边界',
             children: (
               <div style={{ maxWidth: 640 }}>
+                <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 8 }}>
+                  每个角色在当前章知道什么、不知道什么。例：第 12 章前，配角不该知道主角的真实身份。
+                </Typography.Paragraph>
                 <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 8 }}>
                   <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>章节</span>
                   <Select
@@ -252,8 +270,7 @@ export default function HistorySettings({ initialWorkId }) {
                   <div>
                     <div style={{ fontSize: 14 }}>在素材库与写作页显示高级入口</div>
                     <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>
-                      默认关闭。开启后素材页出现「升格为史实锚点」，写作页显示本章知情边界入口；
-                      模板入口始终可在 设置 → 作品 的高级能力里展开。
+                      默认关闭。例：开启后素材页才会出现「升格为史实锚点」，写作页才显示本章知情边界入口。
                     </div>
                   </div>
                   <Switch checked={advanced} onChange={setAdvanced} />
