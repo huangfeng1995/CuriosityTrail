@@ -37,6 +37,17 @@ import MessageList from './MessageList';
 import HistoryPanel from './HistoryPanel';
 import EmptyState from '../EmptyState';
 
+const CLEARED_FINDINGS_STORAGE_KEY = 'ct:cleared-findings';
+
+function readClearedFindingKeys() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(CLEARED_FINDINGS_STORAGE_KEY) || '[]');
+    return new Set(Array.isArray(raw) ? raw : []);
+  } catch {
+    return new Set();
+  }
+}
+
 /**
  * AI 侧边栏。
  *
@@ -94,6 +105,24 @@ export default function AssistantSidebar() {
   const [activeFindingKey, setActiveFindingKey] = useState('');
   // 已采纳的意见：批量/单条成功后都记在这里，避免重复发给写手
   const [adoptedFindingKeys, setAdoptedFindingKeys] = useState(() => new Set());
+  // 筛选是面板级的：切换条固定在消息区上方，不跟着消息滚走。
+  const [findingFilter, setFindingFilter] = useState('open');
+  // 失效意见由作者手动清除。提升到面板层，固定筛选条的计数和卡片列表
+  // 才共用同一份数据，不会出现「条数对不上」。
+  const [clearedFindingKeys, setClearedFindingKeys] = useState(readClearedFindingKeys);
+  const clearFinding = useCallback((key) => {
+    if (!key) return;
+    setClearedFindingKeys((prev) => {
+      const next = new Set(prev);
+      next.add(key);
+      try {
+        localStorage.setItem(CLEARED_FINDINGS_STORAGE_KEY, JSON.stringify([...next]));
+      } catch {
+        /* 本地存储不可用时只丢「刷新后不再出现」这一点 */
+      }
+      return next;
+    });
+  }, []);
   // 消息自动滚底时读这份镜像：只在「新消息到达」时判断要不要让位，
   // 不把 activeFindingKey 放进依赖，否则关掉定位条也会把列表拽回底部。
   const activeFindingRef = useRef('');
@@ -285,6 +314,23 @@ export default function AssistantSidebar() {
     });
     return map;
   }, [criticFindings]);
+
+  // 固定筛选条的计数：与卡片列表用同一套过滤规则（清除、已处理、已采纳）。
+  const findingStats = useMemo(() => {
+    const adopted =
+      adoptedFindingKeys instanceof Set
+        ? adoptedFindingKeys
+        : new Set(Array.isArray(adoptedFindingKeys) ? adoptedFindingKeys : []);
+    const visible = criticFindings.filter(
+      (finding) => !clearedFindingKeys.has(finding.key) && !finding.handled
+    );
+    return {
+      total: visible.length,
+      open: visible.filter((f) => f.status !== 'stale' && !adopted.has(f.key)).length,
+      adopted: visible.filter((f) => adopted.has(f.key)).length,
+      stale: visible.filter((f) => f.status === 'stale').length,
+    };
+  }, [criticFindings, clearedFindingKeys, adoptedFindingKeys]);
 
   /**
    * 发起一次对话。
@@ -1579,6 +1625,38 @@ export default function AssistantSidebar() {
         </div>
       )}
 
+      {/* 审稿筛选条固定在面板上：放在快捷问题下方、消息滚动区上方，
+          滚动只作用于下面的消息区，切换筛选不会再被内容带走。 */}
+      {findingStats.total > 0 && (
+        <div className="ct-ai-finding-bar" role="group" aria-label="筛选审稿意见">
+          <span className="ct-ai-finding-bar-title">
+            审稿意见
+            <span className="ct-ai-finding-bar-count">{findingStats.total} 条</span>
+          </span>
+          <span className="ct-ai-finding-bar-filters">
+            {[
+              ['open', '未处理', findingStats.open],
+              ['all', '全部', findingStats.total],
+              ['adopted', '已采纳', findingStats.adopted],
+              ['stale', '失效', findingStats.stale],
+            ].map(([value, label, count]) => (
+              <button
+                key={value}
+                type="button"
+                className={`ct-finding-filter-btn${
+                  findingFilter === value ? ' is-active' : ''
+                }`}
+                onClick={() => setFindingFilter(value)}
+                aria-pressed={findingFilter === value}
+              >
+                {label}
+                <span className="ct-finding-filter-count">{count}</span>
+              </button>
+            ))}
+          </span>
+        </div>
+      )}
+
       <div ref={listRef} className="ct-ai-scroll">
         <MessageList
           messages={messages}
@@ -1594,6 +1672,9 @@ export default function AssistantSidebar() {
           currentChapterId={chapter?.id || ''}
           activeFindingKey={activeFindingKey}
           adoptedFindingKeys={adoptedFindingKeys}
+          findingFilter={findingFilter}
+          clearedFindingKeys={clearedFindingKeys}
+          onClearFinding={clearFinding}
           onAdoptFindings={adoptFindings}
           onJumpToFinding={jumpToFinding}
           onChoosePlan={decidePlan}

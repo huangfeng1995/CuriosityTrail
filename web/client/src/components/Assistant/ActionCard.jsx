@@ -202,6 +202,11 @@ export default function ActionCard({
   chapterSeq,
   activeFindingKey = '',
   adoptedFindingKeys,
+  // 筛选与清除由面板层统一持有：卡片不再自带一排筛选，
+  // 条数与面板固定栏共用同一份数据。
+  findingFilter = 'open',
+  clearedFindingKeys,
+  onClearFinding,
   onAdoptFindings,
   onJumpToFinding,
   shapeRepair = null,
@@ -272,31 +277,14 @@ export default function ActionCard({
   // 勾选顺序就是发给写手的顺序：用数组保存，Set 会丢掉顺序。
   const [selectedKeys, setSelectedKeys] = useState([]);
   const [adopting, setAdopting] = useState(false);
-  // 意见列表默认只看未处理；失效/已采纳都能单独筛出来回看。
-  const [findingFilter, setFindingFilter] = useState('open');
 
-  // 失效意见由作者手动清除，不自动删；清除后记在本地，
-  // 刷新再进来也不会又冒出来。只影响这一份意见的展示。
-  const [clearedKeys, setClearedKeys] = useState(() => {
-    try {
-      const raw = JSON.parse(localStorage.getItem('ct:cleared-findings') || '[]');
-      return new Set(Array.isArray(raw) ? raw : []);
-    } catch {
-      return new Set();
-    }
-  });
+  const cleared = useMemo(() => {
+    if (clearedFindingKeys instanceof Set) return clearedFindingKeys;
+    return new Set(Array.isArray(clearedFindingKeys) ? clearedFindingKeys : []);
+  }, [clearedFindingKeys]);
 
   const clearFinding = (key) => {
-    setClearedKeys((prev) => {
-      const next = new Set(prev);
-      next.add(key);
-      try {
-        localStorage.setItem('ct:cleared-findings', JSON.stringify([...next]));
-      } catch {
-        /* 本地存储不可用时只丢「刷新后不再出现」这一点 */
-      }
-      return next;
-    });
+    onClearFinding?.(key);
     setSelectedKeys((prev) => prev.filter((k) => k !== key));
   };
 
@@ -309,14 +297,9 @@ export default function ActionCard({
   // 已处理（handled）的同样退出列表：采纳成功、写手改完正文后，
   // 这些意见的原文多半已对不上，继续按「失效」挂着会让作者以为还没处理。
   const visibleFindings = findings.filter(
-    (finding) => !clearedKeys.has(finding.key) && !finding.handled
+    (finding) => !cleared.has(finding.key) && !finding.handled
   );
   const handledCount = findings.filter((finding) => finding.handled).length;
-  const staleCount = visibleFindings.filter((finding) => finding.status === 'stale').length;
-  const adoptedCount = visibleFindings.filter((finding) => adopted.has(finding.key)).length;
-  const openCount = visibleFindings.filter(
-    (finding) => finding.status !== 'stale' && !adopted.has(finding.key)
-  ).length;
 
   const scopedFindings = visibleFindings.filter((finding) => {
     if (findingFilter === 'open') {
@@ -476,27 +459,6 @@ export default function ActionCard({
           <span className="ct-finding-head-count">{visibleFindings.length} 条</span>
           <span style={{ flex: 1 }} />
           <span className="ct-finding-head-hint">点一条定位正文</span>
-        </div>
-        <div className="ct-finding-filter" role="group" aria-label="筛选审稿意见">
-          {[
-            ['open', '未处理', openCount],
-            ['all', '全部', visibleFindings.length],
-            ['adopted', '已采纳', adoptedCount],
-            ['stale', '失效', staleCount],
-          ].map(([value, label, count]) => (
-            <button
-              key={value}
-              type="button"
-              className={`ct-finding-filter-btn${
-                findingFilter === value ? ' is-active' : ''
-              }`}
-              onClick={() => setFindingFilter(value)}
-              aria-pressed={findingFilter === value}
-            >
-              {label}
-              <span className="ct-finding-filter-count">{count}</span>
-            </button>
-          ))}
         </div>
         <div className="ct-finding-scroll">
           {locatedFindings.map((finding) => renderFinding(finding))}

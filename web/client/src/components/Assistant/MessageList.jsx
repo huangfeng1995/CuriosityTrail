@@ -61,6 +61,9 @@ export default function MessageList({
   currentChapterId,
   activeFindingKey,
   adoptedFindingKeys,
+  findingFilter,
+  clearedFindingKeys,
+  onClearFinding,
   onAdoptFindings,
   onJumpToFinding,
   onDismissSystem,
@@ -211,6 +214,9 @@ export default function MessageList({
                     chapterSeq={chapterSeq}
                     activeFindingKey={activeFindingKey}
                     adoptedFindingKeys={adoptedFindingKeys}
+                    findingFilter={findingFilter}
+                    clearedFindingKeys={clearedFindingKeys}
+                    onClearFinding={onClearFinding}
                     onAdoptFindings={onAdoptFindings}
                     onJumpToFinding={onJumpToFinding}
                     shapeRepair={msg.shapeRepair || null}

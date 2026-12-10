@@ -3172,6 +3172,42 @@ body.ct-resizing * {
   opacity: 1;
 }
 
+/* 审稿筛选条：面板级固定区，放在快捷问题下方、消息滚动区上方。
+   它自己不在滚动流里，切换筛选时不会被消息带走；滚动区由 flex
+   自动缩短高度，第一条消息不会被它压住。 */
+.ct-ai-finding-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 8px var(--ct-ai-pad) 0;
+  padding: 6px 8px;
+  border: 1px solid var(--border-faint);
+  border-radius: 7px;
+  background: var(--bg-sunken);
+}
+.ct-ai-finding-bar-title {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.ct-ai-finding-bar-count {
+  font-size: var(--fs-micro);
+  font-weight: 400;
+  color: var(--text-quaternary);
+  font-variant-numeric: tabular-nums;
+}
+.ct-ai-finding-bar-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: auto;
+}
+
 /* ---------- 卡片提案 ---------- */
 /* 侧栏内的待确认区。内容可滚动，不挤压消息区；作者确认后这一块消失。 */
 .ct-card-props {
@@ -3882,12 +3918,6 @@ body.ct-resizing * {
   color: var(--text-quaternary);
   white-space: nowrap;
 }
-.ct-finding-filter {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  padding: 0 8px 2px;
-}
 .ct-finding-filter-btn {
   display: inline-flex;
   align-items: center;
@@ -3920,11 +3950,15 @@ body.ct-resizing * {
   color: inherit;
 }
 .ct-finding-scroll {
+  /* 意见与正文引用对照区独立滚动：头部与底部采纳按钮都留在
+     可视区内，条目再多也只滚这一段。 */
+  flex: 1 1 auto;
   display: flex;
   flex-direction: column;
   gap: 4px;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding-right: 2px;
 }
 .ct-finding-empty {
