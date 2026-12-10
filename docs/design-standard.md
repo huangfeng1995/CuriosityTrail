@@ -311,14 +311,13 @@
 
 | 位置 | 现状 | 目标 |
 | --- | --- | --- |
-| `pages/Materials.jsx` `CONFIDENCE_META` | 两处 `rgba(...)` 与 3px 彩色左边 | 改用 `--bamboo-dim` / `--cinnabar-dim`，左边固定 3px 状态色 |
-| `pages/Materials.jsx` 行内 `borderRadius: 6` | 选中工具条 | 改用 `--btn-r` 或 `.ct-toolbar` |
-| `pages/SettingsPage.jsx` 质量趋势说明 | 少量 `Paragraph` 内联 12/12.5 | 改用 `.ct-field-hint` / `.ct-list-desc` |
-| `components/Assistant/RoleTabs.jsx` | 选中态仍用底部朱砂线 | 评估是否改为与 Tab 一致的抬起纸面 |
 | `components/Pipeline/HistorySettings.jsx` | 仍有内联字号与旧 Tab 依赖 | 随 Tab 全局样式已改善，字号待收敛 |
 | `pages/Stats.jsx` / `pages/Style.jsx` | 少量内联字号、旧 `Radio.Group` | 用新 Segmented / token 收敛 |
 | `theme.css` 阴影与浮层 | 少数 `rgba(...)` 阴影值 | 已集中在 `--shadow-*`，新增不要另写 |
 | 面板内 13.5px 标题 | 历史面板/卡片标题 | 统一到 13px 或 14px，二选一 |
+| `components/Sidebar/MindMapModal.jsx` | 节点圆角 9px、局部 34px 尺寸 | 圆角收敛到 `--ct-r-card`，尺寸走间距 token |
+
+本轮已收敛：设置页说明层级与列表行、Tabs/卡片/开关/分段/提示块/空状态/浮层、写作页左栏树与面板导航/右栏角色切换、素材页置信档与 Tag、素材页选中工具条。
 
 ---
 

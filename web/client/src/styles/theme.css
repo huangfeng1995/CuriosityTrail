@@ -1557,12 +1557,18 @@ body.ct-resizing * {
 .ct-locate-body {
   margin-top: 10px;
   padding: 12px 14px;
-  border-radius: 8px;
+  border-radius: var(--ct-r-card);
   background: var(--bg-hover);
   font-size: 14px;
   line-height: 1.9;
   font-family: var(--font-serif);
   color: var(--text-primary);
+}
+.ct-locate-mark {
+  padding: 1px 2px;
+  border-radius: var(--btn-r-xs);
+  background: var(--mark-bg);
+  color: var(--mark-text);
 }
 
 /* ---------- 设置页角色选择 ---------- */
@@ -4765,13 +4771,13 @@ body.ct-resizing * {
 .ct-shelf {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
-  gap: 16px;
+  gap: var(--ct-space-4);
 }
 .ct-book {
   display: flex;
   background: var(--bg-elevated);
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--ct-r-card);
   overflow: hidden;
   cursor: pointer;
   transition:
@@ -4796,7 +4802,7 @@ body.ct-resizing * {
 .ct-book-body {
   flex: 1;
   min-width: 0;
-  padding: 16px 18px 14px;
+  padding: var(--ct-space-4);
 }
 .ct-book-title {
   font-size: 17px;
@@ -4809,7 +4815,7 @@ body.ct-resizing * {
 }
 .ct-book-synopsis {
   margin: 0 0 12px;
-  font-size: 12.5px;
+  font-size: var(--fs-ui-sm);
   line-height: 1.8;
   color: var(--text-tertiary);
   display: -webkit-box;
@@ -4822,7 +4828,7 @@ body.ct-resizing * {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: var(--fs-mini);
   color: var(--text-quaternary);
 }
 .ct-book-meta > span {
@@ -4919,6 +4925,25 @@ body.ct-resizing * {
   max-height: calc(100vh - 48px);
   display: flex;
   flex-direction: column;
+}
+/* 弹窗宽度是内容建议值，视口不够时以视口为准，绝不横向溢出。 */
+.ant-modal {
+  max-width: calc(100vw - 32px);
+}
+@media (max-width: 480px) {
+  .ant-modal {
+    max-width: calc(100vw - 20px);
+    margin: 10px auto;
+  }
+}
+/* 抽屉宽度是内容建议值，窄屏以视口为准，绝不把面板推出屏幕。 */
+@media (max-width: 768px) {
+  .ant-drawer-content-wrapper {
+    max-width: 100vw !important;
+  }
+  .ant-drawer-body {
+    padding: var(--ct-space-4) !important;
+  }
 }
 .ant-modal-header,
 .ant-modal-footer {
@@ -5532,6 +5557,24 @@ textarea.ant-input:-webkit-autofill {
   border-color: var(--border-strong);
   background: transparent;
   color: var(--text-tertiary);
+}
+/* 素材置信档：颜色只染文字与细边，不做整块高饱和。 */
+.ant-tag.ct-tag-sourced {
+  color: var(--bamboo);
+  border-color: var(--bamboo);
+}
+.ant-tag.ct-tag-inferable {
+  color: var(--gold);
+  border-color: var(--gold);
+}
+.ant-tag.ct-tag-missing {
+  color: var(--cinnabar);
+  border-color: var(--cinnabar-soft);
+}
+.ant-tag.ct-tag-pending {
+  color: var(--amber);
+  border-color: var(--amber);
+  background: var(--amber-dim);
 }
 .ant-list-bordered {
   border-color: var(--border) !important;
@@ -7587,7 +7630,7 @@ textarea.ant-input:-webkit-autofill {
   color: var(--accent);
 }
 .ct-material-body-open {
-  border-radius: 4px;
+  border-radius: var(--btn-r-xs);
 }
 .ct-material-body-open .ct-material-preview,
 .ct-material-body-open .ct-material-snippet {
@@ -7609,7 +7652,7 @@ textarea.ant-input:-webkit-autofill {
 .ct-material-detail-title {
   margin: 0 0 14px;
   font-family: var(--font-serif);
-  font-size: 20px;
+  font-size: 18px;
   line-height: 1.5;
   color: var(--text-primary);
   overflow-wrap: anywhere;
@@ -7625,7 +7668,7 @@ textarea.ant-input:-webkit-autofill {
   overflow-y: auto;
   padding: 14px 16px;
   border: 1px solid var(--border-faint);
-  border-radius: 8px;
+  border-radius: var(--ct-r-card);
   background: var(--bg-hover);
   color: var(--text-primary);
   font-family: var(--font-serif);

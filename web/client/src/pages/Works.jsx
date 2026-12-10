@@ -50,7 +50,7 @@ export default function Works() {
 
   if (loading) {
     return (
-      <div style={{ display: 'flex', justifyContent: 'center', padding: 60 }}>
+      <div className="ct-empty-stage">
         <Spin size="large" />
       </div>
     );

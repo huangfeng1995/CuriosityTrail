@@ -43,23 +43,23 @@ const CONFIDENCE_META = {
   sourced: {
     label: '有出处',
     icon: <SafetyCertificateOutlined />,
-    color: 'var(--bamboo)',
-    bg: 'rgba(92, 125, 85, 0.08)',
+    bg: 'var(--bamboo-dim)',
     border: '3px solid var(--bamboo)',
+    tagClass: 'ct-tag-sourced',
   },
   inferable: {
     label: '可推定',
     icon: <BulbOutlined />,
-    color: 'var(--gold)',
     bg: 'transparent',
     border: '3px solid var(--paper-4)',
+    tagClass: 'ct-tag-inferable',
   },
   missing: {
     label: '查不到',
     icon: <QuestionCircleOutlined />,
-    color: 'var(--cinnabar)',
-    bg: 'repeating-linear-gradient(135deg, rgba(176, 64, 47, 0.07) 0 6px, transparent 6px 12px)',
+    bg: 'var(--cinnabar-dim)',
     border: '3px dashed var(--cinnabar-soft)',
+    tagClass: 'ct-tag-missing',
   },
 };
 
@@ -386,15 +386,7 @@ export default function Materials() {
 
   return (
     <div style={{ maxWidth: 1000, margin: '0 auto' }}>
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: 12,
-          marginBottom: 12,
-        }}
-      >
+      <div className="ct-toolbar" style={{ marginBottom: 12 }}>
         <Input.Search
           placeholder="搜索素材标题、正文、标签"
           value={search}
@@ -405,9 +397,7 @@ export default function Materials() {
           style={{ maxWidth: 340, flex: isMobile ? '1 1 100%' : undefined }}
         />
         {hits && (
-          <Text type="secondary" style={{ fontSize: 12 }}>
-            命中 {hits.length} 条
-          </Text>
+          <span className="ct-field-hint">命中 {hits.length} 条</span>
         )}
         <span style={{ flex: 1 }} />
         <Upload
@@ -442,7 +432,7 @@ export default function Materials() {
         </Button>
       </div>
 
-      <div style={{ marginBottom: 14, display: 'flex', alignItems: 'center', gap: 12 }}>
+      <div className="ct-toolbar" style={{ marginBottom: 14 }}>
         <Segmented
           size="small"
           value={filter}
@@ -461,16 +451,15 @@ export default function Materials() {
         />
         {selected.length > 0 && (
           <div
+            className="ct-toolbar"
             style={{
-              display: 'flex',
-              alignItems: 'center',
               gap: 8,
               padding: '4px 10px',
-              borderRadius: 6,
+              borderRadius: 'var(--btn-r)',
               background: 'var(--bg-hover)',
             }}
           >
-            <Text style={{ fontSize: 12 }}>已选 {selected.length} 条</Text>
+            <Text style={{ fontSize: 'var(--fs-mini)' }}>已选 {selected.length} 条</Text>
             <Button
               size="small"
               type="primary"
@@ -565,17 +554,13 @@ export default function Materials() {
                       </button>
                       <Tag
                         icon={meta.icon}
-                        style={{
-                          marginLeft: 8,
-                          color: meta.color,
-                          borderColor: meta.color,
-                          background: 'transparent',
-                        }}
+                        className={meta.tagClass}
+                        style={{ marginLeft: 8 }}
                       >
                         {meta.label}
                       </Tag>
                       {item.status === 'pending' && (
-                        <Tag color="warning" style={{ marginLeft: 4 }}>
+                        <Tag className="ct-tag-pending" style={{ marginLeft: 4 }}>
                           待确认
                         </Tag>
                       )}
@@ -631,7 +616,7 @@ export default function Materials() {
             {locate?.page ? <span className="ct-badge">第 {locate.page} 页</span> : null}
           </span>
         }
-        width={620}
+        width={isMobile ? '100%' : 620}
         onClose={() => setLocate(null)}
       >
         {locateLoading ? (
@@ -640,21 +625,12 @@ export default function Materials() {
           </div>
         ) : locate?.found ? (
           <div>
-            <Text type="secondary" style={{ fontSize: 12 }}>
+            <Text type="secondary" style={{ fontSize: 'var(--fs-mini)' }}>
               在《{locate.title}》中定位到：
             </Text>
             <div className="ct-locate-body">
               {locate.before && <span style={{ opacity: 0.55 }}>{locate.before}</span>}
-              <mark
-                style={{
-                  background: 'var(--mark-bg)',
-                  color: 'var(--mark-text)',
-                  padding: '1px 2px',
-                  borderRadius: 2,
-                }}
-              >
-                {locate.match}
-              </mark>
+              <mark className="ct-locate-mark">{locate.match}</mark>
               {locate.after && <span style={{ opacity: 0.55 }}>{locate.after}</span>}
             </div>
             {locate.sourceUrl && (
@@ -662,7 +638,7 @@ export default function Materials() {
                 href={locate.sourceUrl}
                 target="_blank"
                 rel="noreferrer"
-                style={{ fontSize: 12, display: 'inline-block', marginTop: 12 }}
+                style={{ fontSize: 'var(--fs-mini)', display: 'inline-block', marginTop: 12 }}
               >
                 打开来源链接
               </a>
@@ -679,7 +655,7 @@ export default function Materials() {
       <Modal
         open={Boolean(viewing)}
         title="素材详情"
-        width={720}
+        width={isMobile ? '100%' : 720}
         onCancel={closeViewer}
         footer={
           <>
@@ -708,11 +684,7 @@ export default function Materials() {
               <Descriptions.Item label="置信档">
                 <Tag
                   icon={confidenceMeta(viewing).icon}
-                  style={{
-                    color: confidenceMeta(viewing).color,
-                    borderColor: confidenceMeta(viewing).color,
-                    background: 'transparent',
-                  }}
+                  className={confidenceMeta(viewing).tagClass}
                 >
                   {confidenceMeta(viewing).label}
                 </Tag>
@@ -753,7 +725,7 @@ export default function Materials() {
         title={editing?.id ? '编辑素材' : '新建素材'}
         okText="保存"
         cancelText="取消"
-        width={640}
+        width={isMobile ? '100%' : 640}
         onOk={save}
         onCancel={() => setEditing(null)}
       >
