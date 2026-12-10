@@ -172,9 +172,11 @@ html[data-theme='dark'] {
   --btn-h-sm: 28px;
   --btn-h-xs: 24px;
 
-  --btn-r: 7px;
+  /* 控件圆角只有两档：标准 6 / 迷你 4。
+     输入框、下拉、按钮、分段控件同档，边缘才在同一条弧线上。 */
+  --btn-r: 6px;
   --btn-r-sm: 6px;
-  --btn-r-xs: 5px;
+  --btn-r-xs: 4px;
 
   --btn-px: 14px;
   --btn-px-sm: 10px;
@@ -186,6 +188,12 @@ html[data-theme='dark'] {
 
   --btn-line: 1px solid var(--border-strong);
   --btn-disabled-opacity: 0.45;
+
+  /* 输入框 / 下拉：与标准按钮同高同圆角。 */
+  --ctl-h: 32px;
+  --ctl-h-sm: 28px;
+  --ctl-r: var(--btn-r);
+  --ctl-fs: var(--fs-ui);
 
   /* 全站字体：控件与正文用同一套中文无衬线；标题单独走宋体。 */
   --font-ui:
@@ -202,16 +210,50 @@ html[data-theme='dark'] {
   --fs-mini: 12px;
   --fs-micro: 11px;
 
+  /* 行高：正文松（1.7）· 控件紧（1.5）· 标题最紧（1.3） */
+  --lh-body: 1.7;
+  --lh-ui: 1.5;
+  --lh-tight: 1.3;
+
+  /* 间距节奏：4 的倍数，五档够用。 */
+  --ct-space-1: 4px;
+  --ct-space-2: 8px;
+  --ct-space-3: 12px;
+  --ct-space-4: 16px;
+  --ct-space-5: 20px;
+  --ct-space-6: 24px;
+  --ct-space-8: 32px;
+
   /* 容器统一规则：
      卡片与提示条同一档圆角、同一档描边、都不带阴影；
      浮层再叠 --shadow-float；控件（按钮/输入框）继续用 --btn-r。
      这样提示条不会再单独长一副边框，浮层与卡片也不会各写一套圆角。 */
-  --ct-r-card: 8px;
-  --ct-r-float: 8px;
+  --ct-r-card: 10px;
+  --ct-r-float: 12px;
   --ct-r-bubble: 10px;
+  --ct-r-pill: 999px;
   --ct-card-line: 1px solid var(--border);
-  --ct-card-pad: 10px 12px;
+  --ct-card-pad: 12px 14px;
+  --ct-card-pad-x: 16px;
   --ct-hint-pad: 8px 10px;
+
+  /* 页签：内容级 Tab 用一个纸底容器托住，选中项浮起来。 */
+  --ct-tab-h: 30px;
+  --ct-tab-r: 7px;
+  --ct-tab-pad-x: 12px;
+  --ct-tab-gap: 2px;
+  --ct-tab-wrap-pad: 3px;
+
+  /* 开关：一档尺寸，全站只有这一个大小。 */
+  --ct-switch-w: 36px;
+  --ct-switch-h: 20px;
+  --ct-switch-thumb: 16px;
+  --ct-switch-on: var(--ink-1);
+  --ct-switch-off: var(--paper-4);
+
+  /* 列表行：行距与分隔线。 */
+  --ct-row-gap: 10px;
+  --ct-row-line: 1px solid var(--border-faint);
 }
 
 /* ============================================================
@@ -767,9 +809,10 @@ body.ct-resizing * {
   color: var(--text-primary);
 }
 .ct-panel-tab.is-active {
-  background: var(--accent-dim);
-  color: var(--accent);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
   font-weight: 600;
+  box-shadow: var(--shadow-lift);
 }
 .ct-panel-tab-icon {
   font-size: 15px;
@@ -931,7 +974,7 @@ body.ct-resizing * {
   min-height: 24px;
   padding: 0 8px;
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: var(--ct-r-pill);
   background: transparent;
   color: var(--text-tertiary);
   font-family: inherit;
@@ -1056,7 +1099,7 @@ body.ct-resizing * {
   height: 20px;
   padding: 0 7px;
   border: 1px solid var(--border-strong);
-  border-radius: 999px;
+  border-radius: var(--ct-r-pill);
   background: transparent;
   color: var(--text-tertiary);
   font-family: inherit;
@@ -1209,7 +1252,7 @@ body.ct-resizing * {
   display: inline-block;
   margin-left: 6px;
   padding: 0 6px;
-  border-radius: 999px;
+  border-radius: var(--ct-r-pill);
   background: var(--amber-dim);
   color: var(--text-tertiary);
   font-size: var(--fs-micro);
@@ -2613,7 +2656,7 @@ body.ct-resizing * {
   height: 18px;
   padding: 0 4px;
   border: 1px solid var(--gold);
-  border-radius: 999px;
+  border-radius: var(--ct-r-pill);
   background: var(--bg-container);
   color: var(--gold);
   font-family: inherit;
@@ -3112,7 +3155,7 @@ body.ct-resizing * {
   border: var(--btn-line);
   background: transparent;
   color: var(--text-tertiary);
-  border-radius: 999px;
+  border-radius: var(--ct-r-pill);
   /* 窄栏里长建议允许换行长高，不再被固定 24px 裁掉。 */
   min-height: var(--btn-h-xs);
   height: auto;
@@ -3939,7 +3982,7 @@ body.ct-resizing * {
   min-height: 22px;
   padding: 0 7px;
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: var(--ct-r-pill);
   background: transparent;
   color: var(--text-tertiary);
   font-family: inherit;
@@ -4535,6 +4578,190 @@ body.ct-resizing * {
   color: var(--text-tertiary);
 }
 
+/* ============================================================
+   内容页通用骨架：工具栏 / 字段 / 列表行 / 小统计
+   ------------------------------------------------------------
+   设置页、素材页、作品页共用这一套节奏，不再各写一份 inline style。
+   字段的层级固定为：标题（13 / 500 / 主文字）→ 说明（12 / 三级灰）→
+   例子（12 / 四级灰）。例子永远比说明更轻，不靠加粗或染色区分。
+   ============================================================ */
+.ct-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ct-space-4);
+}
+.ct-stack-lg {
+  gap: var(--ct-space-5);
+}
+.ct-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ct-space-2) var(--ct-space-3);
+}
+.ct-toolbar-label {
+  font-size: var(--fs-ui-sm);
+  color: var(--text-secondary);
+  line-height: var(--lh-ui);
+}
+.ct-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ct-space-1);
+  min-width: 0;
+}
+.ct-field-title {
+  font-size: var(--fs-ui);
+  font-weight: 500;
+  line-height: var(--lh-ui);
+  color: var(--text-primary);
+}
+.ct-field-head {
+  display: flex;
+  align-items: center;
+  gap: var(--ct-space-2);
+  min-height: var(--ct-switch-h);
+}
+.ct-field-hint {
+  font-size: var(--fs-mini);
+  line-height: 1.65;
+  color: var(--text-tertiary);
+}
+.ct-field-example {
+  color: var(--text-quaternary);
+}
+.ct-list {
+  display: flex;
+  flex-direction: column;
+}
+.ct-list-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--ct-space-4);
+  padding: var(--ct-row-gap) 0;
+  border-top: var(--ct-row-line);
+}
+.ct-list-row:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+.ct-list-row:last-child {
+  padding-bottom: 0;
+}
+.ct-list-main {
+  min-width: 0;
+}
+.ct-list-title {
+  font-size: var(--fs-ui-sm);
+  line-height: var(--lh-ui);
+  color: var(--text-primary);
+}
+.ct-list-desc {
+  margin-top: 2px;
+  font-size: var(--fs-mini);
+  line-height: 1.65;
+  color: var(--text-tertiary);
+}
+.ct-list-meta {
+  margin-top: 2px;
+  font-size: var(--fs-micro);
+  line-height: 1.6;
+  color: var(--text-quaternary);
+}
+.ct-section-label {
+  margin-bottom: var(--ct-space-2);
+  font-size: var(--fs-ui);
+  font-weight: 600;
+  line-height: var(--lh-ui);
+  color: var(--text-primary);
+}
+.ct-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: var(--ct-space-3);
+}
+.ct-stat-box {
+  padding: var(--ct-space-3);
+  border: var(--ct-card-line);
+  border-radius: var(--ct-r-card);
+  background: var(--bg-base);
+}
+.ct-metric-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ct-space-6);
+}
+.ct-metric-value {
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+.ct-metric-label {
+  margin-top: 2px;
+  font-size: var(--fs-mini);
+  line-height: 1.6;
+  color: var(--text-tertiary);
+}
+.ct-data-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ct-space-3);
+  padding: 6px 0;
+  border-top: var(--ct-row-line);
+  font-size: var(--fs-ui-sm);
+  line-height: var(--lh-ui);
+}
+.ct-data-row:first-of-type {
+  border-top: 0;
+}
+.ct-data-meta {
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+/* 窄屏：工具栏换行、卡片内边距收一档，页面本身不出现横向滚动。 */
+@media (max-width: 768px) {
+  .ct-toolbar {
+    align-items: flex-start;
+    gap: var(--ct-space-2);
+  }
+  .ct-toolbar > .ant-select,
+  .ct-toolbar > .ant-input-search {
+    flex: 1 1 100%;
+    max-width: 100% !important;
+    min-width: 0 !important;
+  }
+  .ct-list-row {
+    gap: var(--ct-space-3);
+  }
+  .ant-card > .ant-card-head,
+  .ant-card.ant-card-small > .ant-card-head {
+    margin-inline: 14px;
+  }
+  .ant-card > .ant-card-body,
+  .ant-card.ant-card-small > .ant-card-body {
+    padding: 14px;
+  }
+}
+@media (max-width: 420px) {
+  .ant-tabs-tab {
+    padding-inline: 10px !important;
+  }
+  .ant-tabs-tab-btn {
+    font-size: var(--fs-mini);
+  }
+  .ct-list-row {
+    gap: var(--ct-space-2);
+  }
+  .ct-list-row > .ant-input-number {
+    width: 104px !important;
+  }
+}
+
 .ct-shelf {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
@@ -4608,26 +4835,64 @@ body.ct-resizing * {
    只处理 token 覆盖不到的地方（组件内部的浅色硬编码假设）。
    ============================================================ */
 
-/* Tabs */
-.ant-tabs-top > .ant-tabs-nav::before {
-  border-bottom-color: var(--border) !important;
+/* Tabs
+   内容级页签统一的形态：一个纸底容器（sunken + 细线 + 圆角）托住整排，
+   选中项换成 elevated 纸色、深字、轻阴影。不再用一条细下划线 + 红字，
+   页签行本身要像一块可点的控件，而不是页面上的第二道分隔线。
+   窄屏只让页签条内部横向滚动，页面本身不出现横向滚动。 */
+.ant-tabs-top > .ant-tabs-nav {
+  margin: 0 0 var(--ct-space-4);
 }
-.ant-tabs-tab {
-  color: var(--text-tertiary) !important;
-  transition: color 0.2s ease !important;
-}
-.ant-tabs-tab:hover {
-  color: var(--text-primary) !important;
-}
-.ant-tabs-tab-active .ant-tabs-tab-btn {
-  color: var(--accent) !important;
-}
-.ant-tabs-ink-bar {
-  background: var(--accent) !important;
+.ant-tabs-top > .ant-tabs-nav::before,
+.ant-tabs-bottom > .ant-tabs-nav::before {
+  border-bottom: 0 !important;
 }
 .ant-tabs-nav-wrap {
-  /* 不再裁切标签，溢出时由更多按钮接管 */
-  overflow: visible;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.ant-tabs-nav-wrap::-webkit-scrollbar {
+  display: none;
+}
+.ant-tabs-nav-list {
+  min-width: 100%;
+  width: max-content;
+  gap: var(--ct-tab-gap);
+  padding: var(--ct-tab-wrap-pad);
+  border: var(--ct-card-line);
+  border-radius: var(--ct-r-card);
+  background: var(--bg-sunken);
+}
+.ant-tabs-tab {
+  margin: 0 !important;
+  padding: 0 var(--ct-tab-pad-x) !important;
+  min-height: calc(var(--ct-tab-h) - 2 * var(--ct-tab-wrap-pad));
+  border-radius: var(--ct-tab-r) !important;
+  color: var(--text-tertiary) !important;
+  transition:
+    color 0.18s ease,
+    background-color 0.18s ease,
+    box-shadow 0.18s ease !important;
+}
+.ant-tabs-tab:hover {
+  background: var(--bg-hover) !important;
+  color: var(--text-primary) !important;
+}
+.ant-tabs-tab-active {
+  background: var(--bg-elevated) !important;
+  box-shadow: var(--shadow-lift);
+}
+.ant-tabs-tab-active .ant-tabs-tab-btn {
+  color: var(--text-primary) !important;
+  font-weight: 600;
+}
+.ant-tabs-ink-bar {
+  display: none !important;
+}
+.ant-tabs-tab-btn {
+  font-size: var(--fs-ui-sm);
 }
 
 /* 浮层：Modal / Drawer / Popover / Dropdown */
@@ -4699,18 +4964,43 @@ body.ct-resizing * {
   backdrop-filter: blur(2px);
 }
 
-/* Card */
+/* Card
+   卡片壳只有一种：纸底、细线、10px 圆角、无阴影。
+   标题走宋体小标题，卡片头的分割线与正文左缘对齐（head 内缩到与 body
+   相同的内边距），不再是一条顶到卡片两头、和正文错位的通栏线。 */
 .ant-card {
   background: var(--bg-container);
   border-color: var(--border) !important;
+  border-radius: var(--ct-r-card) !important;
+  box-shadow: none !important;
 }
-.ant-card-head {
-  border-bottom-color: var(--border) !important;
+.ant-card > .ant-card-head {
+  min-height: 44px;
+  margin: 0 var(--ct-card-pad-x);
+  padding: 0;
+  border-bottom: var(--ct-row-line) !important;
   color: var(--text-primary);
   font-family: var(--font-serif);
 }
-.ant-card-head-title {
-  font-size: 14px;
+.ant-card > .ant-card-head .ant-card-head-title {
+  padding: var(--ct-space-3) 0;
+  font-size: var(--fs-body);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: var(--lh-tight);
+}
+.ant-card > .ant-card-head .ant-card-extra {
+  font-family: var(--font-ui);
+  font-size: var(--fs-mini);
+}
+.ant-card > .ant-card-body {
+  padding: var(--ct-card-pad-x);
+}
+.ant-card.ant-card-small > .ant-card-head {
+  margin: 0 var(--ct-card-pad-x);
+}
+.ant-card.ant-card-small > .ant-card-body {
+  padding: var(--ct-card-pad-x);
 }
 
 /* 输入控件 */
@@ -4970,7 +5260,7 @@ textarea.ant-input:-webkit-autofill {
 }
 .ant-segmented .ant-segmented-item {
   min-height: 22px;
-  border-radius: 4px !important;
+  border-radius: var(--btn-r-xs) !important;
   color: var(--text-tertiary) !important;
   font-size: var(--btn-fs-xs) !important;
   line-height: 22px !important;
@@ -4993,7 +5283,7 @@ textarea.ant-input:-webkit-autofill {
 .ant-segmented .ant-segmented-thumb {
   background: var(--bg-container) !important;
   color: var(--text-primary) !important;
-  border-radius: 4px !important;
+  border-radius: var(--btn-r-xs) !important;
   box-shadow: var(--shadow-lift) !important;
 }
 .ant-segmented .ant-segmented-item-selected .ant-segmented-item-label {
@@ -5002,6 +5292,22 @@ textarea.ant-input:-webkit-autofill {
 .ant-segmented .ant-segmented-item-disabled {
   color: var(--text-quaternary) !important;
   opacity: var(--btn-disabled-opacity);
+}
+/* 设置页的标准档分段控件：与输入框 / 下拉同为 32px。 */
+.ant-segmented.is-md {
+  height: var(--ctl-h) !important;
+}
+.ant-segmented.is-md .ant-segmented-group {
+  height: calc(var(--ctl-h) - 6px);
+}
+.ant-segmented.is-md .ant-segmented-item,
+.ant-segmented.is-md .ant-segmented-item-label {
+  min-height: calc(var(--ctl-h) - 6px) !important;
+  line-height: calc(var(--ctl-h) - 6px) !important;
+}
+.ant-segmented.is-md .ant-segmented-item-label {
+  padding-inline: var(--btn-px) !important;
+  font-size: var(--fs-ui) !important;
 }
 
 /* ============================================================
@@ -5024,7 +5330,19 @@ textarea.ant-input:-webkit-autofill {
 .ant-input-number,
 .ant-select .ant-select-selector,
 .ant-picker {
-  border-radius: var(--btn-r) !important;
+  border-radius: var(--ctl-r) !important;
+}
+/* 标准输入控件与标准按钮同高：32px。 */
+.ant-input:not(textarea),
+.ant-input-affix-wrapper,
+.ant-input-number,
+.ant-select-single .ant-select-selector,
+.ant-picker {
+  min-height: var(--ctl-h) !important;
+}
+.ant-select-single .ant-select-selector .ant-select-selection-item,
+.ant-select-single .ant-select-selector .ant-select-selection-placeholder {
+  line-height: calc(var(--ctl-h) - 2px) !important;
 }
 .ant-input-sm,
 .ant-input-affix-wrapper-sm,
@@ -5103,10 +5421,20 @@ textarea.ant-input:-webkit-autofill {
   background: var(--bg-elevated) !important;
 }
 
-/* 弱态 */
+/* 弱态 / 空状态
+   全站空状态只留一句说明，不再出现一枚与语义无关的小插图；
+   需要墨线的位置用 EmptyState 组件，antd Empty 只保留文字。 */
+.ant-empty {
+  margin-block: var(--ct-space-5) !important;
+}
+.ant-empty-image {
+  display: none !important;
+}
 .ant-empty-description {
+  margin-top: 0 !important;
   color: var(--text-tertiary) !important;
   font-size: var(--fs-ui) !important;
+  line-height: var(--lh-body);
 }
 .ant-spin-dot-item {
   background: var(--accent) !important;
@@ -5117,6 +5445,86 @@ textarea.ant-input:-webkit-autofill {
 .ant-divider-with-text,
 .ant-divider-horizontal.ant-divider-with-text {
   color: var(--text-tertiary) !important;
+}
+
+/* 提示块（Alert）
+   整圈橙边 + 圆形感叹号 + 粗体会把一块普通说明变成页面上最响的东西。
+   统一压成纸底提示条：细线 + 左侧一条状态色，字重只到 500，
+   状态靠左缘与图标颜色区分。状态色永远不做整圈描边。 */
+.ant-alert {
+  align-items: flex-start !important;
+  padding: var(--ct-hint-pad) !important;
+  border: var(--ct-card-line) !important;
+  border-left: 2px solid var(--border-strong) !important;
+  border-radius: var(--ct-r-card) !important;
+  background: var(--bg-sunken) !important;
+  color: var(--text-secondary) !important;
+}
+.ant-alert .ant-alert-icon {
+  margin-top: 2px !important;
+  margin-inline-end: var(--ct-space-2) !important;
+  color: var(--text-tertiary) !important;
+  font-size: 14px !important;
+}
+.ant-alert-message {
+  color: var(--text-primary) !important;
+  font-size: var(--fs-ui-sm) !important;
+  font-weight: 500 !important;
+  line-height: var(--lh-ui) !important;
+}
+.ant-alert-description {
+  margin-top: 2px !important;
+  color: var(--text-tertiary) !important;
+  font-size: var(--fs-mini) !important;
+  line-height: var(--lh-body) !important;
+}
+.ant-alert-info {
+  border-left-color: var(--gold) !important;
+}
+.ant-alert-info .ant-alert-icon {
+  color: var(--gold) !important;
+}
+.ant-alert-success {
+  border-left-color: var(--bamboo) !important;
+}
+.ant-alert-success .ant-alert-icon {
+  color: var(--bamboo) !important;
+}
+.ant-alert-warning {
+  border-left-color: var(--amber) !important;
+}
+.ant-alert-warning .ant-alert-icon {
+  color: var(--amber) !important;
+}
+.ant-alert-error {
+  border-left-color: var(--cinnabar) !important;
+}
+.ant-alert-error .ant-alert-icon {
+  color: var(--cinnabar) !important;
+}
+.ant-alert-close-icon {
+  color: var(--text-quaternary) !important;
+}
+
+/* 描述列表：标签列用纸灰，内容列用主文字；表头不再是一张白底表。 */
+.ant-descriptions-bordered .ant-descriptions-view {
+  border: var(--ct-card-line) !important;
+  border-radius: var(--ct-r-card);
+  overflow: hidden;
+}
+.ant-descriptions-bordered .ant-descriptions-row {
+  border-bottom-color: var(--border-faint) !important;
+}
+.ant-descriptions-bordered .ant-descriptions-item-label {
+  background: var(--bg-sunken) !important;
+  color: var(--text-tertiary) !important;
+  font-size: var(--fs-mini) !important;
+  font-weight: 500 !important;
+}
+.ant-descriptions-bordered .ant-descriptions-item-content {
+  color: var(--text-secondary) !important;
+  font-size: var(--fs-ui-sm) !important;
+  line-height: var(--lh-body) !important;
 }
 
 /* Tag */
@@ -5153,24 +5561,95 @@ textarea.ant-input:-webkit-autofill {
 .ant-form-item-explain-error {
   color: var(--cinnabar);
 }
+
+/* 开关 / 复选 / 单选
+   选中态用墨色而不是朱砂：设置项里的开关通常有十几个，
+   一屏深枣红会盖过正文。朱砂只留给主操作与焦点环。
+   尺寸只有一档（36 × 20），与页面无关。 */
 .ant-switch {
-  background: var(--ink-4);
+  min-width: var(--ct-switch-w) !important;
+  height: var(--ct-switch-h) !important;
+  line-height: var(--ct-switch-h) !important;
+  background: var(--ct-switch-off) !important;
+}
+.ant-switch .ant-switch-handle {
+  width: var(--ct-switch-thumb) !important;
+  height: var(--ct-switch-thumb) !important;
+  top: 2px !important;
+  inset-inline-start: 2px !important;
 }
 .ant-switch.ant-switch-checked {
-  background: var(--cinnabar);
+  background: var(--ct-switch-on) !important;
+}
+.ant-switch.ant-switch-checked .ant-switch-handle {
+  inset-inline-start: calc(100% - var(--ct-switch-thumb) - 2px) !important;
+}
+.ant-switch:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.ant-switch.ant-switch-disabled {
+  opacity: var(--btn-disabled-opacity);
+}
+
+.ant-checkbox .ant-checkbox-inner {
+  width: 16px;
+  height: 16px;
+  border-color: var(--border-strong);
+  border-radius: var(--btn-r-xs);
+  background: var(--bg-container);
+}
+.ant-checkbox-wrapper:hover .ant-checkbox-inner,
+.ant-checkbox:hover .ant-checkbox-inner {
+  border-color: var(--ink-2);
 }
 .ant-checkbox-checked .ant-checkbox-inner {
-  background: var(--cinnabar);
-  border-color: var(--cinnabar);
+  background: var(--ink-1);
+  border-color: var(--ink-1);
 }
+
+/* 实心单选按钮组：与 Segmented 同一形态，不再出现系统青蓝。 */
+.ant-radio-group-solid {
+  display: inline-flex;
+  gap: var(--ct-tab-gap);
+  padding: var(--ct-tab-wrap-pad);
+  border: var(--ct-card-line);
+  border-radius: var(--ctl-r);
+  background: var(--bg-sunken);
+}
+.ant-radio-group-solid .ant-radio-button-wrapper {
+  height: calc(var(--ctl-h) - 2 * var(--ct-tab-wrap-pad));
+  line-height: calc(var(--ctl-h) - 2 * var(--ct-tab-wrap-pad));
+  padding-inline: var(--btn-px-sm);
+  border: 0 !important;
+  border-radius: var(--btn-r-xs) !important;
+  background: transparent !important;
+  color: var(--text-tertiary) !important;
+  font-size: var(--btn-fs-xs);
+  box-shadow: none !important;
+}
+.ant-radio-group-solid .ant-radio-button-wrapper::before {
+  display: none !important;
+}
+.ant-radio-group-solid .ant-radio-button-wrapper:hover {
+  background: var(--bg-hover) !important;
+  color: var(--text-primary) !important;
+}
+.ant-radio-group-solid .ant-radio-button-wrapper-checked {
+  background: var(--bg-elevated) !important;
+  color: var(--text-primary) !important;
+  font-weight: 600;
+  box-shadow: var(--shadow-lift) !important;
+}
+
 .ant-slider-track {
-  background: var(--cinnabar) !important;
+  background: var(--accent) !important;
 }
 .ant-slider-rail {
   background: var(--border-strong) !important;
 }
 .ant-slider-handle::after {
-  box-shadow: 0 0 0 2px var(--cinnabar) !important;
+  box-shadow: 0 0 0 2px var(--accent) !important;
 }
 
 /* ============================================================
@@ -5250,7 +5729,7 @@ textarea.ant-input:-webkit-autofill {
   color: var(--text-secondary);
   background: var(--bg-sunken);
   border: 1px solid var(--border-faint);
-  border-radius: 999px;
+  border-radius: var(--ct-r-pill);
   padding: 4px 11px;
 }
 .ct-insight-label.is-word {
@@ -5563,7 +6042,7 @@ textarea.ant-input:-webkit-autofill {
 .ct-anchor-conf {
   font-size: 11px;
   padding: 1px 7px;
-  border-radius: 999px;
+  border-radius: var(--ct-r-pill);
   border: 1px solid var(--border-strong);
   color: var(--text-tertiary);
 }
@@ -5633,7 +6112,7 @@ textarea.ant-input:-webkit-autofill {
   font-weight: 500;
   line-height: 1;
   padding: 0 var(--btn-px-sm);
-  border-radius: 999px;
+  border-radius: var(--ct-r-pill);
   cursor: pointer;
 }
 
@@ -5692,7 +6171,7 @@ textarea.ant-input:-webkit-autofill {
   color: var(--text-tertiary);
   font-size: 13px;
   padding: 5px 14px;
-  border-radius: 999px;
+  border-radius: var(--ct-r-pill);
   cursor: pointer;
 }
 
@@ -5804,7 +6283,7 @@ textarea.ant-input:-webkit-autofill {
   color: var(--bamboo);
   border: 1px solid var(--bamboo);
   background: var(--bamboo-dim);
-  border-radius: 999px;
+  border-radius: var(--ct-r-pill);
   padding: 1px 8px;
 }
 
@@ -5814,13 +6293,13 @@ textarea.ant-input:-webkit-autofill {
   color: #b45309;
   border: 1px solid #d97706;
   background: rgba(217, 119, 6, 0.08);
-  border-radius: 999px;
+  border-radius: var(--ct-r-pill);
   padding: 1px 8px;
 }
 
 .ct-pending-sev {
   font-size: 11px;
-  border-radius: 999px;
+  border-radius: var(--ct-r-pill);
   padding: 1px 8px;
   border: 1px solid var(--border-strong);
   color: var(--text-tertiary);
@@ -5900,7 +6379,7 @@ textarea.ant-input:-webkit-autofill {
 .ct-boundary-label {
   flex: 0 0 auto;
   padding: 0 6px;
-  border-radius: 999px;
+  border-radius: var(--ct-r-pill);
   border: 1px solid var(--border-strong);
   color: var(--text-tertiary);
   font-size: 11px;
@@ -5949,7 +6428,7 @@ textarea.ant-input:-webkit-autofill {
   height: 20px;
   padding: 0 7px;
   border: 1px solid var(--border-strong);
-  border-radius: 999px;
+  border-radius: var(--ct-r-pill);
   background: transparent;
   color: var(--text-tertiary);
   font-family: inherit;
@@ -6520,7 +6999,7 @@ textarea.ant-input:-webkit-autofill {
   height: var(--btn-h-xs);
   padding: 0 var(--btn-px-sm);
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: var(--ct-r-pill);
   background: transparent;
   color: var(--text-tertiary);
   font-family: inherit;
@@ -6841,7 +7320,7 @@ textarea.ant-input:-webkit-autofill {
 /* 收起/展开的小圆钮，和「加分支」的 + 区分开 */
 .ct-mm-ops button.ct-mm-toggle {
   border: 1px solid var(--border-strong);
-  border-radius: 999px;
+  border-radius: var(--ct-r-pill);
   background: var(--bg-base);
   color: var(--text-secondary);
   font-size: 13px;
@@ -6960,7 +7439,7 @@ textarea.ant-input:-webkit-autofill {
   gap: 6px;
   padding: 3px 9px;
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: var(--ct-r-pill);
   font-size: 12px;
   color: var(--text-secondary);
 }
@@ -7326,7 +7805,7 @@ textarea.ant-input:-webkit-autofill {
   margin-left: 8px;
   padding: 0 7px;
   border: 1px solid var(--border-strong);
-  border-radius: 999px;
+  border-radius: var(--ct-r-pill);
   background: transparent;
   color: var(--text-quaternary);
   font-family: inherit;
