@@ -27,7 +27,6 @@ import { useAuth } from '../store/auth';
 import { useIsMobile } from '../hooks/useMediaQuery';
 import { useMemoryPref } from '../hooks/useMemoryPref';
 import { useSearchParams, useNavigate } from 'react-router-dom';
-import HistorySettings from '../components/Pipeline/HistorySettings';
 import WorkInfoPanel from '../components/Sidebar/WorkInfoPanel';
 import ProgressPanel from '../components/Sidebar/ProgressPanel';
 import useInspirationPromptPrefs from '../hooks/useInspirationPromptPrefs';
@@ -75,7 +74,7 @@ function SettingHint({ children, style }) {
  * 供应商配置、连接状态、模型/温度/深度思考这些参数都是部署期
  * 的运维细节，客户写作用不到，所以设置页里一个不留。
  * 留下的是客户真正需要的：作品信息与进度、灵感与长期记忆、
- * 历史悬疑模板、写法与质量，以及稿件的备份。
+ * 写法与质量，以及稿件的备份。
  * 角色提示词属于内部维护项，不再向用户暴露编辑入口。
  */
 export default function SettingsPage() {
@@ -84,7 +83,6 @@ export default function SettingsPage() {
   const initialTab = [
     'inspiration',
     'memory',
-    'history',
     'quality',
     'writing',
     'materials',
@@ -94,18 +92,13 @@ export default function SettingsPage() {
   ].includes(params.get('tab'))
     ? params.get('tab')
     : 'work';
-  // 作品信息与进度、历史悬疑都按作品取数，`?work=` 让入口能直接落到当前作品
+  // 作品信息与进度按作品取数，`?work=` 让入口能直接落到当前作品
   const workParam = params.get('work') || '';
 
   const items = [
     { key: 'inspiration', label: '灵感提示', children: <InspirationPromptConfig /> },
     { key: 'memory', label: '长期记忆', children: <MemoryConfig /> },
     { key: 'work', label: '作品', children: <WorkConfig initialWorkId={workParam} /> },
-    {
-      key: 'history',
-      label: '历史悬疑',
-      children: <HistorySettings initialWorkId={workParam} />,
-    },
     {
       key: 'quality',
       label: '写作质量',

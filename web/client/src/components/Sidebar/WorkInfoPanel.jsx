@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Input, Button, Form, message, Empty, InputNumber, Select, Spin } from 'antd';
+import { Input, Button, Form, message, Empty, InputNumber, Spin } from 'antd';
 import { SaveOutlined } from '@ant-design/icons';
 import api from '../../api/client';
 
@@ -49,8 +49,6 @@ export default function WorkInfoPanel({ workId, onSaved }) {
       synopsis: work.synopsis || '',
       outline: work.outline || '',
       targetWords: work.target_words || 0,
-      // 未启用一律落成空串，不在新建/编辑时替作者打开流水线。
-      template: work.template || '',
     });
   }, [work, form]);
 
@@ -113,31 +111,6 @@ export default function WorkInfoPanel({ workId, onSaved }) {
       >
         <InputNumber min={0} step={10000} style={{ width: '100%' }} placeholder="未设定" />
       </Form.Item>
-      {/* 模板能力默认收起：没有素材/锚点/背景事实时，它几乎不产出东西，
-          直接摆出来会让作者误以为模板自带完整的知识边界能力。 */}
-      <details className="ct-advanced-details">
-        <summary>
-          高级能力：历史悬疑（需要素材、锚点、背景事实才有输出）
-        </summary>
-        <div className="ct-advanced-details-body">
-          <p className="ct-advanced-details-note">
-            启用后 AI 会遵守已确认的锚点与本章知情边界。背景事实目前没有自动写入路径，
-            因此知识矩阵、证据链通常为空；锚点检查和设定压力测试都需要手动触发。
-          </p>
-          <Form.Item
-            name="template"
-            label="创作模板"
-            help="锚点库、待确认在 设置 → 历史悬疑；入口可在该分区的「高级能力」里开关。"
-          >
-            <Select
-              options={[
-                { value: '', label: '不启用' },
-                { value: 'history_thriller', label: '历史悬疑' },
-              ]}
-            />
-          </Form.Item>
-        </div>
-      </details>
       <Button
         type="primary"
         size="small"

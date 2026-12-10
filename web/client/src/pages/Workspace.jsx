@@ -8,7 +8,6 @@ import ChapterEditor from '../components/Editor/ChapterEditor';
 import AssistantSidebar from '../components/Assistant/Sidebar';
 import AssistantMark from '../components/Assistant/AssistantMark';
 import EmptyState from '../components/EmptyState';
-import { useHistoryAdvanced } from '../hooks/useHistoryAdvanced';
 import Resizer from '../components/Resizer';
 import { useIsNarrow } from '../hooks/useMediaQuery';
 import useColumnWidths, { LIMITS } from '../hooks/useColumnWidths';
@@ -22,7 +21,6 @@ import PlotCardPanel from '../components/Sidebar/PlotCardPanel';
 import PanelNav from '../components/Sidebar/PanelNav';
 import usePendingProposals from '../components/Sidebar/usePendingProposals';
 import useRuleIssues, { groupHighIssues } from '../components/Sidebar/ruleIssues';
-import api from '../api/client';
 
 /**
  * 三栏工作区。
@@ -38,7 +36,6 @@ export default function Workspace() {
   const { workId } = useParams();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const [historyAdvanced] = useHistoryAdvanced();
   const {
     work,
     chapters,
@@ -190,35 +187,6 @@ export default function Workspace() {
       loadChapter(chapters[0].id);
     }
   }, [workId, chapters, chapter, loadChapter, deepLinkChapter]);
-
-  // 写作页只留一行知情边界元信息；明细收在设置页「历史悬疑」。
-  const [boundaryCount, setBoundaryCount] = useState(0);
-  useEffect(() => {
-    if (work?.template !== 'history_thriller' || !chapter?.id) {
-      setBoundaryCount(0);
-      return undefined;
-    }
-    let alive = true;
-    api
-      .get(`/pipeline/${work.id}/knowledge/boundary`, { params: { chapterId: chapter.id } })
-      .then((res) => {
-        if (!alive) return;
-        const chars = res.data?.characters || [];
-        // 受限 = 还有不知道/半知/怀疑的事实，不是全知
-        setBoundaryCount(
-          chars.filter(
-            (c) =>
-              (c.partial?.length || 0) + (c.suspects?.length || 0) + (c.unknown?.length || 0) > 0
-          ).length
-        );
-      })
-      .catch(() => {
-        if (alive) setBoundaryCount(0);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [work?.id, work?.template, chapter?.id]);
 
   // 左栏三个卡片面板的「待确认」共用这一份数据：
   // 角标、面板顶部列表、确认/丢弃后的刷新必须同源，否则会出现
@@ -475,33 +443,6 @@ export default function Workspace() {
       </button>
 
       <main className="ct-col-center">
-        {work?.template === 'history_thriller' && historyAdvanced && (
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'flex-end',
-              padding: '0 24px',
-              fontSize: 12,
-              lineHeight: '24px',
-              color: 'var(--text-tertiary)',
-            }}
-          >
-            <button
-              type="button"
-              onClick={() => navigate(`/settings?tab=history&work=${work.id}`)}
-              style={{
-                background: 'none',
-                border: 0,
-                padding: 0,
-                cursor: 'pointer',
-                color: 'inherit',
-                fontSize: 'inherit',
-              }}
-            >
-              本章知情边界：{boundaryCount > 0 ? `${boundaryCount} 人受限` : '无受限'} · 设置
-            </button>
-          </div>
-        )}
         <ChapterEditor />
       </main>
 
