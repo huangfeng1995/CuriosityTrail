@@ -201,6 +201,17 @@ html[data-theme='dark'] {
   --fs-ui-sm: 12.5px;
   --fs-mini: 12px;
   --fs-micro: 11px;
+
+  /* 容器统一规则：
+     卡片与提示条同一档圆角、同一档描边、都不带阴影；
+     浮层再叠 --shadow-float；控件（按钮/输入框）继续用 --btn-r。
+     这样提示条不会再单独长一副边框，浮层与卡片也不会各写一套圆角。 */
+  --ct-r-card: 8px;
+  --ct-r-float: 8px;
+  --ct-r-bubble: 10px;
+  --ct-card-line: 1px solid var(--border);
+  --ct-card-pad: 10px 12px;
+  --ct-hint-pad: 8px 10px;
 }
 
 /* ============================================================
@@ -3139,13 +3150,15 @@ body.ct-resizing * {
   align-items: flex-start;
   gap: 8px;
   margin: 8px var(--ct-ai-pad) 0;
-  padding: 8px 10px;
-  border-radius: 7px;
+  padding: var(--ct-hint-pad);
+  border-radius: var(--ct-r-card);
   font-size: 12px;
   line-height: 1.7;
   background: var(--amber-dim);
   color: var(--amber);
-  border: 1px solid var(--border-faint);
+  border: var(--ct-card-line);
+  /* 状态色只走左侧一条，不再整圈异色描边。 */
+  border-left: 2px solid var(--amber);
   flex-shrink: 0;
   animation: ct-suggest-in 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
@@ -3182,9 +3195,9 @@ body.ct-resizing * {
   gap: 8px;
   flex-wrap: wrap;
   margin: 8px var(--ct-ai-pad) 0;
-  padding: 6px 8px;
-  border: 1px solid var(--border-faint);
-  border-radius: 7px;
+  padding: var(--ct-hint-pad);
+  border: var(--ct-card-line);
+  border-radius: var(--ct-r-card);
   background: var(--bg-sunken);
 }
 .ct-ai-finding-bar-title {
@@ -3297,8 +3310,8 @@ body.ct-resizing * {
 .ct-card-props.is-in-panel {
   margin: 2px 0 8px;
   max-height: 260px;
-  border: 1px solid var(--border-faint);
-  border-radius: 8px;
+  border: var(--ct-card-line);
+  border-radius: var(--ct-r-card);
   background: var(--bg-sunken);
 }
 .ct-card-props.is-in-panel .ct-card-props-head {
@@ -3472,11 +3485,11 @@ body.ct-resizing * {
 /* 设定/人物改名后的全文替换结果。弹窗关掉就找不回来了，
    所以留一条常驻记录在对话流里：改了谁、改了几处、分布在哪些章。 */
 .ct-msg-changelog {
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--amber);
-  border-radius: 6px;
+  border: var(--ct-card-line);
+  border-left: 2px solid var(--amber);
+  border-radius: var(--ct-r-card);
   background: var(--amber-dim);
-  padding: 8px 10px;
+  padding: var(--ct-hint-pad);
   font-size: 12.5px;
   line-height: 1.7;
   color: var(--text-secondary);
@@ -3503,11 +3516,12 @@ body.ct-resizing * {
    左栏章节行的小圆点拨开后出现在右栏。明确标「系统提示」并可关闭：
    它不是一轮 AI 对话，不该混在会话历史里，也不占左栏面板。 */
 .ct-msg-system {
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--cinnabar);
-  border-radius: 6px;
+  border: var(--ct-card-line);
+  /* 与计划暂停面板同一套状态条：2px 左线，圆角与卡片一致。 */
+  border-left: 2px solid var(--cinnabar);
+  border-radius: var(--ct-r-card);
   background: var(--bg-sunken);
-  padding: 8px 10px;
+  padding: var(--ct-hint-pad);
   font-size: 12.5px;
   line-height: 1.7;
   color: var(--text-secondary);
@@ -3611,19 +3625,19 @@ body.ct-resizing * {
   white-space: pre-wrap;
   word-break: break-word;
   padding: 9px 12px;
-  border-radius: 10px;
+  border-radius: var(--ct-r-bubble);
   transition: background-color 0.2s ease;
 }
 .ct-msg-bubble.is-user {
   max-width: 92%;
   background: var(--accent-dim);
   color: var(--text-primary);
-  border-bottom-right-radius: 3px;
+  border-bottom-right-radius: 4px;
 }
 .ct-msg-bubble.is-ai {
   background: var(--bg-container);
-  border: 1px solid var(--border);
-  border-bottom-left-radius: 3px;
+  border: var(--ct-card-line);
+  border-bottom-left-radius: 4px;
   font-family: var(--font-serif);
 }
 .ct-msg-bubble.is-thinking {
@@ -3638,10 +3652,10 @@ body.ct-resizing * {
    选项与后果必须同时可见——只给选项不给后果，作者没法判断该选哪个。 */
 .ct-plan-pause {
   margin-bottom: 10px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
+  padding: var(--ct-card-pad);
+  border: var(--ct-card-line);
   border-left: 2px solid var(--accent);
-  border-radius: 8px;
+  border-radius: var(--ct-r-card);
   background: var(--bg-container);
 }
 .ct-plan-pause-head {
@@ -3837,8 +3851,8 @@ body.ct-resizing * {
 
 /* ---------- 结构化输出卡片 ---------- */
 .ct-action-card {
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  border: var(--ct-card-line);
+  border-radius: var(--ct-r-card);
   overflow: hidden;
   min-width: 0;
   background: var(--bg-container);
@@ -3878,7 +3892,7 @@ body.ct-resizing * {
   font-weight: 600;
 }
 .ct-action-body {
-  padding: 11px 13px;
+  padding: var(--ct-card-pad);
   font-size: 14px;
   line-height: 1.9;
   white-space: pre-wrap;
@@ -4623,8 +4637,16 @@ body.ct-resizing * {
 .ant-dropdown-menu,
 .ant-select-dropdown {
   background: var(--bg-elevated) !important;
-  border: 1px solid var(--border);
+  border: var(--ct-card-line);
   box-shadow: var(--shadow-float) !important;
+}
+
+/* 卡片与浮层共用一个圆角档（Drawer 贴边，不参与）。 */
+.ant-modal-content,
+.ant-popover-inner,
+.ant-dropdown-menu,
+.ant-select-dropdown {
+  border-radius: var(--ct-r-float) !important;
 }
 
 /* 长表单在短视口里不再把 footer 顶出屏幕：内容区自己滚，标题/按钮固定。 */
@@ -5058,8 +5080,8 @@ textarea.ant-input:-webkit-autofill {
 .ant-message-notice-content,
 .ant-notification-notice {
   background: var(--bg-elevated) !important;
-  border: 1px solid var(--border);
-  border-radius: var(--btn-r) !important;
+  border: var(--ct-card-line);
+  border-radius: var(--ct-r-float) !important;
   box-shadow: var(--shadow-float) !important;
   color: var(--text-primary) !important;
   font-family: var(--font-ui);
