@@ -5629,6 +5629,9 @@ textarea.ant-input:-webkit-autofill {
   top: 2px !important;
   inset-inline-start: 2px !important;
 }
+.ant-switch .ant-switch-handle::before {
+  background: var(--bg-elevated) !important;
+}
 .ant-switch.ant-switch-checked {
   background: var(--ct-switch-on) !important;
 }
@@ -5657,6 +5660,9 @@ textarea.ant-input:-webkit-autofill {
 .ant-checkbox-checked .ant-checkbox-inner {
   background: var(--ink-1);
   border-color: var(--ink-1);
+}
+.ant-checkbox-checked .ant-checkbox-inner::after {
+  border-color: var(--bg-container);
 }
 
 /* 实心单选按钮组：与 Segmented 同一形态，不再出现系统青蓝。 */
