@@ -4,7 +4,6 @@ import {
   Button,
   Card,
   message,
-  Space,
   Alert,
   Typography,
   Switch,
@@ -13,9 +12,8 @@ import {
   Descriptions,
   Modal,
   Select,
-  Radio,
+  Segmented,
   Spin,
-  Empty,
 } from 'antd';
 import {
   SaveOutlined,
@@ -29,6 +27,7 @@ import { useMemoryPref } from '../hooks/useMemoryPref';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import WorkInfoPanel from '../components/Sidebar/WorkInfoPanel';
 import ProgressPanel from '../components/Sidebar/ProgressPanel';
+import EmptyState from '../components/EmptyState';
 import useInspirationPromptPrefs from '../hooks/useInspirationPromptPrefs';
 import {
   DEFAULT_PREFS,
@@ -42,7 +41,7 @@ import {
   FILL_TARGET_LABELS,
 } from '../components/Editor/materialsReadinessView';
 
-const { Text, Paragraph } = Typography;
+const { Text } = Typography;
 const PROMPT_COUNT_OPTIONS = Array.from(
   { length: MAX_PREFS_COUNT - MIN_PREFS_COUNT + 1 },
   (_, index) => {
@@ -51,18 +50,64 @@ const PROMPT_COUNT_OPTIONS = Array.from(
   }
 );
 
-/** 设置项旁边的一句人话说明：一句解释 + 一个具体例子，不堆长段。 */
+/**
+ * 说明文字统一走一条层级：
+ * 说明是 12px 三级灰；「例：」之后换四级灰，比说明更轻。
+ * 文案原样保留，只做视觉分层，不改写意思。
+ */
+function splitExample(text) {
+  const index = text.indexOf('例：');
+  if (index < 0) return text;
+  return (
+    <>
+      {text.slice(0, index)}
+      <span className="ct-field-example">{text.slice(index)}</span>
+    </>
+  );
+}
+
+/** 一个设置项旁边的人话说明。 */
 function SettingHint({ children, style }) {
   return (
-    <div
-      style={{
-        fontSize: 12,
-        lineHeight: 1.6,
-        color: 'var(--text-tertiary)',
-        marginTop: 4,
-        ...style,
-      }}
-    >
+    <div className="ct-field-hint" style={style}>
+      {typeof children === 'string' ? splitExample(children) : children}
+    </div>
+  );
+}
+
+/** 标题 + 控件 + 说明，纵向三件套。 */
+function SettingField({ title, children, hint, style }) {
+  return (
+    <div className="ct-field" style={style}>
+      {title ? <div className="ct-field-title">{title}</div> : null}
+      {children}
+      {hint ? <SettingHint>{hint}</SettingHint> : null}
+    </div>
+  );
+}
+
+/** 开关行：开关在左、说明在下，全站同一种排法。 */
+function ToggleField({ checked, onChange, label, hint, ...rest }) {
+  return (
+    <div className="ct-field">
+      <div className="ct-field-head">
+        <Switch checked={checked} onChange={onChange} {...rest} />
+        <span className="ct-field-title">{label}</span>
+      </div>
+      {hint ? <SettingHint>{hint}</SettingHint> : null}
+    </div>
+  );
+}
+
+/** 列表行：标题 + 说/例 + 右侧控件，分隔线只出现在行与行之间。 */
+function SettingRow({ title, desc, meta, children }) {
+  return (
+    <div className="ct-list-row">
+      <div className="ct-list-main">
+        <div className="ct-list-title">{title}</div>
+        {desc ? <div className="ct-list-desc">{typeof desc === 'string' ? splitExample(desc) : desc}</div> : null}
+        {meta ? <div className="ct-list-meta">{meta}</div> : null}
+      </div>
       {children}
     </div>
   );
@@ -175,17 +220,17 @@ function WorkConfig({ initialWorkId }) {
 
   if (!works.length) {
     return (
-      <Empty
-        image={Empty.PRESENTED_IMAGE_SIMPLE}
-        description="还没有作品。先到作品列表新建一部，再回来配置它。"
+      <EmptyState
+        className="ct-empty-pad"
+        text="还没有作品。先到作品列表新建一部，再回来配置它。"
       />
     );
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-      <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-        <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>作品</span>
+    <div className="ct-stack-lg">
+      <div className="ct-toolbar">
+        <span className="ct-toolbar-label">作品</span>
         <Select
           value={workId || undefined}
           onChange={setWorkId}
@@ -193,7 +238,7 @@ function WorkConfig({ initialWorkId }) {
           placeholder="选择作品"
           options={works.map((w) => ({ value: w.id, label: w.title }))}
         />
-        <span className="ct-hint" style={{ margin: 0 }}>
+        <span className="ct-field-hint">
           作品信息与进度都是配置一次、偶尔回看的东西，所以放在设置里。
         </span>
       </div>
@@ -335,15 +380,15 @@ function QualityConfig({ initialWorkId }) {
   }
 
   if (!works.length) {
-    return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有作品" />;
+    return <EmptyState className="ct-empty-pad" text="还没有作品" />;
   }
 
   const ruleLabels = payload?.ruleLabels || {};
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-      <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-        <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>作品</span>
+    <div className="ct-stack-lg">
+      <div className="ct-toolbar">
+        <span className="ct-toolbar-label">作品</span>
         <Select
           value={workId || undefined}
           onChange={setWorkId}
@@ -351,7 +396,7 @@ function QualityConfig({ initialWorkId }) {
           placeholder="选择作品"
           options={works.map((w) => ({ value: w.id, label: w.title }))}
         />
-        <span className="ct-hint" style={{ margin: 0 }}>
+        <span className="ct-field-hint">
           这些设置只对选中的作品生效，换一部作品可以单独调整。
         </span>
       </div>
@@ -362,131 +407,81 @@ function QualityConfig({ initialWorkId }) {
             <Spin />
           </div>
         ) : (
-          <Space direction="vertical" size={20} style={{ width: '100%' }}>
-            <div>
-              <Space>
-                <Switch
-                  checked={config.enabled}
-                  onChange={(enabled) => update({ enabled })}
-                />
-                <Text>写完自动自审并修改</Text>
-              </Space>
-              <Paragraph
-                type="secondary"
-                style={{ fontSize: 12, marginTop: 6, marginBottom: 0 }}
-              >
-                AI 交稿前先按下面的标准检查，不合格就改。例：发现章末没留钩子，会补一个具体问题再交。
-              </Paragraph>
-            </div>
+          <div className="ct-stack-lg">
+            <ToggleField
+              checked={config.enabled}
+              onChange={(enabled) => update({ enabled })}
+              label="写完自动自审并修改"
+              hint="AI 交稿前先按下面的标准检查，不合格就改。例：发现章末没留钩子，会补一个具体问题再交。"
+            />
 
-            <div>
-              <div style={{ fontSize: 14, marginBottom: 8 }}>最多改几轮</div>
+            <SettingField
+              title="最多改几轮"
+              hint="给 AI 几次返工机会，轮次越多越慢。例：设 2 轮，第一次没改好会再试一次。"
+            >
               <Select
                 value={config.maxRounds}
                 onChange={(maxRounds) => update({ maxRounds })}
                 style={{ width: 120 }}
                 options={[1, 2, 3].map((n) => ({ value: n, label: `${n} 轮` }))}
               />
-              <SettingHint>
-                给 AI 几次返工机会，轮次越多越慢。例：设 2 轮，第一次没改好会再试一次。
-              </SettingHint>
-            </div>
+            </SettingField>
 
-            <div>
-              <div style={{ fontSize: 14, marginBottom: 8 }}>判定严格度</div>
-              <Radio.Group
+            <SettingField
+              title="判定严格度"
+              hint="越严越容易打回重写。例：宽松只看硬伤，严格连「情绪写得虚」也会要求改。"
+            >
+              <Segmented
+                className="is-md"
                 value={config.strictness}
-                onChange={(e) => update({ strictness: e.target.value })}
+                onChange={(strictness) => update({ strictness })}
                 options={QUALITY_STRICTNESS_OPTIONS}
-                optionType="button"
               />
-              <SettingHint>
-                越严越容易打回重写。例：宽松只看硬伤，严格连「情绪写得虚」也会要求改。
-              </SettingHint>
-            </div>
+            </SettingField>
 
-            <div>
-              <Space>
-                <Switch
-                  checked={Boolean(config.quantityDateMustFix)}
-                  onChange={(quantityDateMustFix) => update({ quantityDateMustFix })}
-                />
-                <Text>数量和日期对不上也必须改</Text>
-              </Space>
-              <Paragraph
-                type="secondary"
-                style={{ fontSize: 12, marginTop: 6, marginBottom: 0 }}
-              >
-                默认只提醒不改，避免 AI 把两个不相干的数字强行统一。例：前文「四十人」后文「四十七人」会先标出来，打开后才直接改。
-              </Paragraph>
-            </div>
+            <ToggleField
+              checked={Boolean(config.quantityDateMustFix)}
+              onChange={(quantityDateMustFix) => update({ quantityDateMustFix })}
+              label="数量和日期对不上也必须改"
+              hint="默认只提醒不改，避免 AI 把两个不相干的数字强行统一。例：前文「四十人」后文「四十七人」会先标出来，打开后才直接改。"
+            />
 
-            <div>
-              <div style={{ fontSize: 14, marginBottom: 8 }}>检查哪些问题</div>
-              <SettingHint style={{ marginTop: 0, marginBottom: 8 }}>
+            <div className="ct-field">
+              <div className="ct-section-label">检查哪些问题</div>
+              <SettingHint style={{ marginTop: 0, marginBottom: 4 }}>
                 关掉哪条，AI 就不再报哪类问题。例：关掉「章末留钩子」，章末平淡也不会再要求重写。
               </SettingHint>
-              <Space direction="vertical" size={12} style={{ width: '100%' }}>
+              <div className="ct-list">
                 {Object.keys(ruleLabels).map((id) => (
-                  <div
+                  <SettingRow
                     key={id}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'flex-start',
-                      justifyContent: 'space-between',
-                      gap: 16,
-                      paddingBottom: 10,
-                      borderBottom: '1px solid var(--border-faint)',
-                    }}
+                    title={ruleLabels[id]}
+                    desc={QUALITY_RULE_HINTS[id]}
                   >
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ fontSize: 13.5 }}>{ruleLabels[id]}</div>
-                      <div style={{ fontSize: 12, color: 'var(--text-tertiary)', marginTop: 2 }}>
-                        {QUALITY_RULE_HINTS[id]}
-                      </div>
-                    </div>
                     <Switch
                       checked={Boolean(config.rules?.[id])}
                       onChange={(checked) => updateRule(id, checked)}
                     />
-                  </div>
+                  </SettingRow>
                 ))}
-              </Space>
+              </div>
             </div>
 
-            <div>
-              <Space>
-                <Switch
-                  checked={config.allowEditUserText}
-                  onChange={(allowEditUserText) => update({ allowEditUserText })}
-                />
-                <Text>允许修改我自己写的段落</Text>
-              </Space>
-              <Paragraph
-                type="secondary"
-                style={{ fontSize: 12, marginTop: 6, marginBottom: 0 }}
-              >
-                打开后 AI 也能改你手写的部分。例：你手写的一段和设定冲突，也会被调整。
-              </Paragraph>
-            </div>
+            <ToggleField
+              checked={config.allowEditUserText}
+              onChange={(allowEditUserText) => update({ allowEditUserText })}
+              label="允许修改我自己写的段落"
+              hint="打开后 AI 也能改你手写的部分。例：你手写的一段和设定冲突，也会被调整。"
+            />
 
-            <div>
-              <Space>
-                <Switch
-                  checked={config.deliverOnFail}
-                  onChange={(deliverOnFail) => update({ deliverOnFail })}
-                />
-                <Text>改不到合格也照常交付</Text>
-              </Space>
-              <Paragraph
-                type="secondary"
-                style={{ fontSize: 12, marginTop: 6, marginBottom: 0 }}
-              >
-                打开后即使没改到满意，也先把正文给你。例：改了两轮仍不达标，仍会显示稿子而不是一直卡住。
-              </Paragraph>
-            </div>
+            <ToggleField
+              checked={config.deliverOnFail}
+              onChange={(deliverOnFail) => update({ deliverOnFail })}
+              label="改不到合格也照常交付"
+              hint="打开后即使没改到满意，也先把正文给你。例：改了两轮仍不达标，仍会显示稿子而不是一直卡住。"
+            />
 
-            <Space>
+            <div className="ct-toolbar">
               <Button
                 type="primary"
                 icon={<SaveOutlined />}
@@ -496,8 +491,8 @@ function QualityConfig({ initialWorkId }) {
               >
                 保存
               </Button>
-            </Space>
-          </Space>
+            </div>
+          </div>
         )}
       </Card>
 
@@ -568,74 +563,46 @@ function QualityTrendPanel({ workId }) {
 
   return (
     <Card size="small" title="质量趋势">
-      <Space direction="vertical" size={16} style={{ width: '100%' }}>
+      <div className="ct-stack">
         {trends.totalRuns > 0 ? (
           <>
-            <div style={{ display: 'flex', gap: 28, flexWrap: 'wrap' }}>
+            <div className="ct-metric-row">
               <div>
-                <div style={{ fontSize: 26, lineHeight: 1.2 }}>
-                  {trends.passRate}%
-                </div>
-                <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>
+                <div className="ct-metric-value">{trends.passRate}%</div>
+                <div className="ct-metric-label">
                   一次通过率（最近 {sample} 次；免报越多越容易通过）
                 </div>
               </div>
               <div>
-                <div style={{ fontSize: 26, lineHeight: 1.2 }}>{trends.totalRuns}</div>
-                <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>累计自审次数</div>
+                <div className="ct-metric-value">{trends.totalRuns}</div>
+                <div className="ct-metric-label">累计自审次数</div>
               </div>
               <div>
-                <div style={{ fontSize: 26, lineHeight: 1.2 }}>
-                  {trends.feedback?.useful || 0}
-                </div>
-                <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>
-                  你标记「说得对」的意见
-                </div>
+                <div className="ct-metric-value">{trends.feedback?.useful || 0}</div>
+                <div className="ct-metric-label">你标记「说得对」的意见</div>
               </div>
             </div>
 
             {trends.topRules?.length ? (
               <div>
-                <div style={{ fontSize: 13.5, marginBottom: 8 }}>最常卡住的问题</div>
+                <div className="ct-section-label">最常卡住的问题</div>
                 {trends.topRules.map((rule) => (
-                  <div
-                    key={rule.ruleId}
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      gap: 12,
-                      padding: '5px 0',
-                      fontSize: 12.5,
-                      borderBottom: '1px solid var(--border-faint)',
-                    }}
-                  >
+                  <div key={rule.ruleId} className="ct-data-row">
                     <span>{rule.ruleName}</span>
-                    <span style={{ color: 'var(--text-tertiary)', whiteSpace: 'nowrap' }}>
+                    <span className="ct-data-meta">
                       {rule.count} 处 · 涉及 {rule.chapterCount} 章
                     </span>
                   </div>
                 ))}
               </div>
             ) : (
-              <Paragraph type="secondary" style={{ fontSize: 12, margin: 0 }}>
-                最近没有反复卡住的未解决问题。
-              </Paragraph>
+              <div className="ct-field-hint">最近没有反复卡住的未解决问题。</div>
             )}
 
             <div>
-              <div style={{ fontSize: 13.5, marginBottom: 8 }}>最近各章</div>
+              <div className="ct-section-label">最近各章</div>
               {recent.slice(-10).reverse().map((run) => (
-                <div
-                  key={run.id}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 10,
-                    padding: '5px 0',
-                    fontSize: 12.5,
-                    borderBottom: '1px solid var(--border-faint)',
-                  }}
-                >
+                <div key={run.id} className="ct-data-row">
                   <span
                     style={{
                       color: run.passed ? 'var(--bamboo)' : 'var(--cinnabar)',
@@ -644,10 +611,12 @@ function QualityTrendPanel({ workId }) {
                   >
                     {run.passed ? '通过' : '未过'}
                   </span>
-                  <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  <span
+                    style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}
+                  >
                     第 {run.chapterSeq || '?'} 章{run.chapterTitle ? `《${run.chapterTitle}》` : ''}
                   </span>
-                  <span style={{ color: 'var(--text-tertiary)', whiteSpace: 'nowrap' }}>
+                  <span className="ct-data-meta">
                     {run.unresolved ? `${run.unresolved} 处未解决` : '无未解决'}
                     {run.fixed ? ` · 已改 ${run.fixed}` : ''}
                   </span>
@@ -656,27 +625,16 @@ function QualityTrendPanel({ workId }) {
             </div>
           </>
         ) : (
-          <Paragraph type="secondary" style={{ fontSize: 12.5, margin: 0 }}>
-            {trends.note}
-          </Paragraph>
+          <div className="ct-field-hint">{trends.note}</div>
         )}
 
         <div>
-          <div style={{ fontSize: 13.5, marginBottom: 6 }}>不再报告的问题</div>
+          <div className="ct-section-label">不再报告的问题</div>
           {mutedRules.length || mutedFindingItems.length ? (
-            <Space direction="vertical" size={8} style={{ width: '100%' }}>
+            <div className="ct-list">
               {mutedRules.map((rule) => (
-                <div
-                  key={rule.id}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 12,
-                    fontSize: 12.5,
-                  }}
-                >
-                  <span>{rule.ruleName}：这一类暂时都不报</span>
+                <div key={rule.id} className="ct-list-row">
+                  <span className="ct-list-title">{rule.ruleName}：这一类暂时都不报</span>
                   <Button
                     size="small"
                     type="link"
@@ -688,17 +646,8 @@ function QualityTrendPanel({ workId }) {
                 </div>
               ))}
               {mutedFindingItems.map((item) => (
-                <div
-                  key={item.id}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 12,
-                    fontSize: 12.5,
-                  }}
-                >
-                  <span style={{ minWidth: 0 }}>
+                <div key={item.id} className="ct-list-row">
+                  <span className="ct-list-title" style={{ minWidth: 0 }}>
                     {item.ruleName}
                     {item.evidence ? `：“${String(item.evidence).slice(0, 40)}”` : '：这一条'}
                   </span>
@@ -713,15 +662,15 @@ function QualityTrendPanel({ workId }) {
                   </Button>
                 </div>
               ))}
-            </Space>
+            </div>
           ) : (
-            <Paragraph type="secondary" style={{ fontSize: 12, margin: 0 }}>
+            <div className="ct-field-hint">
               还没有免报的问题。在自检意见下点「别再报」，可以只免报一条，也可以整类免报；
               随时可以在这里恢复。
-            </Paragraph>
+            </div>
           )}
         </div>
-      </Space>
+      </div>
     </Card>
   );
 }
@@ -829,16 +778,16 @@ function WritingConfig({ initialWorkId }) {
   }
 
   if (!works.length) {
-    return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有作品" />;
+    return <EmptyState className="ct-empty-pad" text="还没有作品" />;
   }
 
   const specs = payload?.fieldSpecs || [];
   const conflicts = payload?.styleConflicts || [];
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-      <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-        <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>作品</span>
+    <div className="ct-stack-lg">
+      <div className="ct-toolbar">
+        <span className="ct-toolbar-label">作品</span>
         <Select
           value={workId || undefined}
           onChange={setWorkId}
@@ -846,7 +795,7 @@ function WritingConfig({ initialWorkId }) {
           placeholder="选择作品"
           options={works.map((w) => ({ value: w.id, label: w.title }))}
         />
-        <span className="ct-hint" style={{ margin: 0 }}>
+        <span className="ct-field-hint">
           只影响选中的作品。改过之后，下一次写新章节按这套标准分派篇幅、检查正文。
         </span>
       </div>
@@ -857,17 +806,17 @@ function WritingConfig({ initialWorkId }) {
           showIcon
           message="写法标准与你的文风卡有冲突"
           description={
-            <Space direction="vertical" size={4}>
+            <div className="ct-stack" style={{ gap: 4 }}>
               {conflicts.map((row) => (
                 <div key={row.field}>{row.message}</div>
               ))}
-            </Space>
+            </div>
           }
         />
       ) : null}
 
       <Card size="small" title="写法标准">
-        <SettingHint style={{ marginTop: 0, marginBottom: 12 }}>
+        <SettingHint style={{ marginBottom: 12 }}>
           调的是「一章里怎么写」的比例，不是内容对错。例：把对白比例调高，下一章人物对话会更多。
         </SettingHint>
         {loadingConfig || !config ? (
@@ -875,25 +824,17 @@ function WritingConfig({ initialWorkId }) {
             <Spin />
           </div>
         ) : (
-          <Space direction="vertical" size={20} style={{ width: '100%' }}>
+          <div className="ct-stack-lg">
             {specs
               .filter((spec) => spec.group === 'general')
               .map((spec) => (
-                <div key={spec.id}>
-                  <Space>
-                    <Switch
-                      checked={Boolean(config[spec.id])}
-                      onChange={(checked) => update(spec.id, checked)}
-                    />
-                    <Text>{spec.label}</Text>
-                  </Space>
-                  <Paragraph
-                    type="secondary"
-                    style={{ fontSize: 12, marginTop: 6, marginBottom: 0 }}
-                  >
-                    {spec.hint}
-                  </Paragraph>
-                </div>
+                <ToggleField
+                  key={spec.id}
+                  checked={Boolean(config[spec.id])}
+                  onChange={(checked) => update(spec.id, checked)}
+                  label={spec.label}
+                  hint={spec.hint}
+                />
               ))}
 
             {WRITING_GROUPS.map((group) => {
@@ -901,35 +842,10 @@ function WritingConfig({ initialWorkId }) {
               if (!rows.length) return null;
               return (
                 <div key={group.id}>
-                  <div style={{ fontSize: 14, fontWeight: 500, marginBottom: 10 }}>
-                    {group.title}
-                  </div>
-                  <Space direction="vertical" size={14} style={{ width: '100%' }}>
+                  <div className="ct-section-label">{group.title}</div>
+                  <div className="ct-list">
                     {rows.map((spec) => (
-                      <div
-                        key={spec.id}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'flex-start',
-                          justifyContent: 'space-between',
-                          gap: 16,
-                          paddingBottom: 10,
-                          borderBottom: '1px solid var(--border-faint)',
-                        }}
-                      >
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ fontSize: 13.5 }}>{spec.label}</div>
-                          <div
-                            style={{
-                              fontSize: 12,
-                              color: 'var(--text-tertiary)',
-                              marginTop: 2,
-                              maxWidth: 520,
-                            }}
-                          >
-                            {spec.hint}
-                          </div>
-                        </div>
+                      <SettingRow key={spec.id} title={spec.label} desc={spec.hint}>
                         <InputNumber
                           value={config[spec.id]}
                           min={spec.min}
@@ -943,14 +859,14 @@ function WritingConfig({ initialWorkId }) {
                           addonAfter={spec.unit || undefined}
                           style={{ width: 150, flex: '0 0 auto' }}
                         />
-                      </div>
+                      </SettingRow>
                     ))}
-                  </Space>
+                  </div>
                 </div>
               );
             })}
 
-            <Space>
+            <div className="ct-toolbar">
               <Button
                 type="primary"
                 icon={<SaveOutlined />}
@@ -963,8 +879,8 @@ function WritingConfig({ initialWorkId }) {
               <Button icon={<UndoOutlined />} onClick={restoreDefaults} disabled={!isDirty}>
                 恢复默认
               </Button>
-            </Space>
-          </Space>
+            </div>
+          </div>
         )}
       </Card>
     </div>
@@ -978,6 +894,7 @@ function WritingConfig({ initialWorkId }) {
  * 模型名、维度这些是部署期的事，不摆给作者看。
  */
 function MemoryConfig() {
+  const isMobile = useIsMobile();
   const [enabled, setEnabled] = useMemoryPref();
   const [status, setStatus] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -1017,97 +934,83 @@ function MemoryConfig() {
 
   return (
     <Card size="small" title="长期记忆">
-      <Paragraph type="secondary" style={{ fontSize: 13 }}>
-        长期记忆会自动从你的章节、人物卡、设定卡和往期对话里翻出与当前写作相关的内容，
-        一起交给 AI。它记的是「这部作品自己的历史」，素材库不在其中。
-      </Paragraph>
+      <div className="ct-stack">
+        <SettingHint>
+          长期记忆会自动从你的章节、人物卡、设定卡和往期对话里翻出与当前写作相关的内容，
+          一起交给 AI。它记的是「这部作品自己的历史」，素材库不在其中。
+        </SettingHint>
 
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          padding: '10px 0',
-          borderTop: '1px solid var(--border-faint)',
-          borderBottom: '1px solid var(--border-faint)',
-          marginBottom: 16,
-        }}
-      >
-        <div>
-          <div style={{ fontSize: 14 }}>在对话中使用长期记忆</div>
-          <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>
-            关掉后 AI 不再自动回忆前情。例：上一章主角丢了钥匙，这一章它会记得进不了门。
-          </div>
+        <ToggleField
+          checked={enabled}
+          onChange={setEnabled}
+          label="在对话中使用长期记忆"
+          hint="关掉后 AI 不再自动回忆前情。例：上一章主角丢了钥匙，这一章它会记得进不了门。"
+        />
+
+        {status && !status.enabled && (
+          <Alert
+            type="warning"
+            showIcon
+            message="记忆服务当前处于关闭状态"
+            description="需要部署方在服务端启用后才能使用。"
+          />
+        )}
+
+        {status && !running && status.enabled && (
+          <Alert
+            type="warning"
+            showIcon
+            message="记忆服务没有运行"
+            description="AI 会照常工作，只是不会自动回忆前情。"
+          />
+        )}
+
+        {status && !status.indexConsistent && (
+          <Alert
+            type="error"
+            showIcon
+            message="索引与当前记忆服务不一致"
+            description={`${status.consistencyReason}。请点下面的「重建索引」。`}
+          />
+        )}
+
+        <Descriptions size="small" column={isMobile ? 1 : 2} bordered>
+          <Descriptions.Item label="服务状态">
+            {status ? (
+              <Text type={running ? 'success' : 'danger'}>
+                {running ? '运行中' : '未运行'}
+              </Text>
+            ) : (
+              '—'
+            )}
+          </Descriptions.Item>
+          <Descriptions.Item label="记忆来源数">{stats.works ?? 0} 部作品</Descriptions.Item>
+          <Descriptions.Item label="已建索引">
+            {stats.indexed ?? 0} 块
+          </Descriptions.Item>
+          <Descriptions.Item label="待处理">
+            {stats.pending ?? 0} 块
+          </Descriptions.Item>
+          <Descriptions.Item label="失败">
+            <Text type={stats.failed ? 'danger' : undefined}>{stats.failed ?? 0} 块</Text>
+          </Descriptions.Item>
+          <Descriptions.Item label="合计">{stats.total ?? 0} 块</Descriptions.Item>
+        </Descriptions>
+
+        <div className="ct-toolbar">
+          <Button icon={<ReloadOutlined />} onClick={load} loading={loading}>
+            刷新状态
+          </Button>
+          <Button type="primary" onClick={rebuild} loading={rebuilding} disabled={!running}>
+            重建索引
+          </Button>
         </div>
-        <Switch checked={enabled} onChange={setEnabled} />
+
+        <SettingHint>
+          重建只动索引，不改你的稿子。例：换过记忆服务后旧索引对不上，重建一次即可。
+          章节、人物、设定改动后会自动增量更新，一般不需要手动重建。
+        </SettingHint>
       </div>
-
-      {status && !status.enabled && (
-        <Alert
-          type="warning"
-          showIcon
-          style={{ marginBottom: 16 }}
-          message="记忆服务当前处于关闭状态"
-          description="需要部署方在服务端启用后才能使用。"
-        />
-      )}
-
-      {status && !running && status.enabled && (
-        <Alert
-          type="warning"
-          showIcon
-          style={{ marginBottom: 16 }}
-          message="记忆服务没有运行"
-          description="AI 会照常工作，只是不会自动回忆前情。"
-        />
-      )}
-
-      {status && !status.indexConsistent && (
-        <Alert
-          type="error"
-          showIcon
-          style={{ marginBottom: 16 }}
-          message="索引与当前记忆服务不一致"
-          description={`${status.consistencyReason}。请点下面的「重建索引」。`}
-        />
-      )}
-
-      <Descriptions size="small" column={2} bordered style={{ marginBottom: 16 }}>
-        <Descriptions.Item label="服务状态">
-          {status ? (
-            <Text type={running ? 'success' : 'danger'}>
-              {running ? '运行中' : '未运行'}
-            </Text>
-          ) : (
-            '—'
-          )}
-        </Descriptions.Item>
-        <Descriptions.Item label="记忆来源数">{stats.works ?? 0} 部作品</Descriptions.Item>
-        <Descriptions.Item label="已建索引">
-          {stats.indexed ?? 0} 块
-        </Descriptions.Item>
-        <Descriptions.Item label="待处理">
-          {stats.pending ?? 0} 块
-        </Descriptions.Item>
-        <Descriptions.Item label="失败">
-          <Text type={stats.failed ? 'danger' : undefined}>{stats.failed ?? 0} 块</Text>
-        </Descriptions.Item>
-        <Descriptions.Item label="合计">{stats.total ?? 0} 块</Descriptions.Item>
-      </Descriptions>
-
-      <Space wrap>
-        <Button icon={<ReloadOutlined />} onClick={load} loading={loading}>
-          刷新状态
-        </Button>
-        <Button type="primary" onClick={rebuild} loading={rebuilding} disabled={!running}>
-          重建索引
-        </Button>
-      </Space>
-
-      <Paragraph type="secondary" style={{ fontSize: 12, marginTop: 12 }}>
-        重建只动索引，不改你的稿子。例：换过记忆服务后旧索引对不上，重建一次即可。
-        章节、人物、设定改动后会自动增量更新，一般不需要手动重建。
-      </Paragraph>
     </Card>
   );
 }
@@ -1120,6 +1023,7 @@ function MemoryConfig() {
  * 开启前必须确认一次，撤回时服务端会清空内容。
  */
 function AnchorConfig() {
+  const isMobile = useIsMobile();
   const [status, setStatus] = useState(null);
   const [busy, setBusy] = useState(false);
 
@@ -1179,68 +1083,58 @@ function AnchorConfig() {
 
   return (
     <Card size="small" title="范文编排锚点">
-      <Paragraph type="secondary" style={{ fontSize: 13 }}>
-        从基线范文里按节拍挑出的编排示范。它示范「怎么编排」——目标如何受阻、
-        变量怎么变、章末怎么留钩子——不是给模型抄的句子。默认关闭。
-      </Paragraph>
-      <SettingHint style={{ marginTop: 0, marginBottom: 12 }}>
-        例：范文用「先给目标、再设阻碍」的编排，AI 会照着骨架写，但不抄原句。
-      </SettingHint>
+      <div className="ct-stack">
+        <SettingHint>
+          从基线范文里按节拍挑出的编排示范。它示范「怎么编排」——目标如何受阻、
+          变量怎么变、章末怎么留钩子——不是给模型抄的句子。默认关闭。
+        </SettingHint>
+        <SettingHint>
+          例：范文用「先给目标、再设阻碍」的编排，AI 会照着骨架写，但不抄原句。
+        </SettingHint>
 
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          padding: '10px 0',
-          borderTop: '1px solid var(--border-faint)',
-          borderBottom: '1px solid var(--border-faint)',
-          marginBottom: 16,
-        }}
-      >
-        <div>
-          <div style={{ fontSize: 14 }}>注入范文锚点</div>
-          <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>
-            开启需要确认一次；撤回后锚点内容会被清空，不能静默残留。
-          </div>
-        </div>
-        <Switch checked={Boolean(status?.enabled)} loading={busy} onChange={onToggle} />
+        <ToggleField
+          checked={Boolean(status?.enabled)}
+          loading={busy}
+          onChange={onToggle}
+          label="注入范文锚点"
+          hint="开启需要确认一次；撤回后锚点内容会被清空，不能静默残留。"
+        />
+
+        {status?.enabled ? (
+          <Descriptions size="small" column={isMobile ? 1 : 2} bordered>
+            <Descriptions.Item label="来源">
+              {status.source?.file || '—'}
+            </Descriptions.Item>
+            <Descriptions.Item label="范文篇幅">
+              {status.source
+                ? `${status.source.paragraphs} 段 / ${status.source.chars} 字 / ${status.source.beats} 拍`
+                : '—'}
+            </Descriptions.Item>
+            <Descriptions.Item label="锚点字数">
+              {status.chars} / {status.maxChars}
+            </Descriptions.Item>
+            <Descriptions.Item label="确认时间">
+              {status.confirmedAt
+                ? new Date(status.confirmedAt).toLocaleString('zh-CN')
+                : '—'}
+            </Descriptions.Item>
+          </Descriptions>
+        ) : status?.withdrawnAt ? (
+          <Alert
+            type="info"
+            showIcon
+            message={`上次撤回：${new Date(status.withdrawnAt).toLocaleString('zh-CN')}`}
+            description="锚点内容已清空，当前不会注入写手。"
+          />
+        ) : (
+          <Alert
+            type="warning"
+            showIcon
+            message="尚未启用"
+            description="默认不注入。开启并确认后才会把锚点交给写手。"
+          />
+        )}
       </div>
-
-      {status?.enabled ? (
-        <Descriptions size="small" column={2} bordered>
-          <Descriptions.Item label="来源">
-            {status.source?.file || '—'}
-          </Descriptions.Item>
-          <Descriptions.Item label="范文篇幅">
-            {status.source
-              ? `${status.source.paragraphs} 段 / ${status.source.chars} 字 / ${status.source.beats} 拍`
-              : '—'}
-          </Descriptions.Item>
-          <Descriptions.Item label="锚点字数">
-            {status.chars} / {status.maxChars}
-          </Descriptions.Item>
-          <Descriptions.Item label="确认时间">
-            {status.confirmedAt
-              ? new Date(status.confirmedAt).toLocaleString('zh-CN')
-              : '—'}
-          </Descriptions.Item>
-        </Descriptions>
-      ) : status?.withdrawnAt ? (
-        <Alert
-          type="info"
-          showIcon
-          message={`上次撤回：${new Date(status.withdrawnAt).toLocaleString('zh-CN')}`}
-          description="锚点内容已清空，当前不会注入写手。"
-        />
-      ) : (
-        <Alert
-          type="warning"
-          showIcon
-          message="尚未启用"
-          description="默认不注入。开启并确认后才会把锚点交给写手。"
-        />
-      )}
     </Card>
   );
 }
@@ -1311,24 +1205,20 @@ function InspirationPromptConfig() {
 
   return (
     <Card size="small">
-      <Space direction="vertical" size={16} style={{ width: '100%' }}>
-        <div>
-          <Paragraph type="secondary" style={{ fontSize: 13, marginBottom: 10 }}>
-            写作页「灵感」面板顶部的方向提示。关掉后只保留原来的灵感列表与脑图。
-            例：写到卡住时，面板会按你勾选的方向给几条具体点子。
-          </Paragraph>
-          <Space>
-            <Switch
-              checked={draft.enabled}
-              onChange={(enabled) => setDraft((prev) => ({ ...prev, enabled }))}
-            />
-            <Text>在灵感面板显示方向提示</Text>
-          </Space>
-        </div>
+      <div className="ct-stack">
+        <SettingHint>
+          写作页「灵感」面板顶部的方向提示。关掉后只保留原来的灵感列表与脑图。
+          例：写到卡住时，面板会按你勾选的方向给几条具体点子。
+        </SettingHint>
+        <ToggleField
+          checked={draft.enabled}
+          onChange={(enabled) => setDraft((prev) => ({ ...prev, enabled }))}
+          label="在灵感面板显示方向提示"
+        />
 
-        <div>
-          <Text strong>启用维度</Text>
-          <SettingHint style={{ marginTop: 4 }}>
+        <div className="ct-field">
+          <div className="ct-field-title">启用维度</div>
+          <SettingHint>
             勾哪个维度，灵感就往哪个方向想。例：勾「人物动机」，会给「他为什么这么做」的点子。
           </SettingHint>
           {loading ? (
@@ -1336,65 +1226,47 @@ function InspirationPromptConfig() {
               <Spin />
             </div>
           ) : (
-            <div style={{ marginTop: 8 }}>
-              <Checkbox.Group
-                value={checked}
-                onChange={toggleDimensions}
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))',
-                  gap: 10,
-                }}
-              >
-                {options.map((dimension) => (
-                  <Checkbox key={dimension.key} value={dimension.key}>
-                    <span>{dimension.label}</span>
-                    <span
-                      style={{
-                        display: 'block',
-                        color: 'var(--text-tertiary)',
-                        fontSize: 12,
-                        lineHeight: 1.5,
-                      }}
-                    >
-                      {dimension.description}
-                    </span>
-                  </Checkbox>
-                ))}
-              </Checkbox.Group>
-            </div>
+            <Checkbox.Group
+              value={checked}
+              onChange={toggleDimensions}
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))',
+                gap: 'var(--ct-space-2)',
+              }}
+            >
+              {options.map((dimension) => (
+                <Checkbox key={dimension.key} value={dimension.key}>
+                  <span>{dimension.label}</span>
+                  <span className="ct-list-desc" style={{ display: 'block' }}>
+                    {dimension.description}
+                  </span>
+                </Checkbox>
+              ))}
+            </Checkbox.Group>
           )}
         </div>
 
-        <div>
-          <Text strong>每次最多给几条</Text>
-          <div style={{ marginTop: 8 }}>
-            <Select
-              value={draft.count}
-              onChange={(count) => setDraft((prev) => ({ ...prev, count }))}
-              style={{ width: 120 }}
-              options={PROMPT_COUNT_OPTIONS}
-            />
-          </div>
-          <Paragraph type="secondary" style={{ fontSize: 12, marginTop: 8, marginBottom: 0 }}>
-            是所有维度合计，宁可少而准。例：设 5 条，就是所有维度加起来最多 5 条。
-          </Paragraph>
-        </div>
+        <SettingField
+          title="每次最多给几条"
+          hint="是所有维度合计，宁可少而准。例：设 5 条，就是所有维度加起来最多 5 条。"
+        >
+          <Select
+            value={draft.count}
+            onChange={(count) => setDraft((prev) => ({ ...prev, count }))}
+            style={{ width: 120 }}
+            options={PROMPT_COUNT_OPTIONS}
+          />
+        </SettingField>
 
-        <div>
-          <Space>
-            <Switch
-              checked={draft.auto}
-              onChange={(auto) => setDraft((prev) => ({ ...prev, auto }))}
-            />
-            <Text>打开灵感面板时自动生成一组</Text>
-          </Space>
-          <SettingHint>
-            例：打开面板就自动生成，不用再点一次「换一批」。
-          </SettingHint>
-        </div>
+        <ToggleField
+          checked={draft.auto}
+          onChange={(auto) => setDraft((prev) => ({ ...prev, auto }))}
+          label="打开灵感面板时自动生成一组"
+          hint="例：打开面板就自动生成，不用再点一次「换一批」。"
+        />
 
-        <Space>
+        <div className="ct-toolbar">
           <Button
             type="primary"
             icon={<SaveOutlined />}
@@ -1406,8 +1278,8 @@ function InspirationPromptConfig() {
           <Button icon={<UndoOutlined />} onClick={onReset}>
             恢复默认
           </Button>
-        </Space>
-      </Space>
+        </div>
+      </div>
     </Card>
   );
 }
@@ -1457,54 +1329,56 @@ function BackupConfig() {
 
   return (
     <Card size="small" title="备份">
-      <Alert
-        type="info"
-        showIcon
-        style={{ marginBottom: 16 }}
-        message="服务器每天凌晨 3 点自动备份一次，保留最近 7 份。"
-        description="备份包含全部稿件、素材库、人物卡与设定。也可以现在手动生成一份，或直接下载完整备份到本地。例：改完一大章后点「立即备份」，多一份可回退的副本。"
-      />
+      <div className="ct-stack">
+        <Alert
+          type="info"
+          showIcon
+          message="服务器每天凌晨 3 点自动备份一次，保留最近 7 份。"
+          description="备份包含全部稿件、素材库、人物卡与设定。也可以现在手动生成一份，或直接下载完整备份到本地。例：改完一大章后点「立即备份」，多一份可回退的副本。"
+        />
 
-      <Space wrap style={{ marginBottom: 16 }}>
-        <Button type="primary" loading={busy} onClick={createNow}>
-          立即备份
-        </Button>
-        <Button href="/api/export/backup">下载完整备份</Button>
-        <Button onClick={load}>刷新列表</Button>
-      </Space>
-
-      {backups.length === 0 ? (
-        <Paragraph type="secondary" style={{ fontSize: 13 }}>
-          还没有定时备份。点「立即备份」会马上生成一份。
-        </Paragraph>
-      ) : (
-        <div style={{ fontSize: 13 }}>
-          {backups.map((b) => (
-            <div
-              key={b.name}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                flexWrap: 'wrap',
-                gap: 8,
-                padding: '5px 0',
-                borderBottom: '1px solid var(--border-faint)',
-              }}
-            >
-              <Text style={{ flex: 1, minWidth: 0, wordBreak: 'break-all' }}>{b.name}</Text>
-              <Text type="secondary" style={{ fontSize: 12 }}>
-                {formatSize(b.size)}
-              </Text>
-              <Text
-                type="secondary"
-                style={{ fontSize: 12, width: isMobile ? '100%' : 160, textAlign: 'right' }}
-              >
-                {new Date(b.mtime).toLocaleString('zh-CN')}
-              </Text>
-            </div>
-          ))}
+        <div className="ct-toolbar">
+          <Button type="primary" loading={busy} onClick={createNow}>
+            立即备份
+          </Button>
+          <Button href="/api/export/backup">下载完整备份</Button>
+          <Button onClick={load}>刷新列表</Button>
         </div>
-      )}
+
+        {backups.length === 0 ? (
+          <SettingHint>还没有定时备份。点「立即备份」会马上生成一份。</SettingHint>
+        ) : (
+          <div className="ct-list">
+            {backups.map((b) => (
+              <div
+                key={b.name}
+                className="ct-list-row"
+                style={{ alignItems: 'center', flexWrap: 'wrap', gap: 'var(--ct-space-2)' }}
+              >
+                <span
+                  className="ct-list-title"
+                  style={{ flex: '1 1 180px', minWidth: 0, wordBreak: 'break-all' }}
+                >
+                  {b.name}
+                </span>
+                <span className="ct-list-desc" style={{ marginTop: 0 }}>
+                  {formatSize(b.size)}
+                </span>
+                <span
+                  className="ct-list-meta"
+                  style={{
+                    marginTop: 0,
+                    width: isMobile ? '100%' : 160,
+                    textAlign: isMobile ? 'left' : 'right',
+                  }}
+                >
+                  {new Date(b.mtime).toLocaleString('zh-CN')}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </Card>
   );
 }
@@ -1663,13 +1537,13 @@ function MaterialsPrep({ initialWorkId, initialChapterId }) {
   }
 
   if (!works.length) {
-    return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有作品" />;
+    return <EmptyState className="ct-empty-pad" text="还没有作品" />;
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-        <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>作品</span>
+    <div className="ct-stack">
+      <div className="ct-toolbar">
+        <span className="ct-toolbar-label">作品</span>
         <Select
           value={workId || undefined}
           onChange={setWorkId}
@@ -1677,7 +1551,7 @@ function MaterialsPrep({ initialWorkId, initialChapterId }) {
           placeholder="选择作品"
           options={works.map((w) => ({ value: w.id, label: w.title }))}
         />
-        <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>章节</span>
+        <span className="ct-toolbar-label">章节</span>
         <Select
           value={chapterId || undefined}
           onChange={setChapterId}
@@ -1687,17 +1561,17 @@ function MaterialsPrep({ initialWorkId, initialChapterId }) {
         />
       </div>
 
-      <Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 0 }}>
+      <SettingHint>
         体检只读库：不调用模型，也不会改动任何内容。写作页章节头只显示一行徽标，明细在这里。
         例：发现「主角动机」为空，会提醒你先补，而不是让 AI 自由发挥。
         补齐时 agent 先从作品现有材料里整理；「设定事实」这类要外部资料才能确认的，会联网查证，
         查到的才标出处，而且要你确认后才进写作检索。查不到就标「待补」，不会凭记忆编出处；
         整理出来的条目随时可撤。缺口如果就是你卡片上的空字段，agent 只提回填建议，
         你确认后才写进去。
-      </Paragraph>
+      </SettingHint>
 
       {!chapterId ? (
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="这部作品还没有章节" />
+        <EmptyState className="ct-empty-pad" text="这部作品还没有章节" />
       ) : loading && !report ? (
         <div className="ct-loading">
           <Spin />
@@ -1717,7 +1591,7 @@ function MaterialsPrep({ initialWorkId, initialChapterId }) {
             }
           />
 
-          <Space>
+          <div className="ct-toolbar">
             <Button
               type="primary"
               loading={preparing}
@@ -1726,10 +1600,10 @@ function MaterialsPrep({ initialWorkId, initialChapterId }) {
             >
               让 agent 去补（{view.agentCount} 项）
             </Button>
-            <Text type="secondary" style={{ fontSize: 12 }}>
+            <span className="ct-field-hint">
               补完可以在素材库里逐条看、逐条撤；有出处的条目要你确认后才生效。
-            </Text>
-          </Space>
+            </span>
+          </div>
 
           {receipt ? (
             <Alert
@@ -1737,7 +1611,7 @@ function MaterialsPrep({ initialWorkId, initialChapterId }) {
               showIcon
               message={receipt.title}
               description={
-                <div style={{ fontSize: 12 }}>
+                <div className="ct-field-hint">
                   {receipt.lines.map((line, index) => (
                     <div key={index} style={{ marginTop: 2 }}>
                       {line}
@@ -1773,91 +1647,91 @@ function MaterialsPrep({ initialWorkId, initialChapterId }) {
                 </Button>
               }
             >
-              <Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 8 }}>
+              <SettingHint>
                 agent 建议往你卡片上的空字段里填内容。确认前一个字都不会写进去；只填空字段，
                 你自己写过的内容不会被覆盖。
-              </Paragraph>
-              {pendingFills.map((item) => (
-                <div
-                  key={item.id}
-                  style={{ padding: '8px 0', borderTop: '1px solid var(--border-faint)' }}
-                >
-                  <div style={{ fontSize: 13 }}>
-                    {FILL_TARGET_LABELS[item.targetKind] || '卡片'}「{item.title}」
-                    {item.field ? `的${FILL_FIELD_LABELS[item.field] || item.field}` : '（新建）'}
+              </SettingHint>
+              <div className="ct-list">
+                {pendingFills.map((item) => (
+                  <div
+                    key={item.id}
+                    className="ct-list-row"
+                    style={{ flexDirection: 'column', alignItems: 'stretch', gap: 4 }}
+                  >
+                    <div className="ct-list-title">
+                      {FILL_TARGET_LABELS[item.targetKind] || '卡片'}「{item.title}」
+                      {item.field ? `的${FILL_FIELD_LABELS[item.field] || item.field}` : '（新建）'}
+                    </div>
+                    <div className="ct-list-desc" style={{ whiteSpace: 'pre-wrap' }}>
+                      {item.value}
+                    </div>
+                    <div className="ct-list-meta">
+                      {item.confidence === 'sourced'
+                        ? `有出处：${item.provenance}${item.sourceUrl ? `（${item.sourceUrl}）` : ''}`
+                        : '从作品材料推断，没有外部出处'}
+                    </div>
+                    <div className="ct-toolbar" style={{ marginTop: 4, gap: 8 }}>
+                      <Button
+                        size="small"
+                        loading={fillBusy === 'confirm'}
+                        onClick={() => runFillAction('confirm', [item.id])}
+                      >
+                        确认写进去
+                      </Button>
+                      <Button
+                        size="small"
+                        type="text"
+                        loading={fillBusy === 'dismiss'}
+                        onClick={() => runFillAction('dismiss', [item.id])}
+                      >
+                        丢弃
+                      </Button>
+                    </div>
                   </div>
-                  <div style={{ fontSize: 12.5, marginTop: 4, whiteSpace: 'pre-wrap' }}>
-                    {item.value}
-                  </div>
-                  <div style={{ fontSize: 11.5, marginTop: 4, color: 'var(--text-tertiary)' }}>
-                    {item.confidence === 'sourced'
-                      ? `有出处：${item.provenance}${item.sourceUrl ? `（${item.sourceUrl}）` : ''}`
-                      : '从作品材料推断，没有外部出处'}
-                  </div>
-                  <Space size={8} style={{ marginTop: 6 }}>
-                    <Button
-                      size="small"
-                      loading={fillBusy === 'confirm'}
-                      onClick={() => runFillAction('confirm', [item.id])}
-                    >
-                      确认写进去
-                    </Button>
-                    <Button
-                      size="small"
-                      type="text"
-                      loading={fillBusy === 'dismiss'}
-                      onClick={() => runFillAction('dismiss', [item.id])}
-                    >
-                      丢弃
-                    </Button>
-                  </Space>
-                </div>
-              ))}
+                ))}
+              </div>
             </Card>
           ) : null}
 
           {view.categories.map((category) => (
             <Card key={category.key} size="small" title={category.label}>
-              <div style={{ fontSize: 12, color: 'var(--text-tertiary)', marginBottom: 6 }}>
+              <div className="ct-list-desc" style={{ marginTop: 0 }}>
                 {category.statusLabel}
                 {category.checked ? ` · 检查了 ${category.checked} 项` : ''}
               </div>
               {category.note ? (
-                <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>{category.note}</div>
+                <div className="ct-list-desc">{category.note}</div>
               ) : null}
-              {category.gaps.map((item, index) => (
-                <div
-                  key={`${category.key}-${index}`}
-                  style={{
-                    padding: '8px 0',
-                    borderTop: '1px solid var(--border-faint)',
-                  }}
-                >
-                  <div style={{ fontSize: 13 }}>{item.what}</div>
-                  <div style={{ fontSize: 12, color: 'var(--text-tertiary)', marginTop: 2 }}>
-                    {item.why}
-                  </div>
+              <div className="ct-list">
+                {category.gaps.map((item, index) => (
                   <div
-                    style={{
-                      fontSize: 11.5,
-                      marginTop: 4,
-                      color: item.prepared
-                        ? 'var(--bamboo)'
-                        : item.pendingFill
-                          ? 'var(--cinnabar)'
-                          : item.fix === 'author'
-                            ? 'var(--cinnabar)'
-                            : 'var(--text-quaternary)',
-                    }}
+                    key={`${category.key}-${index}`}
+                    className="ct-list-row"
+                    style={{ flexDirection: 'column', alignItems: 'stretch', gap: 2 }}
                   >
-                    {item.prepared
-                      ? `已备好：${item.preparedTitle}（在素材库，可撤）`
-                      : item.pendingFill
-                        ? 'agent 已提回填建议，等你确认'
-                        : item.fixLabel}
+                    <div className="ct-list-title">{item.what}</div>
+                    <div className="ct-list-desc">{item.why}</div>
+                    <div
+                      className="ct-list-meta"
+                      style={{
+                        color: item.prepared
+                          ? 'var(--bamboo)'
+                          : item.pendingFill
+                            ? 'var(--cinnabar)'
+                            : item.fix === 'author'
+                              ? 'var(--cinnabar)'
+                              : 'var(--text-quaternary)',
+                      }}
+                    >
+                      {item.prepared
+                        ? `已备好：${item.preparedTitle}（在素材库，可撤）`
+                        : item.pendingFill
+                          ? 'agent 已提回填建议，等你确认'
+                          : item.fixLabel}
+                    </div>
                   </div>
-                </div>
-              ))}
+                ))}
+              </div>
             </Card>
           ))}
         </>
