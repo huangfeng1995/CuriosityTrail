@@ -7,7 +7,6 @@ import {
   UpOutlined,
 } from '@ant-design/icons';
 import api from '../../api/client';
-import useInspirationPromptPrefs from '../../hooks/useInspirationPromptPrefs';
 import { SETTING_CATEGORIES } from './SettingPanel';
 import {
   capGroups,
@@ -38,7 +37,7 @@ export default function InspirationSuggestions({
   chapters = [],
   onSaved,
 }) {
-  const { prefs } = useInspirationPromptPrefs();
+  const AUTO_COUNT = 3;
   const [options, setOptions] = useState([]);
   const [open, setOpen] = useState(true);
   const [groups, setGroups] = useState([]);
@@ -85,14 +84,13 @@ export default function InspirationSuggestions({
           workId,
           chapterId: chapterId || '',
           dimension,
-          count: prefs.count,
-          dimensions: prefs.dimensions || undefined,
+          count: AUTO_COUNT,
           exclude: collectExclude(groups, dismissed),
         });
         if (seq !== requestRef.current) return;
 
         const data = res.data || {};
-        const nextGroups = capGroups(data.groups, prefs.count);
+        const nextGroups = capGroups(data.groups, AUTO_COUNT);
         if (nextGroups.length === 0) {
           setNotice(data.reason || '这次没有生成可用的方向，可以再试一次。');
           return;
@@ -116,7 +114,7 @@ export default function InspirationSuggestions({
         if (seq === requestRef.current) setLoading(false);
       }
     },
-    [workId, chapterId, prefs.count, prefs.dimensions, groups, dismissed]
+    [workId, chapterId, groups, dismissed]
   );
 
   useEffect(() => {
@@ -133,7 +131,7 @@ export default function InspirationSuggestions({
       return;
     }
 
-    const autoKey = `${workId}:${chapterId || ''}:${prefs.enabled}:${prefs.auto}`;
+    const autoKey = `${workId}:${chapterId || ''}:auto`;
     if (autoKeyRef.current === autoKey) return;
     autoKeyRef.current = autoKey;
 
@@ -153,8 +151,8 @@ export default function InspirationSuggestions({
     setGeneratedAt('');
     setActiveDimension('');
     setNotice('');
-    if (prefs.enabled && prefs.auto) generateRef.current?.('');
-  }, [workId, chapterId, prefs.enabled, prefs.auto]);
+    if (!cached) generateRef.current?.('');
+  }, [workId, chapterId]);
 
   const saveAsInspiration = async (group, prompt) => {
     if (!workId || handled[prompt.id]) return;
@@ -259,7 +257,7 @@ export default function InspirationSuggestions({
     );
   };
 
-  if (!prefs.enabled || !workId) return null;
+  if (!workId) return null;
 
   const total = countPrompts(groups);
   const chapterOptions = (chapters || []).map((chapter) => ({

@@ -29,7 +29,6 @@ import {
   headBelongsTo,
   summarize,
 } from './pendingQueue';
-import { useMemoryPref } from '../../hooks/useMemoryPref';
 import { useIsNarrow } from '../../hooks/useMediaQuery';
 import RoleTabs from './RoleTabs';
 import MessageList from './MessageList';
@@ -98,9 +97,8 @@ export default function AssistantSidebar() {
   // 工具过程累积器。事件回调闭包里的 msg 永远是旧快照，
   // 直接读 msg.toolTrace 会丢掉前面几次调用——必须用 ref 累。
   const toolTraceRef = useRef([]);
-  // 长期记忆的开关在设置页「长期记忆」里，写作页只读这个值。
-  // 同一个开关在写作页再放一遍，只会让作者怀疑两处是不是同一件事。
-  const [useMemory] = useMemoryPref();
+  // 长期记忆由 agent 自动决定：写作时默认带回前情，不再让作者调开关。
+  const useMemory = true;
   const [activeFindingKey, setActiveFindingKey] = useState('');
   // 已采纳的意见：批量/单条成功后都记在这里，避免重复发给写手
   const [adoptedFindingKeys, setAdoptedFindingKeys] = useState(() => new Set());

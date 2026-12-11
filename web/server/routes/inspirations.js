@@ -17,6 +17,8 @@ const { all, get, run } = require('../database');
 const { ownedWork, ownedChapter } = require('../services/scope');
 const { aiLimiter } = require('../middleware/rateLimit');
 const inspirationPrompts = require('../services/inspirationPrompts');
+const inspirationPolicy = require('../services/agent/inspirationPolicy');
+const decisions = require('../services/agent/decisions');
 
 const router = express.Router();
 const now = () => new Date().toISOString();
@@ -109,7 +111,7 @@ router.post('/suggestions', aiLimiter, async (req, res) => {
   const dimension = String(body.dimension || '').trim();
   const count = inspirationPrompts.clampCount(body.count);
   const exclude = Array.isArray(body.exclude) ? body.exclude : [];
-  const dimensions = Array.isArray(body.dimensions) ? body.dimensions : [];
+  let dimensions = Array.isArray(body.dimensions) ? body.dimensions : [];
 
   if (!workId) return res.status(400).json({ error: '缺少 workId' });
 
@@ -125,17 +127,38 @@ router.post('/suggestions', aiLimiter, async (req, res) => {
       }
     }
 
-    res.json(
-      await inspirationPrompts.suggest({
-        work,
-        chapter,
+    // 作者不再勾维度：灵感 agent 按本章资料自动挑 2–3 个方向。
+    const autoSelected = !dimensions.length && !dimension;
+    if (autoSelected) {
+      dimensions = inspirationPolicy.chooseDimensions({ chapter, work });
+    }
+
+    const result = await inspirationPrompts.suggest({
+      work,
+      chapter,
+      userId: req.userId,
+      dimension,
+      count,
+      exclude,
+      dimensions,
+    });
+    if (autoSelected) {
+      await decisions.record({
         userId: req.userId,
-        dimension,
-        count,
-        exclude,
-        dimensions,
-      })
-    );
+        workId,
+        chapterId,
+        stage: 'inspiration',
+        actor: 'inspiration',
+        step: 'dimension_pick',
+        basis: { hasChapter: Boolean(chapter) },
+        decision: { dimensions },
+        reason: `按本章资料自动选了 ${dimensions.length} 个灵感方向，不再让作者勾选。`,
+        model: 'rule-based',
+        thinking: 'disabled',
+        dedupeKey: `inspiration:${workId}:${chapterId || ''}:${dimensions.join(',')}`,
+      });
+    }
+    res.json(result);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
