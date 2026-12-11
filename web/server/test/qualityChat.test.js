@@ -170,11 +170,16 @@ test.after(async () => {
   env.cleanup();
 });
 
+test.afterEach(() => {
+  delete process.env.POLICY_MODE;
+});
+
 // ---------------------------------------------------------------------------
 // 1. 配置关闭：不触发，不多调模型，事件里不出现字段
 // ---------------------------------------------------------------------------
 
 test('配置关闭时不运行质量自审，action 事件不带 qualityReview', async () => {
+  process.env.POLICY_MODE = 'legacy';
   const workId = await seedWork({ enabled: false });
   const before = fakeModel.calls.length;
   fakeModel.setQueue([writerResponse(calmText())]);
@@ -460,11 +465,11 @@ test('始终不合格且允许交付：passed=false，findings 带证据与建�
   assert.ok(action, 'deliverOnFail=true 时正文应当照常下发');
   assert.ok(action.qualityReview, 'action 事件应带质量自审结果');
   assert.strictEqual(action.qualityReview.passed, false);
-  assert.strictEqual(action.qualityReview.rounds, 1);
+  assert.strictEqual(action.qualityReview.rounds, 2);
   assert.ok(action.qualityReview.decision, '未通过时也必须说明为什么照常交付');
   assert.match(
     action.qualityReview.decision.line,
-    /改满 1 轮仍有 1 处未解决；已照常交付/
+    /改满 2 轮仍有 1 处未解决；已照常交付/
   );
 
   const finding = action.qualityReview.findings.find((item) => item.ruleId === 'emotionAction');
@@ -480,6 +485,7 @@ test('始终不合格且允许交付：passed=false，findings 带证据与建�
 // ---------------------------------------------------------------------------
 
 test('始终不合格且不允许交付：收到 error 事件，没有 action 事件', async () => {
+  process.env.POLICY_MODE = 'legacy';
   const workId = await seedWork({ enabled: true, maxRounds: 1, deliverOnFail: false });
   fakeModel.setQueue([
     writerResponse(failingText()),

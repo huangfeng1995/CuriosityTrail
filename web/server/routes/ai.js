@@ -79,6 +79,8 @@ const decisions = require('../services/agent/decisions');
 const policyMode = require('../services/agent/policyMode');
 // 按作品的写法配置：形态检查的阈值整轮只解析一次，所有调用点共用同一份 profile。
 const writingConfig = require('../services/agent/writingConfig');
+const qualityPolicy = require('../services/agent/qualityPolicy');
+const writingPolicy = require('../services/agent/writingPolicy');
 const { resolveShapeProfile, DEFAULT_PROFILE: DEFAULT_SHAPE_PROFILE } = require('../services/agent/shapeProfile');
 
 const router = express.Router();
@@ -3615,15 +3617,50 @@ router.post('/chat', async (req, res) => {
           throw new Error('未找到该作品的质量自审配置');
         }
         const rawQuality = qRow.quality_config;
-        const { config: qConfig, customized: qConfigured } = parseWorkConfig(rawQuality);
-        // 非空但不是合法对象：配置被写坏了。与「从未配置」（空串，回落默认）
-        // 区分开——写坏的配置不能悄悄按默认值跑，直接跳过。
+        const parsedQuality = parseWorkConfig(rawQuality);
+        // P1：轮次、严格度、规则、数量日期处理全部交给守门 agent。
+        // 只有 legacy 才继续读作者旧配置；配置写坏也只影响 legacy，不影响新逻辑。
+        const qualityDecision = qualityPolicy.decide({
+          config: parsedQuality.config,
+          contentWords: countWords(payload.content),
+          legacy: policyMode.isLegacy(),
+        });
+        const qConfig = qualityDecision.config;
         const configInvalid =
-          typeof rawQuality === 'string' && rawQuality.trim() !== '' && !qConfigured;
+          policyMode.isLegacy() &&
+          typeof rawQuality === 'string' &&
+          rawQuality.trim() !== '' &&
+          !parsedQuality.customized;
         if (configInvalid) {
           console.error('[ai] 质量自审配置非法（已跳过）:', String(rawQuality).slice(0, 80));
         }
+        allowEditUserText = Boolean(qConfig && qConfig.allowEditUserText);
         if (!configInvalid && qConfig && qConfig.enabled) {
+          if (qualityDecision.source === 'gatekeeper') {
+            await decisions.record({
+              userId: req.userId,
+              workId,
+              chapterId: chapterId || '',
+              stage: 'quality',
+              actor: 'gatekeeper',
+              step: 'review_policy',
+              basis: {
+                contentWords: countWords(payload.content),
+                legacy: false,
+              },
+              decision: {
+                maxRounds: qConfig.maxRounds,
+                strictness: qConfig.strictness,
+                quantityDateMustFix: qConfig.quantityDateMustFix,
+                allowEditUserText: qConfig.allowEditUserText,
+                deliverOnFail: qConfig.deliverOnFail,
+              },
+              reason: qualityDecision.reason,
+              model: 'rule-based',
+              thinking: 'disabled',
+              dedupeKey: `quality-policy:${workId}:${chapterId || ''}:${qConfig.maxRounds}:${qConfig.strictness}`,
+            });
+          }
           const activeRules = RULE_DEFS.map((rule) => rule.id).filter(
             (id) => qConfig.rules && qConfig.rules[id] === true
           );
