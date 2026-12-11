@@ -162,7 +162,7 @@ test('未知顶层字段不进入配置，序列化后仍是完整对象', () =>
 
 test('v22 老库升级：作品行数不变，quality_config 为空串', async () => {
   const version = await db.get('PRAGMA user_version');
-  assert.strictEqual(version.user_version, 24);
+  assert.strictEqual(version.user_version, 25);
 
   assert.strictEqual(migratedWorkCount, LEGACY_WORK_COUNT, '迁移不能增删作品行');
 

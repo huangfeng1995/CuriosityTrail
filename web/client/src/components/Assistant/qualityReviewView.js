@@ -13,6 +13,7 @@ const EMPTY_VIEW = {
   headline: '',
   detail: '',
   appliedLabel: '',
+  note: '',
   items: [],
 };
 
@@ -101,6 +102,12 @@ export function buildQualityView(review) {
 
   const fixedCount = rules.filter((rule) => rule && rule.status === 'fixed').length;
   const appliedLabel = fixedCount > 0 ? `已自动修改 ${fixedCount} 类问题` : '';
+  // agent 的取舍说明：只在后端确实写了 decision.line 时展示，
+  // 不在这里根据规则猜一句，避免和真实判定对不上。
+  const note =
+    review.decision && typeof review.decision.line === 'string'
+      ? review.decision.line.trim()
+      : '';
 
   const items = allItems.slice(0, MAX_ITEMS).map(({ _paragraphIndex, ...item }) => item);
 
@@ -110,6 +117,7 @@ export function buildQualityView(review) {
     headline,
     detail,
     appliedLabel,
+    note,
     items,
   };
 }

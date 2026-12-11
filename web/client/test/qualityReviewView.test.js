@@ -127,6 +127,30 @@ test('已自动修改的类数由 rules 里 fixed 状态统计', () => {
   assert.equal(view.appliedLabel, '已自动修改 2 类问题');
 });
 
+test('agent 的取舍说明原样透出，没有就不硬编', () => {
+  const withNote = buildQualityView({
+    enabled: true,
+    passed: false,
+    rules: [],
+    findings: [],
+    warnings: [],
+    decision: {
+      code: 'deliver_after_max_rounds',
+      line: '改满 2 轮仍有 1 处未解决，已照常交付。',
+    },
+  });
+  assert.equal(withNote.note, '改满 2 轮仍有 1 处未解决，已照常交付。');
+
+  const withoutNote = buildQualityView({
+    enabled: true,
+    passed: true,
+    rules: [],
+    findings: [],
+    warnings: [],
+  });
+  assert.equal(withoutNote.note, '');
+});
+
 test('非法段落下标不硬编段号：paragraphLabel 为空串', () => {
   const view = buildQualityView({
     enabled: true,

@@ -44,6 +44,7 @@ const anchorRouter = require('./routes/anchor');
 const cardProposalsRouter = require('./routes/cardProposals');
 const cardFillsRouter = require('./routes/cardFills');
 const qualityRouter = require('./routes/quality');
+const decisionsRouter = require('./routes/decisions');
 const pipelineRouter = require('./routes/pipeline');
 const occurrencesRouter = require('./routes/occurrences');
 
@@ -133,6 +134,7 @@ app.use('/api/anchor', anchorRouter);
 app.use('/api/card-proposals', cardProposalsRouter);
 app.use('/api/card-fills', cardFillsRouter);
 app.use('/api/quality', qualityRouter);
+app.use('/api/decisions', decisionsRouter);
 app.use('/api/pipeline', pipelineRouter);
 app.use('/api/occurrences', occurrencesRouter);
 

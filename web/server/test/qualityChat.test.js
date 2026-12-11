@@ -332,6 +332,112 @@ test('改写一次后合格：正文被替换，rounds=1，有修复项', async 
   assert.strictEqual(action.qualityReview.rounds, 1);
   assert.ok(action.qualityReview.stats.fixedFindings >= 1, '应统计到已修复项');
   assert.strictEqual(fakeModel.calls.length - before, 4, '起稿 + 首判 + 改写 + 复判');
+
+  // P0：改写完成后给一句话说明，不再让作者从结构化字段里自己猜。
+  assert.ok(action.qualityReview.decision, '应带 agent 决策说明');
+  assert.match(action.qualityReview.decision.line, /第 1 轮改了 1 处，复查通过/);
+
+  const savedDecision = await get(
+    'SELECT * FROM work_decisions WHERE work_id = ? AND stage = ? ORDER BY created_at DESC LIMIT 1',
+    [workId, 'quality']
+  );
+  assert.ok(savedDecision, '决策应落库，便于事后核对');
+  assert.strictEqual(savedDecision.actor, 'gatekeeper');
+  assert.strictEqual(savedDecision.step, 'self_review');
+  const decisionJson = JSON.parse(savedDecision.decision_json);
+  assert.strictEqual(decisionJson.passed, true);
+  assert.ok(decisionJson.actions.includes('rewrite_round'));
+
+  const listRes = await server.request(`/api/decisions?workId=${encodeURIComponent(workId)}`);
+  assert.strictEqual(listRes.status, 200);
+  const listBody = await listRes.json();
+  assert.ok(
+    listBody.decisions.some((item) => item.stage === 'quality'),
+    'GET /api/decisions 应能查到这次自审决策'
+  );
+});
+
+test('第一轮没改完：说明这轮判断需要再改一次，第二轮通过后收口', async () => {
+  const workId = await seedWork({ enabled: true, maxRounds: 2 });
+  const stillFailing = '他站在门槛外，仍然悲痛欲绝地看着院里那盏还亮着的灯。';
+  const fixed = '他站在门槛外，盯着院里那盏还亮着的灯，手指在袖口里收紧了半分。';
+  const before = fakeModel.calls.length;
+  fakeModel.setQueue([
+    writerResponse(failingText()),
+    judgePass(),
+    revisionFor(stillFailing),
+    judgePass(),
+    revisionFor(fixed),
+    judgePass(),
+  ]);
+  fakeModel.setDefault({ content: '', finishReason: 'stop' });
+
+  const events = await chat('写这一章', { workId });
+  const action = events.find((event) => event.type === 'action');
+
+  assert.ok(action, '正文应当照常下发');
+  assert.strictEqual(action.qualityReview.rounds, 2);
+  assert.strictEqual(action.qualityReview.passed, true);
+  assert.ok(action.qualityReview.decision, '两轮改写应带决策说明');
+  assert.match(
+    action.qualityReview.decision.line,
+    /这轮判断需要再改一次/,
+    '第一轮没改完时必须明说还要再改一次'
+  );
+  assert.match(action.qualityReview.decision.line, /复查通过/);
+  assert.strictEqual(fakeModel.calls.length - before, 6, '起稿 + 两次判定 + 两次改写 + 复判');
+});
+
+test('模型事实矛盾改写后复查响应无法解析：保留未解决，不能标记已修复', async () => {
+  const workId = await seedWork({
+    enabled: true,
+    maxRounds: 1,
+    deliverOnFail: true,
+    rules: { factContinuity: true },
+  });
+  const initialConflict = {
+    content: JSON.stringify({
+      findings: [
+        {
+          ruleId: 'factContinuity',
+          verdict: 'fail',
+          conflictScope: 'cross_paragraph',
+          paragraphIndex: 3,
+          evidence: '远处城门开了半扇',
+          otherParagraphIndex: 4,
+          otherEvidence: '杨平把旧纸收回袖中',
+          suggestion: '统一两处状态',
+        },
+      ],
+    }),
+    finishReason: 'stop',
+  };
+  fakeModel.setQueue([
+    writerResponse(calmText()),
+    initialConflict,
+    (() => {
+      const original = calmParagraphs()[3];
+      const replacement = original.replace('开了半扇', '只开一道窄缝');
+      return {
+        content: JSON.stringify({
+          revisions: [{ paragraphIndex: 3, text: replacement, reason: '统一城门状态' }],
+        }),
+        finishReason: 'stop',
+      };
+    })(),
+    // 不是 {findings:[...]}：不能把坏响应当成“复查全部通过”。
+    { content: '复查模型返回了一段无法解析的话', finishReason: 'stop' },
+  ]);
+  fakeModel.setDefault({ content: '', finishReason: 'stop' });
+
+  const events = await chat('写这一章', { workId });
+  const action = events.find((event) => event.type === 'action');
+  assert.ok(action, 'deliverOnFail=true 时仍交付修改后的正文');
+  assert.strictEqual(action.qualityReview.passed, false);
+  const finding = action.qualityReview.findings.find((item) => item.ruleId === 'factContinuity');
+  assert.strictEqual(finding.status, 'open');
+  assert.strictEqual(action.qualityReview.stats.fixedFindings, 0);
+  assert.ok(action.qualityReview.stats.unresolvedFindings >= 1);
 });
 
 // ---------------------------------------------------------------------------
@@ -355,6 +461,11 @@ test('始终不合格且允许交付：passed=false，findings 带证据与建�
   assert.ok(action.qualityReview, 'action 事件应带质量自审结果');
   assert.strictEqual(action.qualityReview.passed, false);
   assert.strictEqual(action.qualityReview.rounds, 1);
+  assert.ok(action.qualityReview.decision, '未通过时也必须说明为什么照常交付');
+  assert.match(
+    action.qualityReview.decision.line,
+    /改满 1 轮仍有 1 处未解决；已照常交付/
+  );
 
   const finding = action.qualityReview.findings.find((item) => item.ruleId === 'emotionAction');
   assert.ok(finding, '应报出 emotionAction');

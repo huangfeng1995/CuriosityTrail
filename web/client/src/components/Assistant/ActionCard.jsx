@@ -576,6 +576,9 @@ export default function ActionCard({
               className={`ct-quality-arrow${qualityOpen ? ' is-open' : ''}`}
             />
           </button>
+          {qualityView.note && (
+            <div className="ct-quality-decision">{qualityView.note}</div>
+          )}
           {qualityOpen && (
             <div className="ct-quality-body">
               {qualityView.appliedLabel && (

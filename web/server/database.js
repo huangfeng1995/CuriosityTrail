@@ -74,7 +74,7 @@ let db = new sqlite3.Database(config.dbPath);
  *              `ALTER TABLE works DROP COLUMN writing_config; PRAGMA user_version = 23;`
  *              再把服务端退回上一版。
  */
-const SCHEMA_VERSION = 24;
+const SCHEMA_VERSION = 25;
 
 /**
  * 版本号之前的老库遗留表。
@@ -391,6 +391,37 @@ CREATE INDEX IF NOT EXISTS idx_quality_feedback_work
   ON quality_feedback(work_id, active, created_at);
 CREATE INDEX IF NOT EXISTS idx_quality_feedback_rule
   ON quality_feedback(work_id, rule_id, active);
+
+-- Agent 决策记录（P0）。
+--
+-- 只解决「事后可查」：自审为什么又改一轮、严重度为什么调整、单章字数
+-- 为什么这样分。它不驱动任何写作判断；写入失败必须被吞掉，不能挡住交付。
+CREATE TABLE IF NOT EXISTS work_decisions (
+  id            TEXT PRIMARY KEY,
+  user_id       TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  work_id       TEXT NOT NULL DEFAULT '',
+  chapter_id    TEXT NOT NULL DEFAULT '',
+  stage         TEXT NOT NULL,
+  actor         TEXT NOT NULL,
+  step          TEXT NOT NULL,
+  basis_json    TEXT NOT NULL DEFAULT 'null',
+  decision_json TEXT NOT NULL DEFAULT 'null',
+  reason        TEXT NOT NULL DEFAULT '',
+  model         TEXT NOT NULL DEFAULT '',
+  thinking      TEXT NOT NULL DEFAULT '',
+  tokens_in     INTEGER NOT NULL DEFAULT 0,
+  tokens_out    INTEGER NOT NULL DEFAULT 0,
+  latency_ms    INTEGER NOT NULL DEFAULT 0,
+  -- 稳定去重 key：同一工作/章节/步骤/决定只留一条；空串表示每次都记。
+  dedupe_key    TEXT NOT NULL DEFAULT '',
+  created_at    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_work_decisions_work
+  ON work_decisions(work_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_work_decisions_chapter
+  ON work_decisions(chapter_id, created_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_work_decisions_dedupe
+  ON work_decisions(dedupe_key) WHERE dedupe_key != '';
 
 -- 一致性检查结论（规则层 + 跨章总检）。
 --
@@ -1158,6 +1189,8 @@ async function migrate(fromVersion) {
     await ensureColumn('works', 'quality_config', "TEXT NOT NULL DEFAULT ''");
     // 23 → 24：写法配置。只加空列，老作品回落到默认写法配置，不改变现有行为。
     await ensureColumn('works', 'writing_config', "TEXT NOT NULL DEFAULT ''");
+    // 24 → 25：Agent 决策记录。SCHEMA 里是 CREATE TABLE IF NOT EXISTS，
+    // 老库启动时会自动补建，不需要额外 ALTER；也不改动任何老数据。
     // 8 → 9：人物卡四列。老行保持 NULL，formatCharacter 不会输出空标签。
     await ensureColumn('characters', 'canon', 'TEXT');
     await ensureColumn('characters', 'stance', 'TEXT');

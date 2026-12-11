@@ -75,6 +75,8 @@ const {
 } = require('../services/agent/qualityReview');
 const { parseWorkConfig } = require('../services/agent/qualityConfig');
 const qualityTrends = require('../services/agent/qualityTrends');
+const decisions = require('../services/agent/decisions');
+const policyMode = require('../services/agent/policyMode');
 // 按作品的写法配置：形态检查的阈值整轮只解析一次，所有调用点共用同一份 profile。
 const writingConfig = require('../services/agent/writingConfig');
 const { resolveShapeProfile, DEFAULT_PROFILE: DEFAULT_SHAPE_PROFILE } = require('../services/agent/shapeProfile');
@@ -3905,6 +3907,92 @@ router.post('/chat', async (req, res) => {
             // 先把快照留在内存里：消息 id 要到后面才生成。
             // 记录失败由 recordRun 自己吞掉，不影响交付。
             qualityRunPending = review;
+
+            // P0：把 agent 的取舍翻成一句作者能看懂的话。
+            // 判断全部来自已有结果，不额外调用模型，也不改变任何判定。
+            const reviewFindings = review.findings || [];
+            const quantityAdjusted =
+              mustFixQuantityDate &&
+              reviewFindings.some((finding) => finding.ruleId === 'quantityDate');
+            const appliedCount = (review.stats && review.stats.fixedFindings) || 0;
+
+            const decisionClauses = [];
+            if (quantityAdjusted) {
+              decisionClauses.push('数量和日期对不上，我按更严的标准处理了');
+            }
+            if (actionable.length) {
+              if (rounds > 1) {
+                decisionClauses.push('前面几轮没改完，这轮判断需要再改一次');
+              }
+              if (rounds > 0 && rounds >= maxRounds) {
+                decisionClauses.push(
+                  `改满 ${rounds} 轮仍有 ${actionable.length} 处未解决`
+                );
+              } else if (rounds > 0) {
+                decisionClauses.push(
+                  `第 ${rounds} 轮没改出可用结果，仍有 ${actionable.length} 处`
+                );
+              } else {
+                decisionClauses.push(`仍有 ${actionable.length} 处未解决`);
+              }
+              decisionClauses.push('已照常交付');
+            } else if (rounds > 0) {
+              if (rounds > 1) {
+                decisionClauses.push('前面几轮没改完，这轮判断需要再改一次');
+              }
+              decisionClauses.push(`第 ${rounds} 轮改了 ${appliedCount} 处，复查通过`);
+            }
+
+            const decisionLine = decisionClauses.length
+              ? `${decisionClauses.join('；')}。`
+              : '';
+            const decisionCode = actionable.length
+              ? rounds >= maxRounds
+                ? 'deliver_after_max_rounds'
+                : 'deliver_with_open_items'
+              : rounds > 0
+                ? 'rewrote_then_passed'
+                : 'accepted';
+            if (!policyMode.isLegacy() && decisionLine) {
+              review.decision = { code: decisionCode, line: decisionLine };
+            }
+
+            if (!policyMode.isLegacy()) {
+              const actions = [];
+              if (quantityAdjusted) actions.push('promote_severity');
+              if (rounds > 0) actions.push('rewrite_round');
+              if (actionable.length) actions.push('deliver_with_open');
+              else if (rounds > 0) actions.push('accept_after_rewrite');
+              else actions.push('accept');
+              await decisions.record({
+                userId: req.userId,
+                workId,
+                chapterId: chapterId || '',
+                stage: 'quality',
+                actor: 'gatekeeper',
+                step: 'self_review',
+                basis: {
+                  activeRules,
+                  strictness,
+                  maxRounds,
+                  initialFindings: initialEvaluation.findings.length,
+                  initialActionable: initialEvaluation.findings.filter(needsFix).length,
+                  quantityAdjusted,
+                  deliverOnFail: qConfig.deliverOnFail !== false,
+                },
+                decision: {
+                  code: decisionCode,
+                  actions,
+                  rounds,
+                  applied: appliedCount,
+                  unresolved: actionable.length,
+                  passed: review.passed === true,
+                },
+                reason: decisionLine || '首轮判定通过，未改写。',
+                model: role && role.model ? role.model : (aiConfig.getConfig().deepseek?.model || ''),
+                thinking: 'disabled',
+              });
+            }
 
             if (review.passed) {
               payload.qualityReview = review;
