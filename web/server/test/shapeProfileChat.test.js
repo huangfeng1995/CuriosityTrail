@@ -288,6 +288,10 @@ test.after(async () => {
   env.cleanup();
 });
 
+test.afterEach(() => {
+  delete process.env.POLICY_MODE;
+});
+
 /** 一轮完整的「规划 → 两组起稿 → 覆盖自检」，之后按形态是否开启决定要不要重写。 */
 function baseQueue() {
   return [
@@ -303,6 +307,7 @@ function baseQueue() {
 // ---------------------------------------------------------------------------
 
 test('enforceShape=false：正文照常下发，不做形态重写，交付不带形态徽标', async () => {
+  process.env.POLICY_MODE = 'legacy';
   const { workId, chapterId } = await seedChapter({ enforceShape: false });
   const before = fakeModel.calls.length;
   fakeModel.setQueue(baseQueue());

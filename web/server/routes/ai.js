@@ -1173,6 +1173,18 @@ router.post('/chat', async (req, res) => {
           writingConfigValue = applied.config;
           targetWordsPlan = applied.plan;
         }
+        // P2：单章字数、段均、对白比例由编排 agent 按目标字数和题材直接定。
+        // legacy 时保持作者原配置。
+        const writingDecision = writingPolicy.decide({
+          config: writingConfigValue,
+          plan: targetWordsPlan,
+          genre: writingRow ? writingRow.genre : '',
+          legacy: policyMode.isLegacy(),
+        });
+        writingConfigValue = {
+          ...writingDecision.config,
+          sceneTarget: writingDecision.sceneTarget,
+        };
         // 文风卡与写法检查无法同时满足时，让形态检查让路：
         // 否则写手会同时收到两个相反的指令，改到哪边都不合格。
         // 只放宽发生冲突的那一项，其余阈值保持作者的设置。
@@ -1222,6 +1234,35 @@ router.post('/chat', async (req, res) => {
             model: role && role.model ? role.model : (aiConfig.getConfig().deepseek?.model || ''),
             thinking: 'disabled',
             dedupeKey: `plan:${workId}:${chapterId || ''}:${targetWordsPlan.chapterWords}:${targetWordsPlan.plannedChapters}`,
+          });
+        }
+        if (writingDecision.source === 'planner') {
+          await decisions.record({
+            userId: req.userId,
+            workId,
+            chapterId: chapterId || '',
+            stage: 'plan',
+            actor: 'planner',
+            step: 'writing_policy',
+            basis: {
+              genre: writingRow ? writingRow.genre : '',
+              targetWords: writingRow ? writingRow.target_words : 0,
+              source: targetWordsPlan ? targetWordsPlan.source : 'custom',
+            },
+            decision: {
+              chapterWords: writingDecision.config.chapterWords,
+              paragraphMean: writingDecision.config.paragraphMean,
+              dialogueRatioMin: writingDecision.config.dialogueRatioMin,
+              dialogueRatioMax: writingDecision.config.dialogueRatioMax,
+              sceneTarget: writingDecision.sceneTarget,
+            },
+            reason: writingDecision.reason,
+            model: 'rule-based',
+            thinking: 'disabled',
+            dedupeKey:
+              `writing:${workId}:${chapterId || ''}:` +
+              `${writingDecision.config.chapterWords}:${writingDecision.config.dialogueRatioMin}:` +
+              `${writingDecision.config.dialogueRatioMax}:${writingDecision.sceneTarget}`,
           });
         }
         // 非空但不是合法对象：配置被写坏了。与「从未配置」（空串，回落默认）区分开，

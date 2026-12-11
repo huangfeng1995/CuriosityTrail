@@ -188,7 +188,9 @@ test('20 万字目标：规划提示词按 5000 字分章，决策落库', async
   );
 
   const row = await get(
-    'SELECT * FROM work_decisions WHERE work_id = ? AND stage = ? ORDER BY created_at DESC LIMIT 1',
+    `SELECT * FROM work_decisions
+      WHERE work_id = ? AND stage = ? AND step = 'chapter_words_plan'
+      ORDER BY created_at DESC LIMIT 1`,
     [workId, 'plan']
   );
   assert.ok(row, '分章决策应落库');
