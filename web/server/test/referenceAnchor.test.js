@@ -160,6 +160,7 @@ async function chatAs(cookie, message, extra = {}) {
 }
 
 test.before(async () => {
+  process.env.POLICY_MODE = 'legacy';
   await ready;
   fakeModel = await startFakeModel();
   const { port } = fakeModel.server.address();
@@ -179,6 +180,7 @@ test.before(async () => {
 });
 
 test.after(async () => {
+  delete process.env.POLICY_MODE;
   if (server) await server.close();
   if (fakeModel) await fakeModel.close();
   if (originalConfig) aiConfig.updateConfig(originalConfig);

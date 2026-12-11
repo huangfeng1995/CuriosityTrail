@@ -74,7 +74,7 @@ let db = new sqlite3.Database(config.dbPath);
  *              `ALTER TABLE works DROP COLUMN writing_config; PRAGMA user_version = 23;`
  *              再把服务端退回上一版。
  */
-const SCHEMA_VERSION = 25;
+const SCHEMA_VERSION = 26;
 
 /**
  * 版本号之前的老库遗留表。
@@ -414,6 +414,9 @@ CREATE TABLE IF NOT EXISTS work_decisions (
   latency_ms    INTEGER NOT NULL DEFAULT 0,
   -- 稳定去重 key：同一工作/章节/步骤/决定只留一条；空串表示每次都记。
   dedupe_key    TEXT NOT NULL DEFAULT '',
+  -- 作者对这条判断的反馈：只记「不同意」，不反过来改历史判断。
+  disputed_at   TEXT NOT NULL DEFAULT '',
+  dispute_note  TEXT NOT NULL DEFAULT '',
   created_at    TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_work_decisions_work
@@ -422,6 +425,17 @@ CREATE INDEX IF NOT EXISTS idx_work_decisions_chapter
   ON work_decisions(chapter_id, created_at);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_work_decisions_dedupe
   ON work_decisions(dedupe_key) WHERE dedupe_key != '';
+
+-- 从作者满意章节自动提炼的编排骨架（P5）。
+-- 替代原来需要作者手动开启的内置范文锚点；按作品缓存，来源章节没了就重选。
+CREATE TABLE IF NOT EXISTS work_anchor_skeletons (
+  work_id            TEXT PRIMARY KEY REFERENCES works(id) ON DELETE CASCADE,
+  source_chapter_id  TEXT NOT NULL DEFAULT '',
+  source_title       TEXT NOT NULL DEFAULT '',
+  content            TEXT NOT NULL DEFAULT '',
+  created_at         TEXT NOT NULL,
+  updated_at         TEXT NOT NULL
+);
 
 -- 一致性检查结论（规则层 + 跨章总检）。
 --
@@ -1191,6 +1205,9 @@ async function migrate(fromVersion) {
     await ensureColumn('works', 'writing_config', "TEXT NOT NULL DEFAULT ''");
     // 24 → 25：Agent 决策记录。SCHEMA 里是 CREATE TABLE IF NOT EXISTS，
     // 老库启动时会自动补建，不需要额外 ALTER；也不改动任何老数据。
+    // 25 → 26：决策反馈两列 + 自动编排骨架表。老库补空列、建空表，不改老数据。
+    await ensureColumn('work_decisions', 'disputed_at', "TEXT NOT NULL DEFAULT ''");
+    await ensureColumn('work_decisions', 'dispute_note', "TEXT NOT NULL DEFAULT ''");
     // 8 → 9：人物卡四列。老行保持 NULL，formatCharacter 不会输出空标签。
     await ensureColumn('characters', 'canon', 'TEXT');
     await ensureColumn('characters', 'stance', 'TEXT');

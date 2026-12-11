@@ -15,6 +15,8 @@
  */
 
 const { get, run } = require('../../database');
+const policyMode = require('./policyMode');
+const skeletonAnchor = require('./skeletonAnchor');
 
 /** 锚点来源。数字都来自实测，不是估算。 */
 const ANCHOR_SOURCE = Object.freeze({
@@ -154,9 +156,25 @@ function formatAnchorBlock(content) {
 }
 
 /**
- * 给写手 system 用的注入块。未授权、已撤回或内容为空时返回空串。
+ * 给写手 system 用的注入块。
+ *
+ * 新逻辑：从作者自己满意/保留的章节自动提炼骨架，不需要作者开开关。
+ * 没有满意章节时返回空串，不退回内置范文，也不塞通用模板。
+ * POLICY_MODE=legacy 或没有 workId 时保留原来的手动锚点行为。
  */
-async function buildInjection(userId) {
+async function buildInjection(userId, workId = '') {
+  if (!policyMode.isLegacy() && workId) {
+    try {
+      const auto = await skeletonAnchor.buildInjection({ workId, userId });
+      if (auto) return auto;
+      return '';
+    } catch (err) {
+      // 骨架提炼失败不该影响写作：退回「不注入」，不阻塞正文。
+      console.error('[anchor] 自动骨架失败（已跳过）:', err.message);
+      return '';
+    }
+  }
+
   const row = await getAnchor(userId);
   if (!row || !row.enabled || !row.content) return '';
   return formatAnchorBlock(row.content);

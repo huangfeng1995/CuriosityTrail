@@ -2151,7 +2151,7 @@ router.post('/chat', async (req, res) => {
     // 「好的编排长什么样」的参照。默认不注入；作者开启并确认后才会返回内容，
     // 撤回时内容已被清空，这里拿到的就是空串。
     if (planningEnabled) {
-      const anchorBlock = await referenceAnchor.buildInjection(req.userId);
+      const anchorBlock = await referenceAnchor.buildInjection(req.userId, workId);
       if (anchorBlock) {
         chatMessages[0].content += `\n\n---\n\n${anchorBlock}`;
         console.log(
