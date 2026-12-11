@@ -25,6 +25,7 @@ const localSearch = require('../services/search/local');
 const documentText = require('../services/documentText');
 const citations = require('../services/citations');
 const materialStore = require('../services/materials/store');
+const autoPrepare = require('../services/materials/autoprepare');
 
 const router = express.Router();
 const now = () => new Date().toISOString();
@@ -215,6 +216,27 @@ router.post('/confirm', async (req, res) => {
 });
 
 /** 撤回一条素材：立刻不再进检索与默认列表。 */
+/**
+ * 开写前自动备料。作者不再进「素材准备」页；编辑器打开空章节时调一次。
+ * 只补 agent 能补的缺口，失败不阻塞写作。
+ */
+router.post('/auto-prepare', async (req, res) => {
+  const workId = String(req.body?.workId || '').trim();
+  const chapterId = String(req.body?.chapterId || '').trim();
+  if (!workId || !chapterId) {
+    return res.status(400).json({ error: '缺少作品或章节' });
+  }
+  const chapter = await get(
+    `SELECT c.id
+       FROM chapters c
+       JOIN works w ON w.id = c.work_id
+      WHERE c.id = ? AND c.work_id = ? AND w.user_id = ?`,
+    [chapterId, workId, req.userId]
+  );
+  if (!chapter) return res.status(404).json({ error: '章节不存在' });
+  res.json(await autoPrepare.autoPrepare({ userId: req.userId, workId, chapterId }));
+});
+
 router.post('/:id/retract', async (req, res) => {
   try {
     const row = await materialStore.retract(req.userId, req.params.id);

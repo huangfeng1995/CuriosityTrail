@@ -14,7 +14,6 @@ import {
 import { Maximize2, Minimize2 } from 'lucide-react';
 import { useWorkspace } from '../../store/workspace';
 import { useFocus } from '../../store/focus';
-import { useNavigate } from 'react-router-dom';
 import api from '../../api/client';
 import { createBlock, countChars } from './blocks';
 import { assessRewrite } from './writebackGuard';
@@ -96,6 +95,18 @@ export default function ChapterEditor() {
     loadChapter,
   } = useWorkspace();
 
+  const autoPreparedRef = useRef(new Set());
+
+  // P4：打开空章节时自动体检一次素材；只补 agent 能补的缺口，不挡写作。
+  useEffect(() => {
+    const workId = work?.id;
+    const chapterId = chapter?.id;
+    if (!workId || !chapterId || !chapter.content) return;
+    if (autoPreparedRef.current.has(chapterId)) return;
+    autoPreparedRef.current.add(chapterId);
+    api.post('/materials/auto-prepare', { workId, chapterId }).catch(() => {});
+  }, [work?.id, chapter?.id, chapter?.content]);
+
   // ---- 本章大纲 ----
   // 大纲只走 chapters.outline 一个字段，与正文的防抖保存互不相干；
   // 草稿挂在本地，切章时按 chapter.id 重置，不会把上一章的大纲带过去。
@@ -110,7 +121,6 @@ export default function ChapterEditor() {
   const outlineChapterRef = useRef(chapter?.id);
   // 本章素材体检：只读，写作页只给一行徽标；缺什么去设置里看。
   // 大纲决定谁出场，所以大纲落库后要重查一次。
-  const navigate = useNavigate();
   const [readiness, setReadiness] = useState(null);
 
   useEffect(() => {
@@ -863,20 +873,14 @@ export default function ChapterEditor() {
             <DownOutlined className={`ct-outline-caret${outlineOpen ? ' is-open' : ''}`} />
           </button>
 
-          {/* 素材体检徽标：只占元信息一行，明细在设置页「素材准备」里。 */}
+          {/* 素材体检徽标：只占元信息一行；开写前 agent 会自动补能补的缺口。 */}
           {readinessLine.text ? (
-            <button
-              type="button"
+            <span
               className={`ct-readiness is-${readinessLine.tone}`}
               title={readinessLine.title}
-              onClick={() =>
-                navigate(
-                  `/settings?tab=materials&work=${encodeURIComponent(work?.id || '')}&chapter=${encodeURIComponent(chapter.id)}`
-                )
-              }
             >
               {readinessLine.text}
-            </button>
+            </span>
           ) : null}
 
           {outlineOpen && (

@@ -92,13 +92,13 @@ export function readinessBadge(report) {
     return {
       text: `本章素材有 ${count} 项等你确认`,
       tone: 'warn',
-      title: 'agent 已经提了回填建议，到设置里确认后才写进卡片。',
+      title: 'agent 已经提了回填建议，确认后才写进卡片；开写前会自动再体检一次。',
     };
   }
   return {
     text: `本章素材缺 ${count} 项`,
     tone: 'warn',
-    title: `缺：${labels.join('、')}。到设置里看明细。`,
+    title: `缺：${labels.join('、')}。开写前 agent 会自动补能补的部分。`,
   };
 }
 
