@@ -60,6 +60,136 @@ const DEFAULT_CONFIG = Object.freeze({
 });
 
 /**
+ * 从大纲里数出作者已经写明的章节数。
+ *
+ * 只认行首的「第 N 章 / 1、」这类标记，避免把正文里提到的「第三章」
+ * 当成章节规划。行首数不出 2 章以上时，再退一步数全文里的唯一章节标记，
+ * 最多只作为估算依据，不反过来修改大纲。
+ *
+ * @param {string} outline
+ * @returns {number}
+ */
+function countOutlineChapters(outline) {
+  const text = String(outline || '');
+  if (!text.trim()) return 0;
+
+  let lineCount = 0;
+  for (const line of text.split(/\r?\n/)) {
+    const value = line.trim();
+    if (!value) continue;
+    // 允许列表符号与 Markdown 标题：- 第一章、### 第 1 章、1、开篇
+    if (
+      /^(?:[-*•]\s*)?(?:#{1,6}\s*)?(?:第\s*[0-9零一二三四五六七八九十百千两]+\s*[章节回]|[0-9]+\s*[、.．:：])/.test(
+        value
+      )
+    ) {
+      lineCount += 1;
+    }
+  }
+  if (lineCount >= 2) return lineCount;
+
+  const markers = text.match(/第\s*[0-9零一二三四五六七八九十百千两]+\s*[章节回]/g) || [];
+  return new Set(markers.map((marker) => marker.replace(/\s+/g, ''))).size;
+}
+
+/**
+ * 用全书目标字数推导「分几章、单章多少字」。
+ *
+ * 优先级：
+ *   1. 大纲已写明章节数（≥2）→ 按大纲分章；
+ *   2. 否则按范文单章 5047 字的量级估章数，再反推单章字数。
+ *
+ * 结果只用于写作链路，不改 works.target_words，也不改进度统计：
+ * 进度仍然只认作者填的总目标，分章只是把总目标摊到每一章。
+ *
+ * @param {{targetWords?: number, outline?: string, defaultChapterWords?: number}} params
+ * @returns {{targetWords: number, plannedChapters: number, chapterWords: number,
+ *            outlineChapters: number, defaultChapterWords: number,
+ *            source: 'outline'|'target'} | null}
+ */
+function planChaptersFromTargetWords({
+  targetWords,
+  outline = '',
+  defaultChapterWords = SAMPLE_CHAPTER_WORDS,
+} = {}) {
+  const target = Number(targetWords);
+  if (!Number.isFinite(target) || target <= 0) return null;
+
+  const preferred =
+    Number.isFinite(Number(defaultChapterWords)) && Number(defaultChapterWords) > 0
+      ? Number(defaultChapterWords)
+      : SAMPLE_CHAPTER_WORDS;
+  const outlineChapters = countOutlineChapters(outline);
+
+  let plannedChapters;
+  let source;
+  if (outlineChapters >= 2) {
+    plannedChapters = outlineChapters;
+    source = 'outline';
+  } else {
+    plannedChapters = Math.round(target / preferred);
+    source = 'target';
+  }
+  // 300 章上限只防脏数据；正常长篇不会撞到。
+  plannedChapters = Math.min(300, Math.max(1, plannedChapters));
+
+  const chapterWords = Math.min(
+    12000,
+    Math.max(1500, Math.round(target / plannedChapters))
+  );
+
+  return {
+    targetWords: target,
+    plannedChapters,
+    chapterWords,
+    outlineChapters,
+    defaultChapterWords: preferred,
+    source,
+  };
+}
+
+/**
+ * 把 target_words 摊进写法配置。
+ *
+ * 只在「作者从未保存过写法配置」时生效：一旦 writing_config 非空，
+ * 说明作者明确选过单章字数，任何自动推导都不能覆盖它。
+ * 返回值里的 plan 是给决策记录用的，不写回数据库。
+ *
+ * @param {string|null|undefined} value works.writing_config
+ * @param {{targetWords?: number, outline?: string}} params
+ * @returns {{config: object, customized: boolean, plan: (Object & {changed: boolean}) | null}}
+ */
+function applyTargetWordsToConfig(value, { targetWords, outline = '' } = {}) {
+  const parsed = parseWorkConfig(value);
+  if (parsed.customized) {
+    return { config: parsed.config, customized: true, plan: null };
+  }
+
+  const plan = planChaptersFromTargetWords({
+    targetWords,
+    outline,
+    defaultChapterWords: parsed.config.chapterWords,
+  });
+  if (!plan) {
+    return { config: parsed.config, customized: false, plan: null };
+  }
+
+  if (plan.chapterWords === parsed.config.chapterWords) {
+    return {
+      config: parsed.config,
+      customized: false,
+      plan: { ...plan, changed: false },
+    };
+  }
+
+  return {
+    config: normalizeConfig({ ...parsed.config, chapterWords: plan.chapterWords }),
+    customized: false,
+    plan: { ...plan, changed: true },
+  };
+}
+
+/**
  * 字段元数据，给设置页用。
  *
  * label / hint 是写给小说作者看的，所以只说「一段大概多长」这种话，
@@ -480,6 +610,9 @@ module.exports = {
   FIELD_SPECS,
   QUANTITY_TOLERANCE,
   chapterWordsBand,
+  countOutlineChapters,
+  planChaptersFromTargetWords,
+  applyTargetWordsToConfig,
   normalizeConfig,
   deriveTargets,
   parseWorkConfig,

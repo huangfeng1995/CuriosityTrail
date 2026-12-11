@@ -89,6 +89,9 @@ const {
   FIELD_SPECS,
   QUANTITY_TOLERANCE,
   chapterWordsBand,
+  countOutlineChapters,
+  planChaptersFromTargetWords,
+  applyTargetWordsToConfig,
   normalizeConfig,
   deriveTargets,
   parseWorkConfig,
@@ -185,6 +188,54 @@ test('chapterWordsBand 按目标字数 ±20% 推导，非法值回落范文基�
   assert.deepStrictEqual(chapterWordsBand(8000), { min: 6400, max: 9600 });
   assert.deepStrictEqual(chapterWordsBand(0), { min: 4038, max: 6056 });
   assert.deepStrictEqual(chapterWordsBand('abc'), { min: 4038, max: 6056 });
+});
+
+// ---------------------------------------------------------------------------
+// target_words → 分章与单章字数
+// ---------------------------------------------------------------------------
+
+test('大纲写明章数时：按大纲分章，单章字数由目标字数摊平', () => {
+  const outline = Array.from({ length: 40 }, (_, index) => `第 ${index + 1} 章 标题`).join('\n');
+  assert.strictEqual(countOutlineChapters(outline), 40);
+
+  const plan = planChaptersFromTargetWords({ targetWords: 200000, outline });
+  assert.strictEqual(plan.source, 'outline');
+  assert.strictEqual(plan.plannedChapters, 40);
+  assert.strictEqual(plan.chapterWords, 5000);
+});
+
+test('没有大纲时：按范文单章量级估章数，目标字数仍然参与', () => {
+  const plan = planChaptersFromTargetWords({ targetWords: 200000, outline: '' });
+  assert.strictEqual(plan.source, 'target');
+  assert.strictEqual(plan.plannedChapters, 40);
+  assert.strictEqual(plan.chapterWords, 5000);
+});
+
+test('目标字数为 0 / 非法 / 过小时不分章或落到安全下限', () => {
+  assert.strictEqual(planChaptersFromTargetWords({ targetWords: 0 }), null);
+  assert.strictEqual(planChaptersFromTargetWords({ targetWords: 'abc' }), null);
+
+  const tiny = planChaptersFromTargetWords({ targetWords: 1200 });
+  assert.strictEqual(tiny.plannedChapters, 1);
+  assert.strictEqual(tiny.chapterWords, 1500, '单章不能低于字段下限');
+});
+
+test('作者从未保存写法配置时：target_words 生效，其他字段保持默认', () => {
+  const applied = applyTargetWordsToConfig('', { targetWords: 200000 });
+  assert.strictEqual(applied.customized, false);
+  assert.strictEqual(applied.plan.changed, true);
+  assert.strictEqual(applied.config.chapterWords, 5000);
+  assert.strictEqual(applied.config.paragraphMean, DEFAULT_CONFIG.paragraphMean);
+  assert.strictEqual(applied.config.dialogueRatioMax, DEFAULT_CONFIG.dialogueRatioMax);
+});
+
+test('作者显式保存过写法配置时：target_words 不覆盖它', () => {
+  const applied = applyTargetWordsToConfig(serializeConfig({ chapterWords: 3200 }), {
+    targetWords: 200000,
+  });
+  assert.strictEqual(applied.customized, true);
+  assert.strictEqual(applied.plan, null);
+  assert.strictEqual(applied.config.chapterWords, 3200);
 });
 
 test('deriveTargets 按范文比例折算非默认的全章字数', () => {

@@ -1150,14 +1150,27 @@ router.post('/chat', async (req, res) => {
     // 写法配置只是「作者的偏好」，绝不能因为它把整轮对话拖成 500。
     let shapeProfile = DEFAULT_SHAPE_PROFILE;
     let styleDialogueTarget = null;
+    let targetWordsPlan = null;
     if (workId) {
       try {
         const writingRow = await get(
-          'SELECT writing_config FROM works WHERE id = ? AND user_id = ?',
+          'SELECT writing_config, target_words, outline FROM works WHERE id = ? AND user_id = ?',
           [workId, req.userId]
         );
         const rawWritingConfig = writingRow ? writingRow.writing_config : '';
         let writingConfigValue = writingConfig.normalizeConfig(rawWritingConfig);
+        // P0：让全书目标字数真正参与「分几章、单章多少字」。
+        // 只对「从未保存过写法配置」的作品生效；作者显式存过 writing_config
+        // 时保留原值，避免这次改动把老作品的单章字数悄悄换掉。
+        // POLICY_MODE=legacy 可一键退回收编前的行为。
+        if (!policyMode.isLegacy()) {
+          const applied = writingConfig.applyTargetWordsToConfig(rawWritingConfig, {
+            targetWords: writingRow ? writingRow.target_words : 0,
+            outline: writingRow ? writingRow.outline : '',
+          });
+          writingConfigValue = applied.config;
+          targetWordsPlan = applied.plan;
+        }
         // 文风卡与写法检查无法同时满足时，让形态检查让路：
         // 否则写手会同时收到两个相反的指令，改到哪边都不合格。
         // 只放宽发生冲突的那一项，其余阈值保持作者的设置。
@@ -1178,6 +1191,36 @@ router.post('/chat', async (req, res) => {
         shapeProfile = resolveShapeProfile(writingConfigValue);
         if (Number.isFinite(styleDialogueTarget)) {
           shapeProfile = Object.freeze({ ...shapeProfile, styleDialogueTarget });
+        }
+        if (targetWordsPlan) {
+          const fromOutline = targetWordsPlan.source === 'outline';
+          const reason = fromOutline
+            ? `大纲写了 ${targetWordsPlan.outlineChapters} 章，全书目标 ${targetWordsPlan.targetWords} 字，单章按 ${targetWordsPlan.chapterWords} 字分配。`
+            : `全书目标 ${targetWordsPlan.targetWords} 字，按每章约 ${targetWordsPlan.defaultChapterWords} 字估 ${targetWordsPlan.plannedChapters} 章，单章定为 ${targetWordsPlan.chapterWords} 字。`;
+          await decisions.record({
+            userId: req.userId,
+            workId,
+            chapterId: chapterId || '',
+            stage: 'plan',
+            actor: 'planner',
+            step: 'chapter_words_plan',
+            basis: {
+              targetWords: targetWordsPlan.targetWords,
+              outlineChapters: targetWordsPlan.outlineChapters,
+              defaultChapterWords: targetWordsPlan.defaultChapterWords,
+              source: targetWordsPlan.source,
+              policyMode: policyMode.mode(),
+            },
+            decision: {
+              chapterWords: targetWordsPlan.chapterWords,
+              plannedChapters: targetWordsPlan.plannedChapters,
+              changed: targetWordsPlan.changed === true,
+            },
+            reason,
+            model: role && role.model ? role.model : (aiConfig.getConfig().deepseek?.model || ''),
+            thinking: 'disabled',
+            dedupeKey: `plan:${workId}:${chapterId || ''}:${targetWordsPlan.chapterWords}:${targetWordsPlan.plannedChapters}`,
+          });
         }
         // 非空但不是合法对象：配置被写坏了。与「从未配置」（空串，回落默认）区分开，
         // 只记日志，不拦这一轮。
