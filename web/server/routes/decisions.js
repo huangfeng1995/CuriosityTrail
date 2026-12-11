@@ -1,12 +1,12 @@
 'use strict';
 
 /**
- * Agent 决策记录查询。
+ * Agent 决策记录查询与反馈。
  *
- *   GET /api/decisions?workId=&chapterId=&stage=&limit=
+ *   GET  /api/decisions?workId=&chapterId=&stage=&limit=
+ *   POST /api/decisions/:id/dispute  作者标记「这条判断不对」
  *
- * 只读接口，给「工作记录」和排障用。不提供写入口：
- * 决策由 ai.js 在自审/规划时自动写入。
+ * 查询只读；反馈只改这一条记录，不反过来改历史判断。
  */
 
 const express = require('express');
@@ -45,6 +45,21 @@ router.get('/', async (req, res) => {
   } catch (err) {
     console.error('[decisions] 查询失败:', err.message);
     res.status(500).json({ error: '查询决策记录失败' });
+  }
+});
+
+router.post('/:id/dispute', async (req, res) => {
+  try {
+    const row = await decisions.dispute({
+      userId: req.userId,
+      id: req.params.id,
+      note: req.body?.note,
+    });
+    if (!row) return res.status(404).json({ error: '未找到这条判断' });
+    res.json({ decision: row });
+  } catch (err) {
+    console.error('[decisions] 记录反馈失败:', err.message);
+    res.status(500).json({ error: '记录反馈失败' });
   }
 });
 

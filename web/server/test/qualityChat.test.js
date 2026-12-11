@@ -525,3 +525,32 @@ test('判定调用抛错：正文原样交付，不返回 500', async () => {
   assert.ok(action.qualityReview, '确定性判定通过时仍应给出自审结果');
   assert.strictEqual(action.qualityReview.passed, true);
 });
+
+test('工作记录可查，作者能标记「这条判断不对」', async () => {
+  const workId = await seedWork({ enabled: true });
+  fakeModel.setQueue([writerResponse(calmText()), judgePass()]);
+  fakeModel.setDefault({ content: '', finishReason: 'stop' });
+
+  await chat('写这一章', { workId });
+
+  const listed = await server.request(`/api/decisions?workId=${workId}`);
+  assert.strictEqual(listed.status, 200);
+  const body = await listed.json();
+  assert.ok(body.decisions.length > 0, '自审后应有决策记录');
+  const policy = body.decisions.find((row) => row.step === 'review_policy');
+  assert.ok(policy, '应记录守门自审策略');
+  assert.strictEqual(policy.disputedAt, '');
+
+  const feedback = await server.request(`/api/decisions/${policy.id}/dispute`, {
+    method: 'POST',
+    body: { note: '这章不需要两轮' },
+  });
+  assert.strictEqual(feedback.status, 200);
+  const updated = await feedback.json();
+  assert.ok(updated.decision.disputedAt);
+  assert.strictEqual(updated.decision.disputeNote, '这章不需要两轮');
+
+  const again = await server.request(`/api/decisions?workId=${workId}`);
+  const rows = (await again.json()).decisions;
+  assert.ok(rows.find((row) => row.id === policy.id).disputedAt);
+});

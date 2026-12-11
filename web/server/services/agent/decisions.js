@@ -155,6 +155,8 @@ async function list({ userId, workId = '', chapterId = '', stage = '', limit = 5
     tokensIn: row.tokens_in,
     tokensOut: row.tokens_out,
     latencyMs: row.latency_ms,
+    disputedAt: row.disputed_at || '',
+    disputeNote: row.dispute_note || '',
     createdAt: row.created_at,
   }));
 }
@@ -169,8 +171,34 @@ async function getById({ userId, id }) {
   ) || null;
 }
 
+/**
+ * 作者标记「这条判断不对」。
+ *
+ * 只改这一条记录，不回溯改历史判断；同一作品后续同类判断由 agent
+ * 在读取工作记录时自行参考，不在这一步静默改行为。
+ */
+async function dispute({ userId, id, note = '' } = {}) {
+  if (!userId || !id) return null;
+  const now = new Date().toISOString();
+  const result = await run(
+    `UPDATE work_decisions
+        SET disputed_at = ?, dispute_note = ?
+      WHERE id = ? AND user_id = ? AND disputed_at = ''`,
+    [now, String(note || '').slice(0, 300), id, userId]
+  );
+  if (!result.changes) {
+    const existing = await get('SELECT id FROM work_decisions WHERE id = ? AND user_id = ?', [
+      id,
+      userId,
+    ]);
+    if (!existing) return null;
+  }
+  return getById({ userId, id });
+}
+
 module.exports = {
   record,
   list,
   getById,
+  dispute,
 };
