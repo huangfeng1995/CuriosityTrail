@@ -13,6 +13,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 
 const shapeRepair = require('../services/agent/shapeRepair');
+const shapeRepairTasks = require('../services/agent/shapeRepairTasks');
 const { countWords } = require('../services/wordCount');
 const { resolveShapeProfile } = require('../services/agent/shapeProfile');
 
@@ -175,6 +176,40 @@ test('后台修补与验收读同一份作品配置：放宽短句上限后不�
     !relaxed.delivery.blocking.some((row) => row.kind === 'short_sentence'),
     '作品把短句上限调到 100% 后，后台修补不能再按范文的 18.4% 挑毛病'
   );
+});
+
+test('后台修补建议：新引入复读对白时不交付该建议，干净修订照常保留', () => {
+  const rows = Array.from(
+    { length: 8 },
+    (_, index) => `第${index}段叙述，他把手里的东西放到案上，等着门外的回答。`
+  );
+  const body = rows.join('\n\n');
+  const repeated = [...rows];
+  repeated[1] = '“城北那口井三年前就封了。”老周放下炉钩子。';
+  repeated[5] = '“城北那口井三年前就封了。”他又说了一遍。';
+  const result = { ok: true, content: repeated.join('\n\n'), rounds: 1 };
+
+  const blocked = shapeRepairTasks.guardRepairContinuity({
+    body,
+    content: result.content,
+    plan: { beats: [{ id: 'B1', paragraphs: 8 }] },
+    namedCast: [],
+    result,
+  });
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.content, '');
+  assert.deepEqual(blocked.continuityBlocked, ['repeat_quote']);
+  assert.match(blocked.note, /保留原稿/);
+
+  const clean = shapeRepairTasks.guardRepairContinuity({
+    body,
+    content: body,
+    plan: { beats: [{ id: 'B1', paragraphs: 8 }] },
+    namedCast: [],
+    result,
+  });
+  assert.equal(clean.ok, true);
+  assert.strictEqual(clean, result);
 });
 
 test('修补提示词里的质感阈值跟随作品配置', () => {

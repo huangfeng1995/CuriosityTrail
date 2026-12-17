@@ -133,7 +133,7 @@ function groupBody(label, offset) {
   return groupRows(label, offset).join('\n\n');
 }
 
-/** 一份合格的节拍表：四拍、每拍 10 段，合计 40 段。 */
+/** 一份合格的节拍表：四拍，每拍都写清四件事。 */
 function validPlanJson() {
   const beat = (id, type, goal, infoGain, endHook) => ({
     id,
@@ -143,7 +143,10 @@ function validPlanJson() {
     cost: `${goal}要付的代价`,
     delta: { variable: '处境', from: '起点', to: '终点' },
     infoGain,
-    paragraphs: 10,
+    actor: '主角',
+    choice: `选择${goal}`,
+    givesUp: `${goal}要付的代价`,
+    newInfo: infoGain,
     endHook,
   });
   return JSON.stringify({
@@ -344,7 +347,7 @@ test('enforceShape=false：正文照常下发，不做形态重写，交付不�
     [],
     '形态检查关掉后交付判定不应产生 blocking'
   );
-  assert.deepStrictEqual(action.shapeShortfall, [], '不应留下形态缺口清单');
+  assert.strictEqual(action.shapeShortfall, undefined, '不再有形态缺口清单');
   assert.ok(
     !events.some((event) => /补对白|正在重写缺少节拍的组/.test(event.label || '')),
     '不应出现形态重写或补对白的进度信号'
@@ -352,16 +355,14 @@ test('enforceShape=false：正文照常下发，不做形态重写，交付不�
 });
 
 // ---------------------------------------------------------------------------
-// 2. 空串（从未配置）：行为与接入前一致——照样形态重写、照样挂徽标
+// 2. 空串（从未配置）：行为与接入前一致——正文照常下发，形态只作诊断
 // ---------------------------------------------------------------------------
 
-test('writing_config 为空串：行为与接入前一致，仍触发形态重写并挂徽标', async () => {
+test('writing_config 为空串：行为与接入前一致，正文照常下发，不再做形态重写', async () => {
   const { workId, chapterId } = await seedChapter();
   const before = fakeModel.calls.length;
   fakeModel.setQueue(baseQueue());
-  // 形态重写与对白兜底的调用都回同一批段落：重写成功但对白仍然为零，
-  // 于是交付时必须如实挂出形态徽标。
-  fakeModel.setDefault(rewriteReply());
+  fakeModel.setDefault(coverageReply());
 
   const events = await chat('写这一章', { workId, chapterId });
   const action = events.find((event) => event.type === 'action');
@@ -369,19 +370,13 @@ test('writing_config 为空串：行为与接入前一致，仍触发形态重�
   assert.ok(action, '正文应当照常下发');
 
   const calls = fakeModel.calls.slice(before);
-  assert.ok(calls.length > 4, `形态检查开启时必须比重写多出调用，实际 ${calls.length} 次`);
   assert.ok(
-    calls.some((call) => /对白不足|本拍段落形态不合规/.test(instructionOf(call))),
-    '形态检查开启时必须发出形态/对白驱动的重写指令'
-  );
-  assert.match(
-    action.reason || '',
-    /段落自检/,
-    '形态仍不合规时必须挂出形态徽标'
+    !calls.some((call) => /对白不足|本拍段落形态不合规/.test(instructionOf(call))),
+    '形态与对白占比只是参考数值，不再驱动重写'
   );
   assert.ok(
     (action.beatCheck.shapeDelivery.blocking || []).length > 0,
-    '默认 profile 下这段无对白正文必须仍被拦下'
+    '默认 profile 下这段无对白正文仍会被检出，但检出不影响交付'
   );
 });
 
@@ -409,25 +404,29 @@ test('writing_config 写坏（非合法 JSON）：回落默认标准，正文照
 
   const before = fakeModel.calls.length;
   fakeModel.setQueue(baseQueue());
-  fakeModel.setDefault(rewriteReply());
+  fakeModel.setDefault(coverageReply());
 
   const events = await chat('写这一章', { workId, chapterId });
   const action = events.find((event) => event.type === 'action');
 
   assert.ok(action, '配置写坏不能把整轮对话拖成失败');
   assert.ok(action.content.includes('第一组第1段'));
-  // 回落到默认标准：与空串一样仍会做形态重写。
+  // 回落到默认标准：与空串一样不触发形态重写，交付的形态判定按默认 profile 算。
   assert.ok(
-    fakeModel.calls.slice(before).some((call) => /对白不足|本拍段落形态不合规/.test(instructionOf(call))),
+    !fakeModel.calls.slice(before).some((call) => /对白不足|本拍段落形态不合规/.test(instructionOf(call))),
+    '写坏的配置必须回落默认形态标准'
+  );
+  assert.ok(
+    (action.beatCheck.shapeDelivery.blocking || []).length > 0,
     '写坏的配置必须回落默认形态标准'
   );
 });
 
 // ---------------------------------------------------------------------------
-// 4. 文风卡与写法检查冲突：形态检查让路，不再逼写手补对白
+// 4. 文风卡与写法检查冲突：规划不再派对白占比，也不再逼写手补对白
 // ---------------------------------------------------------------------------
 
-test('文风卡要求对白不超过 10%：本轮不再触发补对白，规划目标朝 10% 走', async () => {
+test('文风卡要求对白不超过 10%：本轮不再触发补对白，规划也不再派对白占比', async () => {
   const { workId, chapterId } = await seedChapter();
   const user = await get('SELECT id FROM users WHERE phone = ?', [server.phone]);
   const now = new Date().toISOString();
@@ -447,7 +446,7 @@ test('文风卡要求对白不超过 10%：本轮不再触发补对白，规划�
 
   const before = fakeModel.calls.length;
   fakeModel.setQueue(baseQueue());
-  fakeModel.setDefault(rewriteReply());
+  fakeModel.setDefault(coverageReply());
 
   const events = await chat('写这一章', { workId, chapterId });
   const action = events.find((event) => event.type === 'action');
@@ -463,12 +462,14 @@ test('文风卡要求对白不超过 10%：本轮不再触发补对白，规划�
       .join('\n---\n')}`
   );
 
-  // 规划请求里的对白目标应改成 10%，而不是范文的 18%。
+  // 规划请求里不再有对白占比目标，只要求把四件事写清。
   const planCall = calls.find((call) =>
     String((call.messages || [])[0]?.content || '').includes('你是章节节拍规划器')
   );
   assert.ok(planCall, '应当先调节拍规划器');
-  assert.match(String(planCall.messages[0].content), /目标 10%，不得低于 0%，不得超过 27%/);
+  const planSystem = String(planCall.messages[0].content);
+  assert.doesNotMatch(planSystem, /dialoguePercent/, '规划不再派对白占比');
+  assert.match(planSystem, /actor（谁做出选择）/);
 });
 
 // ---------------------------------------------------------------------------

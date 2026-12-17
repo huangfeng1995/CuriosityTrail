@@ -41,9 +41,13 @@ const { runAgentLoop } = require('../services/agent/loop');
 const {
   generateBeatPlan,
   checkBeatCoverage,
+  extractRequiredEvents,
+  attachRequiredEvents,
   formatBeatPlan,
   buildRewriteInstruction,
-  reconcilePlanTargets,
+  validateCoverage,
+  requiredEventAudit,
+  requiredEventMissingReason,
   beatBadge,
   checkWordShares,
   DANGER_TYPE,
@@ -56,7 +60,7 @@ const planStore = require('../services/agent/planStore');
 const backgroundFacts = require('../services/pipeline/backgroundFacts');
 const referenceAnchor = require('../services/agent/referenceAnchor');
 const segmentWriter = require('../services/agent/segmentWriter');
-const shapeRepairCore = require('../services/agent/shapeRepair');
+const readerReview = require('../services/agent/readerReview');
 const shapeRepairTasks = require('../services/agent/shapeRepairTasks');
 const { checkAnchors } = require('../services/pipeline/anchorCheck');
 const knowledgeScan = require('../services/pipeline/knowledgeScan');
@@ -71,6 +75,9 @@ const {
   mergeFindings,
   buildRevisionInstruction,
   applyRevisions,
+  findingKeyOf,
+  repairChapterContinuity,
+  reviewContinuityBlocking,
   summarize,
 } = require('../services/agent/qualityReview');
 const { parseWorkConfig } = require('../services/agent/qualityConfig');
@@ -107,6 +114,11 @@ const WRITE_TIMEOUT_MS = 150000;
 const SEGMENT_CALL_TIMEOUT_MS = 90000;
 /** 覆盖自检上限：超时按「未自检」交付，不阻塞。正文 5000 字实测约 1.4s */
 const CHECK_TIMEOUT_MS = 30000;
+/** 读者审单批（8 段）的输出上限：每段一条结论，含改写文本时最占额度 */
+const READER_REVIEW_MAX_TOKENS = 4000;
+/** 连续性疑似矛盾复核：只输出逐对 true/false，不需要长文 */
+const CONTINUITY_REVIEW_MAX_TOKENS = 2000;
+const CONTINUITY_REVIEW_TIMEOUT_MS = 45000;
 /**
  * 整轮预算。
  *
@@ -1152,11 +1164,13 @@ router.post('/chat', async (req, res) => {
     // 写法配置只是「作者的偏好」，绝不能因为它把整轮对话拖成 500。
     let shapeProfile = DEFAULT_SHAPE_PROFILE;
     let styleDialogueTarget = null;
+    // 文风卡里的禁写词：读者审改写段落时也不许写进去。
+    let styleBannedWords = [];
     let targetWordsPlan = null;
     if (workId) {
       try {
         const writingRow = await get(
-          'SELECT writing_config, target_words, outline FROM works WHERE id = ? AND user_id = ?',
+          'SELECT writing_config, target_words, outline, genre FROM works WHERE id = ? AND user_id = ?',
           [workId, req.userId]
         );
         const rawWritingConfig = writingRow ? writingRow.writing_config : '';
@@ -1198,6 +1212,10 @@ router.post('/chat', async (req, res) => {
           if (Number.isFinite(relaxed.dialogueTarget)) {
             styleDialogueTarget = relaxed.dialogueTarget;
           }
+          styleBannedWords = [
+            ...((effectiveStyle.good && effectiveStyle.good.rules.bannedWords) || []),
+            ...((effectiveStyle.bad && effectiveStyle.bad.rules.bannedWords) || []),
+          ].filter(Boolean);
         } catch (styleErr) {
           // 文风卡读取失败不影响写作，也不改变写法配置。
           console.error('[ai] 读取文风卡失败（忽略冲突检查）:', styleErr.message);
@@ -1289,6 +1307,21 @@ router.post('/chat', async (req, res) => {
     const planningEnabled = roleKey === 'writer' && Boolean(chapterId);
     let beatPlan = null;
     let planDegraded = '';
+    // 「必须依次发生的事件」原句：优先取本章大纲，其次取作者本次指令。
+    // 规划器可能概括或漏掉其中几件，因此原句要单独保留并直接给写手/自检。
+    let chapterOutlineForPlan = '';
+    if (planningEnabled) {
+      try {
+        const outlineRow = await get('SELECT outline FROM chapters WHERE id = ?', [chapterId]);
+        chapterOutlineForPlan = outlineRow ? String(outlineRow.outline || '') : '';
+      } catch (err) {
+        console.error('读取本章大纲失败（继续用作者指令核对必发事件）：', err.message);
+      }
+    }
+    const outlineRequiredEvents = extractRequiredEvents(chapterOutlineForPlan);
+    const requiredEvents = outlineRequiredEvents.length
+      ? outlineRequiredEvents
+      : extractRequiredEvents(message);
     // 非空表示本轮直接复用了已落库的拍表：不跑 brief、不跑规划模型调用。
     let reusedPlan = null;
     let brief = null;
@@ -1306,6 +1339,34 @@ router.post('/chat', async (req, res) => {
     // HP12 暂停点：本轮要么停下来等作者选（pausePlan），要么带着已选的约束写（chosenOption）。
     let pausePlan = null;
     let chosenOption = null;
+    // 写手提问（信息不足）：pending = 停下来等作者答；answers = 已答，带着答案写。
+    let writerAskPending = null;
+    let writerAnswers = null;
+    // 本轮采用的拍表行 id：写手提问落库、恢复都要用它。
+    let planRowId = '';
+    // 写手提问暂停：把问题推给作者，本轮到此为止（不落助手消息、不写正文）。
+    const pauseForWriterAsk = (planId, questions, reason) => {
+      send({ type: 'writer_ask', planId, chapterId, questions });
+      send({
+        type: 'done',
+        conversationId: conversation.id,
+        userMessageId: insertedUserMessageId || (reusedUserMessage && reusedUserMessage.id) || '',
+        provider: name,
+        stopReason: 'need_info',
+        traceId,
+      });
+      console.log(
+        JSON.stringify({
+          event: 'ai_writer_ask',
+          traceId,
+          userId: req.userId,
+          chapterId,
+          planId,
+          reason,
+          questions: questions.length,
+        })
+      );
+    };
 
     if (planningEnabled) {
       send({ type: 'agent_thinking', label: '正在规划本章节拍' });
@@ -1363,7 +1424,20 @@ router.post('/chat', async (req, res) => {
             beatPlan = reusable.plan;
             brief = reusable.brief || null;
             planDegraded = 'reused';
+            planRowId = reusable.row ? reusable.row.id : '';
             send({ type: 'agent_thinking', label: '复用本章已有节拍表' });
+
+            // 写手提问的对账：库里这一行带着问题，就分「已答」和「没答」两种。
+            //   没答 → 本轮再把问题面板推一次，不替作者编答案
+            //   已答 → 答案作为「作者补充事实」注入，写手不得再问
+            const ask = planStore.writerAskOf(reusable.plan);
+            if (ask) {
+              if (ask.answers) {
+                writerAnswers = { questions: ask.questions, answers: ask.answers };
+              } else {
+                writerAskPending = { planId: planRowId, questions: ask.questions };
+              }
+            }
 
             // 暂停点的对账：库里这一行是什么状态，决定本轮停还是写。
             //   awaiting_choice → 再停一次（作者回来还没选，不替他做主）
@@ -1372,7 +1446,7 @@ router.post('/chat', async (req, res) => {
             //
             // 暂停点是模板能力：关掉 template 的作品不读这一行状态，
             // 与 P.3.2「写入侧同样先读 works.template，未启用直接 return」一致。
-            if (pipelineEnabled) {
+            if (pipelineEnabled && !writerAskPending) {
               const row = reusable.row || {};
               const options = planStore.parseOptions(row.options);
               const pause = planStore.pausePointOf(reusable.plan);
@@ -1787,16 +1861,12 @@ router.post('/chat', async (req, res) => {
             ground: planGround,
             allowedTypes: allowedBeatTypes,
             previousMainType,
-            profile: shapeProfile,
           });
         }
 
         const planMs = Date.now() - planStartedAt;
         if (planOut.plan) {
           beatPlan = planOut.plan;
-          // 复用旧拍表时，事件链保持不变，但篇幅/段数/对白目标要按作者
-          // 当前的写法配置重新折算；新规划的表这一步是幂等的。
-          beatPlan = reconcilePlanTargets(beatPlan, shapeProfile);
           const planNotes = [];
           // 大纲模式下把 brief 的核心 loss 固定到 B1，避免第 1 组被写成
           // 上山准备/收猎物/政治议论，核心选择却没有落点。
@@ -1916,6 +1986,15 @@ router.post('/chat', async (req, res) => {
             gap = evaluatePlanGaps(beatPlan);
           }
 
+          // 必发事件在重排、brief 落位之后挂载：重排可能换掉整份 beats，
+          // 挂早了会丢；复用旧拍表时也要补挂，否则历史章节重写没有这份约束。
+          if (requiredEvents.length) {
+            attachRequiredEvents(
+              beatPlan,
+              outlineRequiredEvents.length ? chapterOutlineForPlan : message
+            );
+          }
+
           const degradedParts = planNotes.slice();
           // 无大纲兜底时，把「资料里找不到出处」的实体记成警告；有大纲时
           // 无出处实体会在规划阶段被拒绝，不会走到这里。
@@ -1978,6 +2057,7 @@ router.post('/chat', async (req, res) => {
                 status: freshPause ? 'awaiting_choice' : 'confirmed',
                 options: freshPause ? freshPause.options : [],
               });
+              planRowId = savedPlanId;
               // 事件链已落库：编辑区顶部入口据此显示「AI 拟的，可改」。
               // 这只是一条同步信号，不替代正文 action，也不进会话历史。
               send({
@@ -2042,6 +2122,16 @@ router.post('/chat', async (req, res) => {
               `\n\n---\n\n## 本节拍已定（作者选定，硬约束）\n` +
               `${chosenOption.label}；后果：${chosenOption.consequence}\n` +
               '这一拍按作者的选择写，不得改回其他选项，也不得把未选的选项写进正文。';
+          }
+          // 作者已回答写手的提问：答案就是本章的补充事实，压过节拍表里的推测。
+          if (writerAnswers) {
+            const rows = writerAnswers.answers.map(
+              (item) => `- ${item.question}\n  答：${item.answer}`
+            );
+            chatMessages[0].content +=
+              `\n\n---\n\n## 作者补充事实（已回答，硬约束）\n` +
+              `${rows.join('\n')}\n` +
+              '这些是作者给的事实：与题面、节拍表冲突时以作者的回答为准；不得改写、不得推翻，也不得再提问。';
           }
         } else {
           planDegraded = planOut.reason || 'failed';
@@ -2136,6 +2226,15 @@ router.post('/chat', async (req, res) => {
               options: pausePlan.options.length,
             })
           );
+          return;
+        }
+
+        // ---- 写手提问还没人答 ----
+        //
+        // 上一轮写手认为信息不足停下了，作者回来还没答：把问题面板再推一次，
+        // 不替他编答案，也不重新规划。
+        if (writerAskPending && !roundSignal.aborted) {
+          pauseForWriterAsk(writerAskPending.planId, writerAskPending.questions, 'resume_pending');
           return;
         }
       } catch (err) {
@@ -2241,6 +2340,22 @@ router.post('/chat', async (req, res) => {
     // 分段起稿时每次调用各自计时：一组超时只丢这一组，不连坐整章。
     const segmentSignal = () =>
       AbortSignal.any([roundSignal, AbortSignal.timeout(SEGMENT_CALL_TIMEOUT_MS)]);
+    // 读者审的一次模型调用：只要 JSON，不带工具、不流式。
+    const readerReviewRun = async ({ system, user, signal }) => {
+      const result = await provider.chat({
+        messages: [
+          { role: 'system', content: system },
+          { role: 'user', content: user },
+        ],
+        jsonOutput: true,
+        maxTokens: READER_REVIEW_MAX_TOKENS,
+        signal,
+      });
+      const raw = String(result.content || '');
+      return { content: raw, parsed: parseModelJson(raw), usage: result.usage || null };
+    };
+    // 读者审每一遍的记账：起稿后一遍、交付前一遍，交付时写进 payload.readerReview。
+    const readerReviewPasses = [];
 
     let finalResult;
     let segmented = null;
@@ -2251,7 +2366,7 @@ router.post('/chat', async (req, res) => {
       // ---- 分段起稿 ----
       //
       // 每组一次模型调用。每组都带完整节拍表、已写正文尾部和
-      // 本组段数/字数目标；只有最后一组允许收束并埋章末钩子。
+      // 本组要写清的事；只有最后一组允许收束并埋章末钩子。
       send({ type: 'agent_thinking', label: '正在按节拍分组起稿' });
 
       segmentRun = async ({ instruction }) => {
@@ -2263,7 +2378,7 @@ router.post('/chat', async (req, res) => {
 
         const segmentParsed = result.parsed;
         let content = '';
-        // 扩写按逐拍返回（beats[].paragraphs），这里拼成正文供长度统计与落库。
+        // 重写按逐拍返回（beats[].paragraphs），这里拼成正文供长度统计与落库。
         if (Array.isArray(segmentParsed?.beats)) {
           content = segmentParsed.beats
             .flatMap((beat) => (Array.isArray(beat?.paragraphs) ? beat.paragraphs : []))
@@ -2295,8 +2410,9 @@ router.post('/chat', async (req, res) => {
         characters: planCharacterNames,
         profile: shapeProfile,
         runSegment: segmentRun,
-        // 起稿只拿预算表里的 4 次：3 组初稿 + 最多 1 次续写。
-        // 续写是最低优先级，剩余的 4 次留给重写与扩写。
+        // 作者已经答过问题：本章不再允许提问，必须一次写完。
+        allowAsk: !writerAnswers,
+        // 起稿只拿预算表里的 4 次：3 组初稿 + 1 次余量（失败重试、带答案重跑）。
         maxCalls: segmentWriter.SEGMENT_CALL_BUDGET.draft,
         log: (entry) => {
           console.log(
@@ -2309,12 +2425,11 @@ router.post('/chat', async (req, res) => {
             })
           );
         },
-        progress: ({ phase, index, total, beatIds }) => {
-          const label =
-            phase === 'continue'
-              ? `第 ${index + 1}/${total} 组写短了，正在续写`
-              : `正在写第 ${index + 1}/${total} 组（${beatIds.join('、')}）`;
-          send({ type: 'agent_thinking', label });
+        progress: ({ index, total, beatIds }) => {
+          send({
+            type: 'agent_thinking',
+            label: `正在写第 ${index + 1}/${total} 组（${beatIds.join('、')}）`,
+          });
         },
       });
 
@@ -2326,13 +2441,9 @@ router.post('/chat', async (req, res) => {
           role: roleKey,
           groups: segmented.groups.length,
           calls: segmented.callCount,
-          continuations: segmented.continuations,
           degraded: segmented.degraded,
           paragraphs: segmentWriter.splitParagraphs(segmented.content).length,
           chars: countWords(segmented.content),
-          // 起稿当场收段的记账：合并了多少次、哪几拍合不动。
-          draftTrimmed: segmented.draftTrimmed || 0,
-          draftOverflow: segmented.draftOverflow || [],
           // 前情账本注入次数与拼接后检出的连续性问题（重复描写 / 时间倒序）。
           ledgerGroups: segmented.ledgerGroups || 0,
           continuityIssues: segmented.continuityIssues || [],
@@ -2343,6 +2454,94 @@ router.post('/chat', async (req, res) => {
           usage: segmented.usage,
         })
       );
+
+      // ---- 写手提问（信息不足）----
+      //
+      // 写手没写正文、只回了问题：把问题落进拍表那一行，状态转 awaiting_choice，
+      // 本轮到此为止。作者答完再发起同一轮写作，走计划复用，答案作为补充事实注入。
+      if (segmented.needInfo && !roundSignal.aborted) {
+        let askPlanId = '';
+        try {
+          askPlanId =
+            (await planStore.saveWriterAsk({
+              workId,
+              chapterId,
+              plan: beatPlan,
+              brief,
+              questions: segmented.needInfo.questions,
+            })) || '';
+        } catch (err) {
+          console.error('[ai] 写手提问落库失败，本轮按没有提问处理:', err.message);
+        }
+        if (askPlanId) {
+          planRowId = askPlanId;
+          pauseForWriterAsk(
+            askPlanId,
+            segmented.needInfo.questions,
+            `group_${(segmented.needInfo.groupIndex || 0) + 1}`
+          );
+          return;
+        }
+      }
+
+      // ---- 读者审（起稿后一遍）----
+      //
+      // 逐组审：这一段读者多知道了什么、谁做了选择、是不是把前文换个说法
+      // 再讲一遍。答不上来的段直接删，重复的段删掉或改写。
+      // 删改结果写回分组，后面的缺拍重写才不会把它们带回来。
+      if (!roundSignal.aborted && segmented.content) {
+        send({ type: 'agent_thinking', label: '正在以读者视角逐段审稿' });
+        const reviewStartedAt = Date.now();
+        let earlier = '';
+        for (const group of segmented.groups) {
+          if (roundSignal.aborted) break;
+          const review = await readerReview.reviewChapterByReader({
+            text: group.content,
+            earlierText: earlier,
+            plan: beatPlan,
+            bannedWords: styleBannedWords,
+            allowEditUserText: false,
+            // 章末钩子只由最后一组负责。
+            checkHook: group.isLast,
+            runReview: readerReviewRun,
+            signal: AbortSignal.any([roundSignal, AbortSignal.timeout(SEGMENT_CALL_TIMEOUT_MS)]),
+            log: (entry) =>
+              console.log(
+                JSON.stringify({
+                  event: 'ai_reader_review',
+                  traceId,
+                  userId: req.userId,
+                  role: roleKey,
+                  pass: 'draft',
+                  group: group.index + 1,
+                  ...entry,
+                })
+              ),
+          });
+          group.content = review.text;
+          earlier = [earlier, review.text].filter(Boolean).join('\n\n');
+          readerReviewPasses.push({ pass: 'draft', group: group.index + 1, ...review.stats });
+        }
+        const recomposed = segmentWriter.composeChapterContent({
+          groups: segmented.groups,
+          existingBody: '',
+          mergeScenes: segmented.mergeScenes,
+          profile: shapeProfile,
+        });
+        segmented.content = segmentWriter.normalizeChapterShape(recomposed.content, shapeProfile).content;
+        segmented.chars = countWords(segmented.content);
+        console.log(
+          JSON.stringify({
+            event: 'ai_reader_review_done',
+            traceId,
+            userId: req.userId,
+            role: roleKey,
+            pass: 'draft',
+            durationMs: Date.now() - reviewStartedAt,
+            passes: readerReviewPasses,
+          })
+        );
+      }
 
       // 把分段结果包装成和单次起稿一样的形状，后面的自检、重写、落库
       // 全部走同一套逻辑，不再维护第二条分发路径。
@@ -2494,8 +2693,6 @@ router.post('/chat', async (req, res) => {
     let wordSharesReport = null;
     let beatRewrite = false;
     let beatRewriteFailed = false;
-    // 因形态问题被 85% 守卫回滚的重写组：交付门禁据此决定阻断还是放行。
-    let rewriteReverts = [];
 
     const isProse = ['replace', 'append', 'insert'].includes(payload.action) && !payload.parseFailed;
 
@@ -2631,6 +2828,155 @@ router.post('/chat', async (req, res) => {
         })),
       })
     );
+
+    // 作者写作前的正文只在需要删段/改段时才读。允许自审修改作者文字时，
+    // 模型改写可以碰这些段落，但「静默删除」仍由调用点单独决定是否放行。
+    let priorText = null;
+    let priorTextLoaded = false;
+    let allowEditUserText = false;
+    const loadPriorText = async () => {
+      if (priorTextLoaded) return priorText || '';
+      priorTextLoaded = true;
+      if (!chapterId) return '';
+      try {
+        const priorRow = await get('SELECT content FROM chapters WHERE id = ?', [chapterId]);
+        priorText = priorRow && typeof priorRow.content === 'string' ? priorRow.content : '';
+      } catch (err) {
+        console.error('[ai] 读取写作前正文失败（按无保护文本继续）:', err.message);
+        priorText = '';
+      }
+      return priorText || '';
+    };
+    const scanContinuity = (text) =>
+      beatPlan && isProse
+        ? segmentWriter.detectChapterContinuityIssues({
+            plan: beatPlan,
+            body: text,
+            characters: planCharacterNames,
+          })
+        : { issues: [], blocking: [], warnings: [] };
+
+    // 后续缺拍重写、字数统计都从分组重新拼正文；回滚或删段后必须同步，
+    // 否则 payload 已恢复，下一次拼接又把旧版本带回来。
+    const syncSegmentedContent = () => {
+      if (segmented && Array.isArray(segmented.groups)) {
+        segmented.content = segmented.groups.map((group) => group.content).join('\n\n');
+      }
+    };
+
+    const syncContinuityReport = (report) => {
+      chapterContinuity = report;
+      if (beatCheck) {
+        beatCheck.chapterContinuityIssues = report.issues;
+        beatCheck.chapterContinuityWarnings = report.warnings;
+      }
+    };
+
+    /**
+     * 一次正文改写后的立即复检。
+     *
+     * 只把「这次新引入」的阻断当回滚理由；修改前已经存在的问题交给原有
+     * 重写/最终门禁继续处理。新引入的整段重演先尝试精确删除，删不干净
+     * 或属于复读对白、时间倒序时，恢复本次修改前的正文与分段。
+     */
+    const guardContinuityAfterEdit = async ({
+      stage,
+      beforeText,
+      beforeReport,
+      groups = null,
+      beforeGroups = null,
+    }) => {
+      const afterText = String(payload.content || '');
+      const afterReport = scanContinuity(afterText);
+      const introduced = segmentWriter.diffContinuityIssues(
+        beforeReport.blocking,
+        afterReport.blocking
+      );
+      const baseLog = {
+        event: 'ai_continuity_after_edit',
+        traceId,
+        userId: req.userId,
+        stage,
+        beforeBlocking: beforeReport.blocking.length,
+        afterBlocking: afterReport.blocking.length,
+        introduced: introduced.map((issue) => ({
+          kind: issue.kind,
+          against: Number(issue.against) + 1,
+          paragraph: Number(issue.paragraph) + 1,
+        })),
+      };
+
+      if (!introduced.length) {
+        syncContinuityReport(afterReport);
+        // 只有这次编辑确实来自分组（重写/扩写/补对白）才覆盖分组缓存；
+        // 自审、压缩、段落合并传 groups=null，不能用旧分组覆盖新正文。
+        if (groups && segmented) {
+          segmented.groups = groups;
+          syncSegmentedContent();
+        }
+        console.log(JSON.stringify({ ...baseLog, action: 'keep' }));
+        return {
+          accepted: true,
+          text: afterText,
+          groups,
+          report: afterReport,
+          removed: [],
+          rolledBack: false,
+        };
+      }
+
+      const originalText = await loadPriorText();
+      const cleaned = segmentWriter.removeRepeatedParagraphs({
+        plan: beatPlan,
+        body: afterText,
+        characters: planCharacterNames,
+        // 即使允许模型改作者文字，也不静默删掉作者原有段落。
+        protectedText: originalText,
+      });
+      const remainingIntroduced = segmentWriter.diffContinuityIssues(
+        beforeReport.blocking,
+        cleaned.report.blocking
+      );
+
+      if (cleaned.removed.length && !remainingIntroduced.length) {
+        payload.content = cleaned.text;
+        if (finalResult.parsed) finalResult.parsed.content = cleaned.text;
+        const cleanedGroups = groups
+          ? segmentWriter.removeParagraphsFromGroups(groups, cleaned.removed)
+          : groups;
+        syncContinuityReport(cleaned.report);
+        console.log(
+          JSON.stringify({
+            ...baseLog,
+            action: 'remove_repeat',
+            removed: cleaned.removed.map((row) => row.paragraph + 1),
+          })
+        );
+        return {
+          accepted: true,
+          text: cleaned.text,
+          groups: cleanedGroups,
+          report: cleaned.report,
+          removed: cleaned.removed,
+          rolledBack: false,
+        };
+      }
+
+      // 恢复旧稿；调用方同时恢复 groups，否则下一轮会把已回滚的内容又拼回来。
+      payload.content = beforeText;
+      if (finalResult.parsed) finalResult.parsed.content = beforeText;
+      syncContinuityReport(beforeReport);
+      console.log(JSON.stringify({ ...baseLog, action: 'rollback' }));
+      return {
+        accepted: false,
+        text: beforeText,
+        groups: beforeGroups || groups,
+        report: beforeReport,
+        removed: [],
+        rolledBack: true,
+      };
+    };
+
     // 写后确定性审查集中在 draftAudit：交付记账、悬念、不变项、篇幅、形态。
     // 这里只把结果挂到 beatCheck 上，并算出后续重写要用的拍号。
     const audit = auditDraft({ plan: beatPlan, brief, text: payload.content, profile: shapeProfile });
@@ -2675,7 +3021,6 @@ router.post('/chat', async (req, res) => {
     }
     let shapeCheck = audit.shape;
     const shapeDelivery = audit.shapeDelivery;
-    const shapeIds = audit.shapeIds;
     if (beatCheck) {
       beatCheck.shapeViolations = shapeCheck.violations;
       beatCheck.shapeBeatIds = shapeCheck.beatIds;
@@ -2710,7 +3055,8 @@ router.post('/chat', async (req, res) => {
     // 只有覆盖报告真的指出缺拍/weak 才进重写；全覆盖时不打 skip 日志，
     // 否则每一轮成功起稿都会多一条无意义的 ai_segment_rewrite_skip。
     // 连续性问题（重复描写 / 时间倒序）也进入同一轮重写：只点名问题组，
-    // 与缺拍/形态问题共用 2 次重写配额与 85% 回滚记账。
+    // 与缺拍问题共用 2 次重写配额与 85% 回滚记账。
+    // 形态（段均/对白/比喻/引号）不再触发重写：那是行文代理数值，只作参考。
     const chapterContinuityIds = chapterContinuity.blocking.flatMap((issue) => issue.beatIds || []);
     const continuityIds = segmented
       ? [
@@ -2727,11 +3073,10 @@ router.post('/chat', async (req, res) => {
           ...(beatCheck.handoverDuplicated || []),
           ...withholdIds,
           ...invariantIds,
-          ...shapeIds,
           ...continuityIds,
           ...revealTargetIds,
         ]
-      : [...withholdIds, ...invariantIds, ...shapeIds, ...revealTargetIds];
+      : [...withholdIds, ...invariantIds, ...revealTargetIds];
     if (
       segmented &&
       beatPlan &&
@@ -2750,19 +3095,8 @@ router.post('/chat', async (req, res) => {
       const remainingMs = ROUND_BUDGET_MS - (Date.now() - startedAt);
       const neededMs = affected.length * SEGMENT_CALL_TIMEOUT_MS + CHECK_TIMEOUT_MS;
 
-      // 显式预算表：重写只能用自己的 2 次，且必须给扩写留住 2 次。
-      // 旧逻辑让重写吃剩余预算，线上把最后的 2 次全用在形态重写上，
-      // 扩写一次都没跑。这里按类别切死，剩余额度不再先到先得。
-      const shortShotsBeforeRewrite = beatPlan && wordSharesReport
-        ? segmentWriter.findShortShots(beatPlan, wordSharesReport, undefined, shapeProfile)
-        : [];
-      const expandReserve = shortShotsBeforeRewrite.length
-        ? segmentWriter.SEGMENT_CALL_BUDGET.expand
-        : 0;
-      const rewriteMaxCalls = Math.min(
-        segmentWriter.MAX_SEGMENT_CALLS - expandReserve,
-        segmented.callCount + segmentWriter.SEGMENT_CALL_BUDGET.rewrite
-      );
+      // 显式预算表：重写只能用自己的 2 次，剩余额度不先到先得。
+      const rewriteMaxCalls = segmented.callCount + segmentWriter.SEGMENT_CALL_BUDGET.rewrite;
 
       if (!affected.length) {
         console.log(
@@ -2808,12 +3142,6 @@ router.post('/chat', async (req, res) => {
             prematureReveal: revealPremature,
             mustWithholdIds: withholdIds,
             invariantConflicts,
-            // 作者关掉形态检查时，形态违规不参与重写：
-            // 缺拍、禁写、托付等其它驱动照旧，只有「形态」这一类被跳过。
-            shapeViolations: shapeProfile.enabled ? shapeCheck.violations : [],
-            // 形态类问题优先保住至少一组：比喻/短句所在组常排在缺拍与揭示组之后，
-            // 不预留配额就永远轮不到（轮 1 比喻 2.37，上限 2.1）。
-            priorityIds: shapeProfile.enabled ? shapeIds : [],
             profile: shapeProfile,
             continuityIssues: [
               ...(segmented.continuityIssues || []),
@@ -2822,6 +3150,9 @@ router.post('/chat', async (req, res) => {
             runSegment: segmentRun,
             maxCalls: rewriteMaxCalls,
             callCount: segmented.callCount,
+            // 重写要带前文装配（最近原文/更早梗概/状态卡），
+            // 人物名用来把道具与人物对上，缺了状态卡会退化成空。
+            characters: planCharacterNames,
             log: (entry) => {
               console.log(
                 JSON.stringify({
@@ -2842,6 +3173,9 @@ router.post('/chat', async (req, res) => {
           });
 
           if (rewrite.content.trim()) {
+            const beforeEditText = payload.content;
+            const beforeEditReport = chapterContinuity;
+            const beforeEditGroups = segmented.groups;
             payload.content = rewrite.content;
             finalResult.parsed.content = rewrite.content;
             finalResult.finishReason = rewrite.finishReason || finalResult.finishReason;
@@ -2869,14 +3203,24 @@ router.post('/chat', async (req, res) => {
               originalChars: rewrite.originalChars,
               chars: rewrite.chars,
             };
-            // 重写后复检全章：仍存在就如实留在 beatCheck 里，交付前再拦一次。
-            chapterContinuity = beatPlan && isProse
-              ? segmentWriter.detectChapterContinuityIssues({
-                  plan: beatPlan,
-                  body: payload.content,
-                  characters: planCharacterNames,
-                })
-              : { issues: [], blocking: [], warnings: [] };
+            // 重写后立即复检全章：新引入的问题先删重复段，删不干净就回滚
+            // 这一次重写；原有未解决问题仍如实留在 beatCheck 里。
+            const continuityOut = await guardContinuityAfterEdit({
+              stage: 'segment_rewrite',
+              beforeText: beforeEditText,
+              beforeReport: beforeEditReport,
+              groups: segmented.groups,
+              beforeGroups: beforeEditGroups,
+            });
+            if (continuityOut.groups && continuityOut.groups !== segmented.groups) {
+              segmented = { ...segmented, groups: continuityOut.groups };
+            }
+            if (continuityOut.rolledBack) {
+              segmented = { ...segmented, groups: beforeEditGroups };
+              rewrite.content = beforeEditText;
+            }
+            syncSegmentedContent();
+            chapterContinuity = continuityOut.report;
             if (beatCheck) {
               beatCheck.continuityIssues = segmented.continuityIssues;
               beatCheck.chapterContinuityIssues = chapterContinuity.issues;
@@ -2884,7 +3228,6 @@ router.post('/chat', async (req, res) => {
             }
 
             beatRewrite = rewrite.rewroteGroups > 0;
-            rewriteReverts = Array.isArray(rewrite.rewriteReverted) ? rewrite.rewriteReverted : [];
             if (rewrite.degraded || rewrite.failedGroups.length) beatRewriteFailed = true;
 
             console.log(
@@ -2899,7 +3242,6 @@ router.post('/chat', async (req, res) => {
                 degraded: rewrite.degraded,
                 finishReason: rewrite.finishReason || '',
                 contentLength: rewrite.content.length,
-                rewriteAllocation: rewrite.rewriteAllocation || null,
                 rewriteReverted: rewrite.rewriteReverted || [],
                 groupDeltas: rewrite.groupDeltas || [],
                 continuityIssues: segmented.continuityIssues || [],
@@ -3158,350 +3500,6 @@ router.post('/chat', async (req, res) => {
       }
     }
 
-    // ---- S2 篇幅扩写：组写完后按拍统计纯汉字，不足目标 85% 只扩写一次 ----
-    let shotExpand = null;
-    if (
-      segmented
-      && beatPlan
-      && beatCheck
-      && wordSharesReport
-      && Array.isArray(wordSharesReport.beats)
-      && wordSharesReport.beats.length
-      && !roundSignal.aborted
-    ) {
-      // 目标必须是该拍的计划汉字数（targetChars），不是 wordShare 百分比：
-      // B3 的 30 表示 30%，拿它乘 0.85 永远小于实际字数，扩写会判不触发。
-      const shortShotRows = segmentWriter.findShortShots(
-        beatPlan,
-        wordSharesReport,
-        undefined,
-        shapeProfile
-      );
-      // 全章不足范文实测的 5047 个 countWords 时即使每拍都「刚好达标」也要真跑扩写：
-      // 旧逻辑只按单拍 85% 触发，4735 字可以一拍都不扩，最后靠起稿定输赢。
-      const chapterShotRows = segmentWriter.findChapterDeficitShots(
-        beatPlan,
-        wordSharesReport,
-        shapeProfile.chapterWords,
-        shapeProfile
-      );
-      const shotMap = new Map();
-      for (const shot of [...shortShotRows, ...chapterShotRows]) shotMap.set(shot.id, shot);
-      const shortShots = [...shotMap.values()];
-      const affectedGroups = segmentWriter.groupsForIds(segmented.groups, shortShots.map((shot) => shot.id));
-      const remainingMs = ROUND_BUDGET_MS - (Date.now() - startedAt);
-      const cheapest = affectedGroups.length * SEGMENT_CALL_TIMEOUT_MS + CHECK_TIMEOUT_MS;
-
-      if (shortShots.length && affectedGroups.length && remainingMs >= cheapest) {
-        const chapterChars = Number(wordSharesReport.countTotal) || Number(wordSharesReport.total) || 0;
-        send({
-          type: 'agent_thinking',
-          label:
-            chapterChars < shapeProfile.chapterWords
-              ? `全章 ${chapterChars} 字低于 ${shapeProfile.chapterWords}，正在扩写第 ${shortShots
-                  .map((shot) => shot.id)
-                  .join('、')} 拍`
-              : `第 ${shortShots.map((shot) => shot.id).join('、')} 拍篇幅不足，正在扩写细节`,
-        });
-        try {
-          const expandStartedAt = Date.now();
-          const expandedBody = await segmentWriter.expandMissingBeats({
-            plan: beatPlan,
-            groups: segmented.groups,
-            expandShots: shortShots,
-            profile: shapeProfile,
-            runSegment: segmentRun,
-            // 扩写替换会移动拍区间：同一轮内按新正文重算一次，补上刚掉线的拍。
-            measureShots: (content) => checkWordShares(beatPlan, content),
-            maxCalls: segmentWriter.MAX_SEGMENT_CALLS,
-            callCount: segmented.callCount,
-            log: (entry) => {
-              console.log(
-                JSON.stringify({
-                  event: 'ai_segment',
-                  traceId,
-                  userId: req.userId,
-                  role: roleKey,
-                  ...entry,
-                })
-              );
-            },
-            progress: ({ index, total, beatIds }) => {
-              send({
-                type: 'agent_thinking',
-                label: `正在扩写第 ${index + 1}/${total} 组（${beatIds.join('、')}）`,
-              });
-            },
-          });
-
-          if (expandedBody.degraded) {
-            // 扩写一次都没轮到时也要留痕，否则卡片只看到上一步的「到上限」。
-            segmented = {
-              ...segmented,
-              degraded: expandedBody.degraded || segmented.degraded,
-              budgetExhaustedBy:
-                expandedBody.budgetExhaustedBy || segmented.budgetExhaustedBy || '',
-              skippedGroups: [
-                ...(segmented.skippedGroups || []),
-                ...(expandedBody.skippedGroups || []),
-              ],
-            };
-          }
-
-          if (expandedBody.content.trim()) {
-            payload.content = expandedBody.content;
-            finalResult.parsed.content = expandedBody.content;
-            finalResult.usage = segmentWriter.usageSum([...segmented.calls, ...expandedBody.calls]);
-            segmented = {
-              ...segmented,
-              groups: expandedBody.groups,
-              calls: [...segmented.calls, ...expandedBody.calls],
-              callCount: expandedBody.callCount,
-              // 预算归因：扩写被挡下时记明是扩写自己用尽了额度，
-              // 不能沿用上一步的 degraded 让卡片误报成「分段起稿」。
-              degraded: expandedBody.degraded || segmented.degraded,
-              budgetExhaustedBy:
-                expandedBody.budgetExhaustedBy || segmented.budgetExhaustedBy || '',
-              truncated: expandedBody.truncated,
-              chars: expandedBody.chars,
-              originalChars: expandedBody.originalChars,
-            };
-
-            // 扩写只补细节，但段落形态/份额/悬念/不变量都要按新正文重算。
-            const expandAudit = auditDraft({ plan: beatPlan, brief, text: payload.content, profile: shapeProfile });
-            const sharesAfter = expandAudit.wordShares;
-            wordSharesReport = sharesAfter;
-            beatCheck.wordShares = sharesAfter.beats;
-            beatCheck.wordRoleShares = sharesAfter.roleShares;
-            beatCheck.wordShareApplicable = sharesAfter.applicable;
-            beatCheck.wordShareReason = sharesAfter.reason || '';
-            beatCheck.wordShareOutOfRange = sharesAfter.outOfRange;
-            beatCheck.wordShareMissing = sharesAfter.shareMissing || [];
-            shapeCheck = expandAudit.shape;
-            beatCheck.shapeViolations = shapeCheck.violations;
-            beatCheck.shapeBeatIds = shapeCheck.beatIds;
-            beatCheck.paragraphCount = shapeCheck.totalParagraphs;
-            beatCheck.avgParagraphChars = shapeCheck.avgChars;
-            beatCheck.shapeQuality = shapeCheck.quality;
-            withholdCheck = expandAudit.withhold;
-            beatCheck.mustWithholdViolations = withholdCheck.violations;
-            beatCheck.mustWithholdUnmapped = withholdCheck.unmapped || [];
-            beatCheck.mustWithholdPassed = withholdCheck.passed === true;
-            invariantCheck = expandAudit.invariant;
-            beatCheck.invariantConflicts = invariantCheck.violations;
-            const expandDup = expandAudit.handover;
-            beatCheck.handoverDuplicated = expandDup.beatIds;
-            beatCheck.handoverBeatId = (expandDup.evidence.length ? expandDup.evidence[0].id : '')
-              || (brief && brief.handoverBeat ? String(brief.handoverBeat) : planBrief.handoverBeatId(brief, beatPlan));
-
-            // 0 次调用不是「扩写过」：只改记账，不改正文，也不打 shotExpanded。
-            shotExpand = expandedBody.calls.length
-              ? {
-                  groups: expandedBody.expanded,
-                  supplement: expandedBody.supplement,
-                  unconverged: expandedBody.unconverged,
-                  rejected: expandedBody.expandRejected,
-                  ineffective: expandedBody.expandIneffective || [],
-                  before: shortShots,
-                  after: segmentWriter
-                    .shotCharStats(beatPlan, sharesAfter)
-                    .filter((shot) =>
-                      [...shortShots, ...(expandedBody.supplement || [])].some(
-                        (item) => item.id === shot.id
-                      )
-                    ),
-                }
-              : null;
-
-            console.log(
-              JSON.stringify({
-                event: 'ai_shot_expand',
-                traceId,
-                userId: req.userId,
-                durationMs: Date.now() - expandStartedAt,
-                shots: shortShots,
-                expandedGroups: expandedBody.expanded,
-                supplement: expandedBody.supplement,
-                unconverged: expandedBody.unconverged,
-                expandRejected: expandedBody.expandRejected,
-                expandIneffective: expandedBody.expandIneffective || [],
-                refundedCalls: expandedBody.refundedCalls || 0,
-                microPatched: expandedBody.microPatched || [],
-                contentLength: payload.content.length,
-                degraded: expandedBody.degraded || '',
-                finishReason: expandedBody.finishReason || '',
-              })
-            );
-          }
-        } catch (err) {
-          if (err.name === 'AbortError' || err.code === 'AI_ABORTED') throw err;
-          console.error('篇幅扩写失败：', err.message);
-        }
-      }
-    }
-
-    // 扩写后仍不足 85% 的拍：交付，但必须把差距写进 beatCheck，不能静默。
-    if (beatCheck && wordSharesReport && Array.isArray(wordSharesReport.beats) && wordSharesReport.beats.length) {
-      const expandedIds = shotExpand
-        ? [...shotExpand.before, ...(shotExpand.supplement || [])].map((shot) => shot.id)
-        : [];
-      beatCheck.underFilledShots = segmentWriter.underFilledShots(
-        beatPlan,
-        wordSharesReport,
-        expandedIds,
-        shapeProfile
-      );
-      beatCheck.shotExpanded = Boolean(shotExpand);
-      beatCheck.chapterChars = Number(wordSharesReport.countTotal) || 0;
-      beatCheck.chapterFloor = shapeProfile.chapterWords;
-    }
-
-    // 对白下限兜底：扩写只补叙述，会把对白占比进一步稀释。
-    //
-    // 轮 2 实测 7.85%（下限 14.4%）：形态判定确实触发过一次重写，但重写
-    // 发生在扩写之前，扩写之后没有任何兜底，最终就按低对白交付了。
-    // 这里在交付前按最终正文再判一次：仍有缺口且还有调用额度，就再补一轮，
-    // 并把「补没补上」写进 ai_dialogue_gate 与 beatCheck，不能静默。
-    if (segmented && beatPlan && beatCheck && shapeCheck && shapeProfile.enabled && !roundSignal.aborted) {
-      const quality = shapeCheck.quality || {};
-      const minRatio = Number((quality.limits || {}).dialogueRatioMin) || 0;
-      const beforeRatio = Number(quality.dialogueRatio) || 0;
-      let afterRatio = beforeRatio;
-      let action = 'ok';
-      let attempts = 0;
-      let topUpCalls = 0;
-      let topUpGroups = [];
-
-      // 最多补两轮：一轮通常补不够（轮 2 差 6.5pp ≈ 360 字），
-      // 但也不能无上限——每轮都是整组重写，最多两次后如实报缺口。
-      for (let attempt = 0; attempt < 2; attempt += 1) {
-        const lowRow = (shapeCheck.violations || []).find((row) => row.kind === 'dialogue_low') || null;
-        if (!lowRow) break;
-        const remainingCalls = segmentWriter.MAX_SEGMENT_CALLS - (segmented.callCount || 0);
-        const remainingMs = ROUND_BUDGET_MS - (Date.now() - startedAt);
-        if (remainingCalls <= 0 || remainingMs < SEGMENT_CALL_TIMEOUT_MS + CHECK_TIMEOUT_MS) {
-          action = attempts ? 'partial_budget' : 'no_budget';
-          break;
-        }
-        // 所有低于下限的拍一起补；只补最差一拍，全章比例回不来。
-        const priorityIds = Array.isArray(lowRow.beatIds) && lowRow.beatIds.length
-          ? lowRow.beatIds
-          : [lowRow.beatId];
-        action = 'rewrite';
-        attempts += 1;
-        try {
-          send({
-            type: 'agent_thinking',
-            label: `对白占比 ${afterRatio}%（下限 ${minRatio}%），第 ${attempt + 1} 次补对白`,
-          });
-          const topUp = await segmentWriter.rewriteMissingGroups({
-            plan: beatPlan,
-            groups: segmented.groups,
-            // 只补对白：把覆盖类问题清零，避免这次兜底又被缺拍/揭示占用配额。
-            coverage: { ...beatCheck, missing: [], weak: [], handoverDuplicated: [] },
-            shapeViolations: [lowRow],
-            priorityIds,
-            profile: shapeProfile,
-            runSegment: segmentRun,
-            maxCalls: segmentWriter.MAX_SEGMENT_CALLS,
-            callCount: segmented.callCount,
-            log: (entry) => {
-              console.log(
-                JSON.stringify({
-                  event: 'ai_segment',
-                  traceId,
-                  userId: req.userId,
-                  role: roleKey,
-                  ...entry,
-                })
-              );
-            },
-            progress: ({ index, total, beatIds }) => {
-              send({
-                type: 'agent_thinking',
-                label: `正在补对白（第 ${index + 1}/${total} 组：${beatIds.join('、')}）`,
-              });
-            },
-          });
-          topUpCalls += topUp.calls.length;
-          rewriteReverts = rewriteReverts.concat(
-            Array.isArray(topUp.rewriteReverted) ? topUp.rewriteReverted : []
-          );
-          topUpGroups = [...new Set([...topUpGroups, ...priorityIds])];
-          if (!topUp.content.trim()) {
-            action = 'rewrite_empty';
-            break;
-          }
-          payload.content = topUp.content;
-          finalResult.parsed.content = topUp.content;
-          finalResult.usage = segmentWriter.usageSum([...segmented.calls, ...topUp.calls]);
-          segmented = {
-            ...segmented,
-            groups: topUp.groups,
-            calls: [...segmented.calls, ...topUp.calls],
-            callCount: topUp.callCount,
-            degraded: topUp.degraded || segmented.degraded,
-            budgetExhaustedBy: topUp.budgetExhaustedBy || segmented.budgetExhaustedBy || '',
-            skippedGroups: [...(segmented.skippedGroups || []), ...(topUp.skippedGroups || [])],
-            truncated: topUp.truncated,
-            originalChars: topUp.originalChars,
-            chars: topUp.chars,
-          };
-          const topAudit = auditDraft({ plan: beatPlan, brief, text: payload.content, profile: shapeProfile });
-          shapeCheck = topAudit.shape;
-          beatCheck.shapeViolations = shapeCheck.violations;
-          beatCheck.shapeBeatIds = shapeCheck.beatIds;
-          beatCheck.paragraphCount = shapeCheck.totalParagraphs;
-          beatCheck.avgParagraphChars = shapeCheck.avgChars;
-          beatCheck.shapeQuality = shapeCheck.quality;
-          afterRatio = Number((shapeCheck.quality || {}).dialogueRatio) || 0;
-        } catch (err) {
-          action = 'error';
-          if (err.name === 'AbortError' || err.code === 'AI_ABORTED') throw err;
-          console.error('补对白重写失败：', err.message);
-          break;
-        }
-      }
-
-      const finalLow = (shapeCheck.violations || []).find((row) => row.kind === 'dialogue_low') || null;
-      const met = !finalLow;
-      const callsLeft = segmentWriter.MAX_SEGMENT_CALLS - (segmented.callCount || 0);
-      beatCheck.dialogueGate = {
-        before: beforeRatio,
-        after: afterRatio,
-        min: minRatio,
-        met,
-        action,
-        attempts,
-        calls: topUpCalls,
-        groups: topUpGroups,
-        remainingCalls: callsLeft,
-      };
-      beatCheck.dialogueShortfall = met
-        ? null
-        : {
-            ratio: afterRatio,
-            min: minRatio,
-            deficitChars: Number(finalLow.deficitChars) || 0,
-          };
-      console.log(
-        JSON.stringify({
-          event: 'ai_dialogue_gate',
-          traceId,
-          userId: req.userId,
-          before: beforeRatio,
-          after: afterRatio,
-          min: minRatio,
-          met,
-          action,
-          attempts,
-          calls: topUpCalls,
-          groups: topUpGroups,
-          remainingCalls: callsLeft,
-        })
-      );
-    }
-
     // 编排结果必须以作者看得见的方式落地：reason 前挂一个徽标，
     // 前端不用改也能显示；日志里另有 ai_beat_check 供复盘。
     // 没有规划就没有「编排」可言，此时不能挂「未自检」——那会让作者
@@ -3583,52 +3581,6 @@ router.post('/chat', async (req, res) => {
           rewrote: beatRewrite,
         })
       );
-    }
-
-    const shapeGateProse =
-      ['replace', 'append', 'insert'].includes(payload.action) && !payload.parseFailed;
-
-    // 短句过多时先做无损修补：整组重写一旦砍字超过 15% 就被 85% 守卫回滚，
-    // 缺口原样留下。按句边界合并两个相邻短句既不改词、不删信息，也不动段数。
-    let shapeRepair = null;
-    if (beatPlan && shapeGateProse && shapeProfile.enabled && shapeCheck && shapeCheck.applicable) {
-      const beforeDelivery = segmentWriter.evaluateShapeDelivery(shapeCheck, shapeProfile);
-      if (beforeDelivery.blocking.some((row) => row.kind === 'short_sentence')) {
-        const repaired = segmentWriter.repairShortSentences(
-          payload.content,
-          undefined,
-          40,
-          false,
-          shapeProfile
-        );
-        if (repaired.merged > 0) {
-          payload.content = repaired.text;
-          finalResult.parsed.content = repaired.text;
-          const repairedAudit = auditDraft({ plan: beatPlan, brief, text: payload.content, profile: shapeProfile });
-          shapeCheck = repairedAudit.shape;
-          beatCheck.shapeViolations = shapeCheck.violations;
-          beatCheck.shapeBeatIds = shapeCheck.beatIds;
-          beatCheck.paragraphCount = shapeCheck.totalParagraphs;
-          beatCheck.avgParagraphChars = shapeCheck.avgChars;
-          beatCheck.shapeQuality = shapeCheck.quality;
-          const afterDelivery = segmentWriter.evaluateShapeDelivery(shapeCheck, shapeProfile);
-          shapeRepair = {
-            merged: repaired.merged,
-            before: (beforeDelivery.quality || {}).shortSentenceRatio,
-            after: (afterDelivery.quality || {}).shortSentenceRatio,
-            passed: afterDelivery.passed,
-          };
-          beatCheck.shapeRepair = shapeRepair;
-          console.log(
-            JSON.stringify({
-              event: 'ai_shape_repair',
-              traceId,
-              userId: req.userId,
-              ...shapeRepair,
-            })
-          );
-        }
-      }
     }
 
     // ---- 写后质量自审自改 ----
@@ -3836,7 +3788,7 @@ router.post('/chat', async (req, res) => {
             };
 
             // 确定性判定 + 模型判定。模型层失败只跳过模型层，确定性结论保留。
-            const evaluateOnce = async (text) => {
+            const evaluateOnce = async (text, { requireModel = false } = {}) => {
               const detFindings = evaluateDeterministic({ text, context: judgeContext }).findings.filter(
                 (finding) => activeSet.has(finding.ruleId)
               );
@@ -3845,47 +3797,58 @@ router.post('/chat', async (req, res) => {
                 ? evaluateAnchors({ text, anchors: activeAnchors, chapterSeq })
                 : [];
               let modelFindings = [];
+              let modelOk = false;
               try {
                 const raw = await judgeOnce(text);
-                modelFindings = normalizeModelFindings(raw, {
+                const normalized = normalizeModelFindings(raw, {
                   text,
                   rules: activeRules,
-                }).findings;
+                });
+                // 空 findings 也可能是模型没按契约输出。解析不出对象时
+                // 不能当成「全部通过」，否则一次坏响应会把旧问题清零。
+                modelOk = Boolean(
+                  raw &&
+                    typeof raw === 'object' &&
+                    !Array.isArray(raw) &&
+                    Array.isArray(raw.findings)
+                );
+                modelFindings = normalized.findings.map((finding) => ({
+                  ...finding,
+                  source: 'model',
+                }));
               } catch (err) {
                 console.error('[ai] 质量自审判定调用失败（已跳过模型层）:', err.message);
               }
-              return qualityTrends.applyMutes(
-                withSeverityPolicy(
-                  mergeFindings([...detFindings, ...anchorFindings], modelFindings)
-                ),
+              const localFindings = [...detFindings, ...anchorFindings].map((finding) => ({
+                ...finding,
+                source: 'local',
+              }));
+              const findingsOut = qualityTrends.applyMutes(
+                withSeverityPolicy(mergeFindings(localFindings, modelFindings)),
                 qualityMutes
               ).findings;
+              return { findings: findingsOut, modelOk };
             };
 
             // allowEditUserText=false：先取本次写作前的正文。若某条改写的
             // 原始段落逐字出现在旧正文里，说明这一段是作者手写或已确认的，
             // 拒绝这次改写（reason=user_text），不碰作者的文字。
-            let priorText = null;
-            if (qConfig.allowEditUserText === false && chapterId) {
-              try {
-                const priorRow = await get('SELECT content FROM chapters WHERE id = ?', [chapterId]);
-                if (priorRow && typeof priorRow.content === 'string') {
-                  priorText = priorRow.content;
-                }
-              } catch (err) {
-                console.error('[ai] 读取写作前正文失败（跳过用户正文保护）:', err.message);
-              }
-            }
+            const priorText = await loadPriorText();
 
             let text = String(payload.content);
             const initialStartedAt = Date.now();
-            let findings = await evaluateOnce(text);
+            let initialEvaluation = await evaluateOnce(text);
+            let findings = initialEvaluation.findings;
             let actionable = findings.filter(needsFix);
             const seenFindings = new Map();
             const seenRules = new Set();
+            // 每轮问题两侧的原段落：用于确认模型真的动过冲突位置。
+            // 只改无关段落、或原样返回时，不能凭一次「未检出」宣称修复。
+            const repairTargets = new Map();
+            const verifiedFixed = new Map();
             const record = (list) => {
               for (const finding of list) {
-                seenFindings.set(`${finding.ruleId}::${finding.paragraphIndex}`, finding);
+                seenFindings.set(findingKeyOf(finding), finding);
                 seenRules.add(finding.ruleId);
               }
             };
@@ -3916,6 +3879,19 @@ router.post('/chat', async (req, res) => {
                 round: rounds,
                 rules: activeRules,
               });
+              const roundParagraphs = segmentWriter.splitParagraphs(text);
+              for (const finding of actionable) {
+                const key = findingKeyOf(finding);
+                const indexes = [finding.paragraphIndex, finding.otherParagraphIndex].filter(
+                  Number.isInteger
+                );
+                repairTargets.set(
+                  key,
+                  indexes
+                    .map((index) => ({ index, text: roundParagraphs[index] }))
+                    .filter((row) => typeof row.text === 'string')
+                );
+              }
 
               let revisions = [];
               try {
@@ -3928,6 +3904,8 @@ router.post('/chat', async (req, res) => {
 
               let applied = 0;
               const rejected = [];
+              let reviewVerified = false;
+              const untouchedFindings = [];
               if (revisions.length) {
                 let usable = revisions;
                 if (priorText) {
@@ -3945,11 +3923,34 @@ router.post('/chat', async (req, res) => {
                 }
                 if (usable.length) {
                   // block 段落允许 ±30%，与 buildRevisionInstruction 的约束一致。
-                  const appliedOut = applyRevisions(text, usable, { maxDelta: 0.3 });
+                  const allowedIndexes = new Set();
+                  for (const finding of actionable) {
+                    if (Number.isInteger(finding.paragraphIndex)) {
+                      allowedIndexes.add(finding.paragraphIndex);
+                    }
+                    if (Number.isInteger(finding.otherParagraphIndex)) {
+                      allowedIndexes.add(finding.otherParagraphIndex);
+                    }
+                  }
+                  const appliedOut = applyRevisions(text, usable, {
+                    maxDelta: 0.3,
+                    allowedIndexes,
+                    requireChange: true,
+                  });
                   if (appliedOut.applied > 0) {
+                    const beforeEditText = text;
+                    const beforeEditReport = chapterContinuity;
                     text = appliedOut.text;
                     payload.content = text;
                     if (finalResult.parsed) finalResult.parsed.content = text;
+                    const continuityOut = await guardContinuityAfterEdit({
+                      stage: 'quality_review',
+                      beforeText: beforeEditText,
+                      beforeReport: beforeEditReport,
+                    });
+                    text = continuityOut.text;
+                    chapterContinuity = continuityOut.report;
+                    if (continuityOut.rolledBack) appliedOut.applied = 0;
                   }
                   applied = appliedOut.applied;
                   if (Array.isArray(appliedOut.rejected)) rejected.push(...appliedOut.rejected);
@@ -3957,10 +3958,89 @@ router.post('/chat', async (req, res) => {
               }
 
               // 改写后重跑判定：修好的不再出现，新引入的问题也会被抓到。
+              // 模型复查调用失败时 evaluateOnce 只返回确定性/锚点结果，
+              // 不能把「模型没回答」当成「旧问题已消失」。
               if (applied > 0) {
-                findings = await evaluateOnce(text);
+                const evaluation = await evaluateOnce(text, { requireModel: true });
+                reviewVerified = evaluation.modelOk;
+                findings = evaluation.findings;
                 actionable = findings.filter(needsFix);
-                record(findings);
+                if (reviewVerified) {
+                  record(findings);
+                  // 旧意见即使在新一轮模型结果里消失，只要它指向的两侧
+                  // 原文一个字都没改，就不能算「已修复」。这能挡住模型
+                  // 漏掉复查项、或只改无关段落却返回空 findings 的情况。
+                  const currentParagraphs = segmentWriter.splitParagraphs(text);
+                  for (const [key, originals] of repairTargets) {
+                    const old = seenFindings.get(key);
+                    if (!old || !needsFix(old)) continue;
+                    // 本地确定性规则即使模型漏报，也以 evaluateOnce 的
+                    // 实际结果为准：旧段落已不在当前正文里就记为已修复。
+                    if (old.source === 'local') {
+                      const oldParagraph = Number.isInteger(old.paragraphIndex)
+                        ? roundParagraphs[old.paragraphIndex]
+                        : '';
+                      const changed =
+                        typeof oldParagraph === 'string' &&
+                        currentParagraphs[old.paragraphIndex] !== oldParagraph;
+                      const stillReported = actionable.some(
+                        (item) =>
+                          item.source === 'local' &&
+                          item.ruleId === old.ruleId &&
+                          item.paragraphIndex === old.paragraphIndex
+                      );
+                      if (changed && !stillReported) {
+                        verifiedFixed.set(key, {
+                          ruleId: old.ruleId,
+                          paragraphIndex: old.paragraphIndex,
+                        });
+                      }
+                      continue;
+                    }
+                    // 按段号比较，而不是在全章搜索原句：同一句可能在别处
+                    // 重复出现，搜索 includes 会把「没改」误判成「改了」。
+                    const stillUntouched = originals.every(
+                      (row) => currentParagraphs[row.index] === row.text
+                    );
+                    if (
+                      !stillUntouched &&
+                      !actionable.some(
+                        (item) => item.ruleId === old.ruleId && item.paragraphIndex === old.paragraphIndex
+                      )
+                    ) {
+                      verifiedFixed.set(
+                        `${old.ruleId}::${old.paragraphIndex}`,
+                        { ruleId: old.ruleId, paragraphIndex: old.paragraphIndex }
+                      );
+                    }
+                    if (
+                      stillUntouched &&
+                      !actionable.some(
+                        (item) => item.ruleId === old.ruleId && item.paragraphIndex === old.paragraphIndex
+                      )
+                    ) {
+                      untouchedFindings.push(old);
+                      actionable.push(old);
+                    }
+                  }
+                } else {
+                  // 保留本轮实际改动供作者查看，但旧意见继续算未解决，
+                  // 也不允许 summarize 凭 appliedRuleIds 把它标成 fixed。
+                  actionable = actionable.length ? actionable : findings.filter(needsFix);
+                  for (const old of seenFindings.values()) {
+                    // 本地确定性/锚点意见已在本次 evaluateOnce 中重算；
+                    // 只有模型来源的旧意见因复查失败必须保留。
+                    if (
+                      old.source === 'model' &&
+                      needsFix(old) &&
+                      !actionable.some(
+                        (item) => findingKeyOf(item) === findingKeyOf(old)
+                      )
+                    ) {
+                      actionable.push(old);
+                    }
+                  }
+                }
               }
 
               console.log(
@@ -3980,18 +4060,43 @@ router.post('/chat', async (req, res) => {
               if (!actionable.length || applied === 0) break;
             }
 
-            // 只有整条规则都修好才记进 applied：summarize 按 ruleId 判定
-            // 「是否已修复」，同一规则还有未解决项时不能提前标成 fixed。
-            const unresolvedRuleIds = new Set(actionable.map((finding) => finding.ruleId));
-            const appliedRuleIds = [...seenRules].filter((id) => !unresolvedRuleIds.has(id));
+            // 每条见过的意见都参与状态汇总；仍在 actionable 里的会被
+            // 显式标为 open，其余才显示 fixed。
+            // 同一段可能同时有 block 与 warn（例如事实冲突和数量冲突）。
+            // 若该段已因 block 被实际改写、复查也没有再报这条 warn，
+            // 它同样应标为 fixed，而不是继续展示旧原句。
+            const changedIndexes = new Set(
+              [...verifiedFixed.values()].map((entry) => entry.paragraphIndex)
+            );
+            for (const old of seenFindings.values()) {
+              const key = findingKeyOf(old);
+              if (verifiedFixed.has(key) || !Number.isInteger(old.paragraphIndex)) continue;
+              if (!changedIndexes.has(old.paragraphIndex)) continue;
+              const stillReported = findings.some(
+                (item) =>
+                  item.ruleId === old.ruleId && item.paragraphIndex === old.paragraphIndex
+              );
+              if (!stillReported) {
+                verifiedFixed.set(key, {
+                  ruleId: old.ruleId,
+                  paragraphIndex: old.paragraphIndex,
+                });
+              }
+            }
+
             const review = summarize({
               findings: [...seenFindings.values()],
               rounds,
               maxRounds,
               rules: activeRules,
-              applied: appliedRuleIds,
+              // 只有「目标段落确实改过 + 复查未再报」的意见算 fixed；
+              // 未触发修订的 warn 仍按原样展示，不被同规则另一处覆盖。
+              applied: [...verifiedFixed.values()],
+              unresolved: actionable,
             });
-            review.passed = actionable.length === 0;
+            // warn 在 standard 下只提醒、不要求改，也不把整章判成未通过；
+            // strict 下 warn 已进入 actionable，仍按未解决处理。
+            review.passed = !actionable.some((finding) => finding.severity === 'block');
 
             // warn 级问题不拦住交付，但也不能悄悄丢掉：只含 warn 的规则
             // 从「未达标」降为「提醒」，并单列到 warnings 里给作者看。
@@ -4002,9 +4107,12 @@ router.post('/chat', async (req, res) => {
               const ruleFindings = review.findings.filter(
                 (finding) => finding.ruleId === rule.id
               );
+              // 只看仍未解决的意见：同规则下已修好的 block 不应把另一条
+              // 未处理的 warn 升级成 fail，反之亦然。
+              const openFindings = ruleFindings.filter((finding) => finding.status === 'open');
               if (
-                ruleFindings.length &&
-                ruleFindings.every((finding) => finding.severity === 'warn')
+                openFindings.length &&
+                openFindings.every((finding) => finding.severity === 'warn')
               ) {
                 warnOnlyRuleIds.add(rule.id);
               }
@@ -4015,7 +4123,10 @@ router.post('/chat', async (req, res) => {
               );
             }
             review.warnings = review.findings
-              .filter((finding) => warnOnlyRuleIds.has(finding.ruleId))
+              .filter(
+                (finding) =>
+                  finding.status === 'open' && warnOnlyRuleIds.has(finding.ruleId)
+              )
               .map((finding) => ({
                 key: finding.key,
                 ruleId: finding.ruleId,
@@ -4137,35 +4248,74 @@ router.post('/chat', async (req, res) => {
       }
     }
 
-    // ---- 交付前篇幅对齐：先定点压缩，压不动再从中段删，末段永远保留 ----
+    // ---- 读者审（交付前一遍）----
     //
-    // 写作中途只做 7000 字跑飞兜底（见 normalizeChapterShape），严格上限
-    // （默认 6056，与验收门禁一致）留到整轮结束再处理：否则中途删掉的段落
-    // 会让后面的扩写、重写和事实核对都无法补救。
-    //
-    // 只在超出上限时多调用一次模型；正常篇幅不增加任何请求。
-    let lengthTrim = null;
-    if (
-      shapeGateProse &&
-      shapeProfile.enabled &&
-      shapeProfile.strictLengthCap !== false &&
-      countWords(payload.content) > shapeProfile.maxChapterChars
-    ) {
-      const beforeChars = countWords(payload.content);
-      let compressionCalls = 0;
-      let compressionApplied = 0;
-      let compressionRejected = 0;
+    // 写手写完、缺拍重写完、质量自审也改完之后，再以读者视角把全章逐段过一遍：
+    // 读者多知道了什么、谁做了选择、是不是把前文换个说法再讲一遍。
+    // 答不上来的段删掉，重复的段删掉或改写；章末必须留一句能说清的未解问题。
+    // 审稿失败或超时一律不阻塞交付：正文照发。
+    if (!roundSignal.aborted && beatPlan && payload.content.trim()) {
+      send({ type: 'agent_thinking', label: '正在以读者视角做最后一遍审稿' });
+      const reviewStartedAt = Date.now();
+      const review = await readerReview.reviewChapterByReader({
+        text: payload.content,
+        plan: beatPlan,
+        bannedWords: styleBannedWords,
+        allowEditUserText: false,
+        runReview: readerReviewRun,
+        signal: AbortSignal.any([roundSignal, AbortSignal.timeout(SEGMENT_CALL_TIMEOUT_MS)]),
+        log: (entry) =>
+          console.log(
+            JSON.stringify({
+              event: 'ai_reader_review',
+              traceId,
+              userId: req.userId,
+              role: roleKey,
+              pass: 'final',
+              ...entry,
+            })
+          ),
+      });
+      payload.content = review.text;
+      if (finalResult.parsed) finalResult.parsed.content = review.text;
+      readerReviewPasses.push({ pass: 'final', ...review.stats });
+      console.log(
+        JSON.stringify({
+          event: 'ai_reader_review_done',
+          traceId,
+          userId: req.userId,
+          role: roleKey,
+          pass: 'final',
+          durationMs: Date.now() - reviewStartedAt,
+          stats: review.stats,
+        })
+      );
+    }
 
+    // ---- 交付前连续性修复：先修，修不动才拦 ----
+    //
+    // 篇幅压缩和自审都可能改变段号，因此以这里的最终正文为准。整段重演
+    // 先做确定性删除（末段与作者原段不删）；复读对白、时间倒序再给模型
+    // 一次双侧定点改写机会。仍有 blocking 时，由后面的最终门禁拒绝落库。
+    let continuityRepair = null;
+    const beforeFinalRepairReport = scanContinuity(payload.content);
+    syncContinuityReport(beforeFinalRepairReport);
+    if (beatPlan && isProse && payload.content.trim() && chapterContinuity.blocking.length) {
       try {
-        const plan = segmentWriter.buildLengthCompressionInstruction(
-          payload.content,
-          shapeProfile
-        );
-        if (plan) {
-          try {
-            compressionCalls = 1;
+        const protectedText = allowEditUserText ? '' : await loadPriorText();
+        const remainingMs = ROUND_BUDGET_MS - (Date.now() - startedAt);
+        const canCallModel =
+          !roundSignal.aborted && remainingMs > Math.min(QUALITY_REVISE_TIMEOUT_MS, 15000);
+        const repairOut = await repairChapterContinuity({
+          body: payload.content,
+          plan: beatPlan,
+          characters: planCharacterNames,
+          protectedText,
+          editProtected: allowEditUserText,
+          maxRounds: canCallModel ? 2 : 0,
+          revise: async ({ instruction }) => {
             const result = await runChat(
-              [{ role: 'user', content: plan.instruction }],
+              [{ role: 'user', content: instruction }],
               {
                 temperature: 0.3,
                 jsonOutput: false,
@@ -4178,98 +4328,68 @@ router.post('/chat', async (req, res) => {
               { suppressTokens: true }
             );
             const parsed = parseModelJson(result.raw);
-            const revisions = parsed && Array.isArray(parsed.revisions)
-              ? parsed.revisions
-              : [];
-            const allowed = new Set(plan.targets.map((row) => row.index));
-            const paragraphs = segmentWriter.splitParagraphs(payload.content);
-            const usable = [];
-            for (const revision of revisions) {
-              const index = revision && revision.paragraphIndex;
-              if (!Number.isInteger(index) || !allowed.has(index)) {
-                compressionRejected += 1;
-                continue;
-              }
-              const next = typeof revision.text === 'string' ? revision.text.trim() : '';
-              const originalWords = countWords(paragraphs[index] || '');
-              const nextWords = countWords(next);
-              // 只接受「确实变短、且没有砍到原文三成以下」的改写：
-              // 压缩不能把事件和信息整段删掉。
-              if (
-                !next ||
-                /[\r\n]/.test(next) ||
-                nextWords >= originalWords ||
-                nextWords < originalWords * 0.3
-              ) {
-                compressionRejected += 1;
-                continue;
-              }
-              usable.push(revision);
-            }
-            if (usable.length) {
-              // 上面已按更严的方向筛过，这里把字数变化上限放到 70%，
-              // 让「压到原文 35%–65%」的合法改写都能通过。
-              const appliedOut = applyRevisions(payload.content, usable, { maxDelta: 0.7 });
-              compressionApplied = appliedOut.applied;
-              compressionRejected += appliedOut.rejected.length;
-              if (appliedOut.applied > 0) {
-                payload.content = appliedOut.text;
-                if (finalResult.parsed) finalResult.parsed.content = appliedOut.text;
-              }
-            }
-          } catch (err) {
-            // 压缩失败不阻塞交付：下面还有硬删兜底。
-            console.error('[ai] 篇幅定点压缩调用失败（回落段落删除）:', err.message);
-          }
-        }
+            return parsed && Array.isArray(parsed.revisions) ? parsed.revisions : [];
+          },
+        });
 
-        const afterCompressionChars = countWords(payload.content);
-        let hardTrimmed = false;
-        let removedParagraphs = 0;
-        if (afterCompressionChars > shapeProfile.maxChapterChars) {
-          // 压缩后仍超限（或没有可压缩段落）：保留末段，从末段之前向前删。
-          const capped = segmentWriter.trimToChars(
-            payload.content,
-            shapeProfile.maxChapterChars
-          );
-          if (capped.trimmed) {
-            payload.content = capped.text;
-            if (finalResult.parsed) finalResult.parsed.content = capped.text;
-            hardTrimmed = true;
-            removedParagraphs = capped.removedParagraphs;
-          }
-        }
-
-        const afterChars = countWords(payload.content);
-        lengthTrim = {
-          cap: shapeProfile.maxChapterChars,
-          beforeChars,
-          afterChars,
-          compressionCalls,
-          compressionApplied,
-          compressionRejected,
-          hardTrimmed,
-          removedParagraphs,
-          keptLast: true,
+        continuityRepair = {
+          initialBlocking: repairOut.initialBlocking,
+          finalBlocking: repairOut.finalBlocking,
+          removedParagraphs: repairOut.removed.map((row) => row.paragraph + 1),
+          rounds: repairOut.rounds,
+          applied: repairOut.applied,
+          rejected: repairOut.rejected.length,
+          repaired: repairOut.repaired,
         };
+        if (repairOut.repaired) {
+          payload.content = repairOut.text;
+          if (finalResult.parsed) finalResult.parsed.content = repairOut.text;
+          if (segmented && repairOut.removed.length) {
+            segmented = {
+              ...segmented,
+              groups: segmentWriter.removeParagraphsFromGroups(
+                segmented.groups,
+                repairOut.removed
+              ),
+            };
+          }
+        }
+        chapterContinuity = repairOut.report;
+        if (beatCheck) {
+          beatCheck.chapterContinuityIssues = chapterContinuity.issues;
+          beatCheck.chapterContinuityWarnings = chapterContinuity.warnings;
+          beatCheck.continuityRepair = continuityRepair;
+        }
         console.log(
           JSON.stringify({
-            event: 'ai_length_trim',
+            event: 'ai_chapter_continuity_repair',
             traceId,
             userId: req.userId,
             chapterId: chapterId || '',
-            ...lengthTrim,
+            ...continuityRepair,
+            rejectedDetail: repairOut.rejected.slice(0, 5),
           })
         );
       } catch (err) {
-        console.error('[ai] 交付前篇幅对齐失败（保留当前正文）:', err.message);
+        console.error('[ai] 交付前连续性修复失败（保留当前稿，交由最终门禁判定）:', err.message);
+      }
+    }
+
+    // 模型偶尔把同一句对白的闭合引号放进下一个 JSON 段落。
+    // 在最终审计与保存前接回这种确定的碎片，避免误判段落节奏与句长。
+    if (payload.content) {
+      const joinedContent = segmentWriter.joinOrphanClosingQuoteParagraphs(payload.content);
+      if (joinedContent !== payload.content) {
+        payload.content = joinedContent;
+        if (finalResult.parsed) finalResult.parsed.content = joinedContent;
       }
     }
 
     // 段落形态徽标：重写后仍不合规才挂，避免把「查过且合格」写成打扰。
     // profile.enabled=false 时 evaluateShapeDelivery 不产生 blocking，徽标自然为空。
-    // 篇幅对齐会删/改段落，这里用最终正文重算一次，避免拿旧检查结果误报。
-    if (lengthTrim) {
+    // 交付前读者审与连续性修复都会删/改段落，这里用最终正文重算一次，避免拿旧检查结果误报。
+    const readerFinalPass = readerReviewPasses.some((pass) => pass.pass === 'final');
+    if (readerFinalPass || (continuityRepair && continuityRepair.repaired)) {
       try {
         const finalAudit = auditDraft({
           plan: beatPlan,
@@ -4278,6 +4398,15 @@ router.post('/chat', async (req, res) => {
           profile: shapeProfile,
         });
         shapeCheck = finalAudit.shape;
+        wordSharesReport = finalAudit.wordShares;
+        if (beatCheck) {
+          beatCheck.wordShares = wordSharesReport.beats;
+          beatCheck.wordRoleShares = wordSharesReport.roleShares;
+          beatCheck.wordShareApplicable = wordSharesReport.applicable;
+          beatCheck.wordShareReason = wordSharesReport.reason || '';
+          beatCheck.wordShareOutOfRange = wordSharesReport.outOfRange;
+          beatCheck.wordShareMissing = wordSharesReport.shareMissing || [];
+        }
         if (beatCheck) {
           beatCheck.shapeViolations = shapeCheck.violations;
           beatCheck.shapeBeatIds = shapeCheck.beatIds;
@@ -4286,10 +4415,46 @@ router.post('/chat', async (req, res) => {
           beatCheck.shapeQuality = shapeCheck.quality;
         }
       } catch (err) {
-        console.error('[ai] 篇幅对齐后重算形态失败（沿用原检查）:', err.message);
+        console.error('[ai] 最终重算形态失败（沿用原检查）:', err.message);
       }
     }
     const finalShapeDelivery = segmentWriter.evaluateShapeDelivery(shapeCheck, shapeProfile);
+    // 覆盖模型只在重写阶段运行；此后的质量复核、压缩和连续性定点修复都可能
+    // 改掉关键动作。这里在最终正文上补跑确定性事件复核，至少防止「人已进门、
+    // 已认出逾制、已现场验传」在最后一版被删掉后仍沿用旧的 covered 结论。
+    const blockingEventReasons = [];
+    if (beatPlan && Array.isArray(beatPlan.beats) && beatCheck) {
+      try {
+        const finalReasons = Object.fromEntries(
+          requiredEventAudit(beatPlan, payload.content).entries()
+        );
+        // 汇总审计可能把多个必发事件映射到同一拍而互相覆盖；逐拍再查一次。
+        const directReasons = {};
+        for (const beat of beatPlan.beats) {
+          const event = String(beat.requiredEvent || beat.event || '').trim();
+          if (!event) continue;
+          const reason = requiredEventMissingReason(event, payload.content);
+          if (!reason) continue;
+          directReasons[beat.id] = reason;
+          // 只升级历史回放验证过的两类动作；逾制辨认等语义判断仍只记录。
+          if (/^真正的司空府使者尚未到场|^真使者虽到场，但没有写出|^只写了许可、开门缝或隔门问答，没有写到本人实际进入前门洞/.test(reason)) {
+            blockingEventReasons.push(`${beat.id}：${reason}`);
+          }
+        }
+        beatCheck.finalDirectRequiredEventMissingReasons = directReasons;
+        beatCheck.finalRequiredEventMissingReasons = finalReasons;
+        console.log(
+          JSON.stringify({
+            event: 'ai_final_required_event_audit',
+            traceId,
+            userId: req.userId,
+            reasons: beatCheck.finalRequiredEventMissingReasons,
+          })
+        );
+      } catch (err) {
+        console.error('[ai] 最终必发事件复核失败（保留正文）:', err.message);
+      }
+    }
     if (beatCheck && shapeCheck) {
       beatCheck.shapeSummary = shapeCheck.summary;
       beatCheck.shapeDelivery = finalShapeDelivery;
@@ -4336,14 +4501,12 @@ router.post('/chat', async (req, res) => {
     }
 
     // 调用预算记账：按类别统计实际消耗，并记明哪一类把预算用掉。
-    // 旧交付只写「达到上限」，看不出是重写吃光了扩写的份额。
     let callBudget = null;
     if (segmented) {
       callBudget = segmentWriter.summarizeCallBudget(segmented.calls, {
         limit: segmentWriter.MAX_SEGMENT_CALLS,
         exhaustedBy: segmented.budgetExhaustedBy || '',
         skippedGroups: segmented.skippedGroups || [],
-        continuationSkipped: segmented.continuationSkipped || 0,
       });
       if (beatCheck) beatCheck.callBudget = callBudget;
       console.log(
@@ -4355,11 +4518,11 @@ router.post('/chat', async (req, res) => {
           ...callBudget,
         })
       );
-      const labels = { initial: '起稿', continuation: '续写', rewrite: '重写', expand: '扩写' };
+      const labels = { initial: '起稿', rewrite: '重写', reader: '读者审' };
       const parts = Object.keys(labels)
         .filter((kind) => callBudget.byKind[kind])
         .map((kind) => `${labels[kind]} ${callBudget.byKind[kind]}`);
-      payload.reason = `分段起稿（${segmented.groups.length} 组 / ${callBudget.used} 次调用：${parts.join('、')}；目标=纯汉字、段长=含标点）`;
+      payload.reason = `分段起稿（${segmented.groups.length} 组 / ${callBudget.used} 次调用：${parts.join('、')}）`;
     }
 
     const badge = beatPlan
@@ -4374,17 +4537,9 @@ router.post('/chat', async (req, res) => {
     const segmentBadge = segmented
       ? segmentWriter.segmentBadge(segmented.degraded, segmented.budgetExhaustedBy)
       : '';
-    const truncationBadge = lengthTrim && lengthTrim.hardTrimmed
-      ? `【篇幅超过上限 ${lengthTrim.cap} 字：已压缩并删去 ${lengthTrim.removedParagraphs} 段，章末段落保留】`
-      : lengthTrim && lengthTrim.compressionApplied > 0
-        ? `【篇幅超过上限 ${lengthTrim.cap} 字：已定点压缩，未删段落】`
-        : segmented && segmented.truncated
-          ? `【字数安全上限 ${shapeProfile.runawayMaxChars || segmentWriter.MAX_CHAPTER_CHARS}：已截去末段之前的部分段落，章末保留】`
-          : '';
-    const shotBadge =
-      beatCheck && beatCheck.underFilledShots && beatCheck.underFilledShots.length
-        ? beatCheck.underFilledShots.map((shot) => shot.note).join('')
-        : '';
+    const truncationBadge = segmented && segmented.truncated
+      ? `【字数安全上限 ${shapeProfile.runawayMaxChars || segmentWriter.MAX_CHAPTER_CHARS}：已截去末段之前的部分段落，章末保留】`
+      : '';
     if (
       segmentBadge ||
       truncationBadge ||
@@ -4392,8 +4547,7 @@ router.post('/chat', async (req, res) => {
       revealBadge ||
       withholdBadge ||
       invariantBadge ||
-      shapeBadge ||
-      shotBadge
+      shapeBadge
     ) {
       payload.reason = [
         segmentBadge,
@@ -4403,20 +4557,18 @@ router.post('/chat', async (req, res) => {
         withholdBadge,
         invariantBadge,
         shapeBadge,
-        shotBadge,
         payload.reason,
       ]
         .filter(Boolean)
         .join(' ');
     }
+    if (beatCheck) beatCheck.readerReview = readerReviewPasses.length ? readerReviewPasses : null;
     payload.beatCheck = beatCheck
       ? {
           ...beatCheck,
           mustRevealMissing: revealCheck.applicable ? revealCheck.missing : [],
         }
       : null;
-    // 篇幅对齐明细：压缩了几段、是否回落硬删、删了几段，供复盘核对。
-    payload.lengthTrim = lengthTrim;
     payload.mustReveal = {
       applicable: revealCheck.applicable,
       protagonist: revealCheck.protagonist ? revealCheck.protagonist.name : null,
@@ -4432,27 +4584,23 @@ router.post('/chat', async (req, res) => {
       : null;
     payload.briefCoverage = briefCoverageResult;
     // 最终交付使用的节拍表（可能是重排后的版本，不是第一次生成的）：
-    // 复盘时按它核对功能分类、对手落位与交付拍号。
+    // 复盘时按它核对每拍要写清的四件事有没有落到正文里。
     payload.beatPlan = beatPlan
       ? {
-          totalParagraphs: beatPlan.totalParagraphs,
-          functionCovered: beatPlan.functionCovered || [],
-          functionMissing: beatPlan.functionMissing || [],
-          functionReasonMissing: beatPlan.functionReasonMissing || [],
-          shareMissing: beatPlan.shareMissing || [],
           salvaged: Boolean(beatPlan.salvaged),
           beats: beatPlan.beats.map((beat) => ({
             id: beat.id,
             function: beat.function || '',
             functionReason: beat.functionReason || '',
             type: beat.type,
-            paragraphs: beat.paragraphs,
-            wordShare: beat.wordShare,
-            targetChars: beat.targetChars || null,
+            actor: beat.actor || '',
+            choice: beat.choice || '',
+            givesUp: beat.givesUp || '',
+            newInfo: beat.newInfo || '',
           })),
         }
       : null;
-    // R3：篇幅配比实值（每拍目标区间/实际/是否命中）+ 功能汇总。
+    // 篇幅配比实值：只作参考，不作为门禁，也不再触发任何重写。
     payload.wordShares = wordSharesReport
       ? {
           applicable: wordSharesReport.applicable,
@@ -4469,9 +4617,7 @@ router.post('/chat', async (req, res) => {
       payload.segmentInfo = {
         groups: segmented.groups.length,
         calls: segmented.callCount,
-        continuations: segmented.continuations,
         degraded: segmented.degraded || '',
-
         truncated: Boolean(segmented.truncated),
         originalChars: segmented.originalChars || 0,
         chars: segmented.chars || 0,
@@ -4694,60 +4840,105 @@ router.post('/chat', async (req, res) => {
       }
     }
 
-    // ---- 形态不合格：先交付，后台再修 ----
+    // ---- 交付前全章连续性门禁（先修后拦）----
     //
-    // 形态不合格、针对形态的重写又被 85% 守卫回滚时，不再拦下整章：
-    // 当前稿照常交付并落库，同时记下不达标项（哪项、实测值、上限/下限、差多少），
-    // 交给后台按「不砍字」策略修一版；修好后在消息里给原文/修订版对照，
-    // 作者点「用修订版」才替换正文。
-    //
-    // 阈值一个不动、85% 守卫也不取消；段数 ±2 这类结构偏差仍只挂徽标，
-    // 因为修补不改段落数，不该拿它当修补目标。
-    // 作者关掉形态检查（enforceShape=false）时不做后台修补：
-    // blockingShape 本来就是空的，这里再显式拦一道，避免以后加新触发条件时被绕过。
-    const blockingShape = shapeProfile.enabled
-      ? finalShapeDelivery.blocking.filter((row) => row.kind !== 'count')
-      : [];
-    // 只认「因为形态问题被回滚」的重写：覆盖类重写缩水回滚与形态无关。
-    const shapeReverts = rewriteReverts.filter(
-      (row) => Array.isArray(row.shapeProblems) && row.shapeProblems.length
-    );
-    const shapeShortfall = shapeRepairCore.shortfallRows(finalShapeDelivery);
-    payload.shapeShortfall = shapeShortfall;
-    const shouldShapeRepair = Boolean(
-      shapeProfile.enabled &&
-      beatPlan && generatedProse && chapterId && workId && blockingShape.length && shapeReverts.length
-    );
-    const shapeRepairId = shouldShapeRepair ? crypto.randomUUID() : '';
-
-    // ---- 交付前全章连续性门禁（HP14 修复二）----
-    //
-    // 重写后仍检出整段重演、复读对白或时间倒序，就不落库：
-    // 宁可报错让作者重试，也不把「同一场戏写两遍」的稿子交付。
-    // 重写后正文可能又被扩写/续写改过，所以这里按最终正文再扫一次。
+    // 能删的重复段与能定点改好的对白/时间问题已在上面处理；走到这里仍有
+    // 阻断，说明自动修复确实失败，才不保存这一版。绝不在未尝试修复前拦稿。
     if (beatPlan && generatedProse && payload.content.trim()) {
-      chapterContinuity = segmentWriter.detectChapterContinuityIssues({
-        plan: beatPlan,
-        body: payload.content,
-        characters: planCharacterNames,
-      });
+      chapterContinuity = scanContinuity(payload.content);
       if (payload.beatCheck) {
         payload.beatCheck.chapterContinuityIssues = chapterContinuity.issues;
         payload.beatCheck.chapterContinuityWarnings = chapterContinuity.warnings;
+        if (continuityRepair) payload.beatCheck.continuityRepair = continuityRepair;
       }
+
+      // 机器规则只负责「可疑」，不直接定罪：台词提到门外、簿册追记、
+      // 另一个人取出同类物品都会被关键词误判。拦稿前让模型逐对读原文，
+      // 只有明确无法同时成立的才保留阻断；漏答/超时/解析失败照旧阻断。
       if (chapterContinuity.blocking.length) {
+        const remainingMs = ROUND_BUDGET_MS - (Date.now() - startedAt);
+        const canReview = !roundSignal.aborted && remainingMs > CONTINUITY_REVIEW_TIMEOUT_MS + 5000;
+        const reviewStartedAt = Date.now();
+        if (!canReview) {
+          console.log(JSON.stringify({
+            event: 'ai_continuity_review_skip', traceId, reason: 'budget',
+            remainingMs, blocking: chapterContinuity.blocking.length,
+          }));
+        } else {
+          try {
+            const reviewOut = await reviewContinuityBlocking({
+              body: payload.content,
+              report: chapterContinuity,
+              review: async ({ system, user }) => {
+                const result = await provider.chat({
+                  messages: [
+                    { role: 'system', content: system },
+                    { role: 'user', content: user },
+                  ],
+                  jsonOutput: true,
+                  maxTokens: CONTINUITY_REVIEW_MAX_TOKENS,
+                  signal: AbortSignal.any([
+                    roundSignal,
+                    AbortSignal.timeout(CONTINUITY_REVIEW_TIMEOUT_MS),
+                  ]),
+                });
+                return parseModelJson(String(result.content || ''));
+              },
+            });
+            chapterContinuity = reviewOut.report;
+            if (payload.beatCheck) {
+              payload.beatCheck.chapterContinuityIssues = chapterContinuity.issues;
+              payload.beatCheck.chapterContinuityWarnings = chapterContinuity.warnings;
+              payload.beatCheck.continuityReview = {
+                reviewed: reviewOut.reviewed,
+                dismissed: reviewOut.dismissed,
+                unresolved: reviewOut.unresolved,
+                confirmed: reviewOut.confirmed.length,
+              };
+            }
+            console.log(JSON.stringify({
+              event: 'ai_continuity_review',
+              traceId,
+              userId: req.userId,
+              durationMs: Date.now() - reviewStartedAt,
+              reviewed: reviewOut.reviewed,
+              dismissed: reviewOut.dismissed,
+              unresolved: reviewOut.unresolved,
+              confirmed: reviewOut.confirmed.length,
+            }));
+          } catch (err) {
+            // 复核自身失败不等于矛盾成立或不成立：保留机器原结论，该拦仍拦。
+            console.log(JSON.stringify({
+              event: 'ai_continuity_review_failed',
+              traceId,
+              durationMs: Date.now() - reviewStartedAt,
+              reason: errorText(err).slice(0, 200),
+              blocking: chapterContinuity.blocking.length,
+            }));
+          }
+        }
+      }
+
+      if (chapterContinuity.blocking.length || blockingEventReasons.length) {
         const labels = {
           repeat_quote: '复读对白',
           repeat_paragraph: '整段重演',
           timeline: '时间倒序',
+          repeat_entry: '重复入场',
+          identity_conflict: '同一人物被重复当成新来人',
+          space_continuity: '人物位置前后矛盾',
+          prop_handoff: '道具递接矛盾',
+          prop_material: '道具材质前后不一',
+          count_mismatch: '记录数量前后不一',
         };
-        const detail = chapterContinuity.blocking
+        const continuityDetail = chapterContinuity.blocking
           .slice(0, 3)
           .map(
             (issue) =>
               `${labels[issue.kind] || issue.kind}（第 ${Number(issue.against) + 1} 段 → 第 ${Number(issue.paragraph) + 1} 段）`
           )
           .join('；');
+        const detail = [continuityDetail, ...blockingEventReasons].filter(Boolean).join('；');
         console.log(
           JSON.stringify({
             event: 'ai_chapter_continuity_blocked',
@@ -4758,13 +4949,33 @@ router.post('/chat', async (req, res) => {
               beatIds: issue.beatIds,
               against: Number(issue.against) + 1,
               paragraph: Number(issue.paragraph) + 1,
+              // 只留冲突小句，便于区分真实矛盾与状态识别误报；不带整章正文。
+              evidence: issue.evidence || '',
+              name: issue.name || '',
+              prop: issue.prop || '',
+              material: issue.material || '',
             })),
+            requiredEventReasons: blockingEventReasons,
           })
         );
+        if (process.env.CT_DUMP_BLOCKED_CANDIDATE === '1') {
+          try {
+            const fs = require('node:fs');
+            const dumpPath = `/tmp/ct-blocked-${traceId}.md`;
+            fs.writeFileSync(dumpPath, payload.content || '', 'utf8');
+            console.log(JSON.stringify({ event: 'ai_blocked_candidate_dump', traceId, path: dumpPath }));
+          } catch (dumpError) {
+            console.warn('被拦候选稿导出失败：', dumpError.message);
+          }
+        }
         send({
           type: 'error',
-          code: 'CHAPTER_CONTINUITY',
-          message: `本章仍有重演或时间倒序：${detail}。这一版没有保存，请重试。`,
+          code: blockingEventReasons.length && !chapterContinuity.blocking.length
+            ? 'CHAPTER_REQUIRED_EVENT'
+            : 'CHAPTER_CONTINUITY',
+          message: `${blockingEventReasons.length && !chapterContinuity.blocking.length
+            ? '本章缺少必发的场景动作'
+            : '本章仍有重演、重复入场、道具状态矛盾或时间倒序'}：${detail}。这一版没有保存，请重试。`,
         });
         send({
           type: 'done',
@@ -4787,67 +4998,6 @@ router.post('/chat', async (req, res) => {
 
     // 保存助手消息
     const messageId = crypto.randomUUID();
-
-    // 先登记修补任务，再写消息：payload 里要带上任务 id 与缺口，
-    // 前端收到 action/done 就能立刻显示「后台修订中」。
-    // 唯一索引兜底「同章同时只允许一个任务」：插入失败就跳过修补，
-    // 正文与缺口照样交付，不因修补登记失败反过来影响写作。
-    if (shapeRepairId) {
-      try {
-        const nowIso = new Date().toISOString();
-        await run(
-          `INSERT INTO shape_repairs
-             (id, user_id, work_id, chapter_id, message_id, status, shortfall,
-              original_chars, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)`,
-          [
-            shapeRepairId,
-            req.userId,
-            workId,
-            chapterId,
-            messageId,
-            JSON.stringify(shapeShortfall),
-            countWords(payload.content),
-            nowIso,
-            nowIso,
-          ]
-        );
-        payload.shapeRepair = {
-          id: shapeRepairId,
-          status: 'pending',
-          shortfall: shapeShortfall,
-          revisedContent: '',
-          applied: false,
-          dismissed: false,
-          rounds: 0,
-          calls: 0,
-          durationMs: 0,
-          note: '',
-          createdAt: nowIso,
-          updatedAt: nowIso,
-        };
-        // 到这里正文才真正要落库；更早打日志会把「连续性情阻断」误报成交付。
-        console.log(
-          JSON.stringify({
-            event: 'ai_shape_deliver_with_repair',
-            traceId,
-            userId: req.userId,
-            chapterId,
-            messageId,
-            repairId: shapeRepairId,
-            shortfall: shapeShortfall,
-            reverted: shapeReverts.map((row) => ({
-              group: row.group,
-              ratio: row.ratio,
-              reason: row.reason,
-            })),
-            localRepair: shapeRepair,
-          })
-        );
-      } catch (err) {
-        console.error('[ai] 形态修补任务登记失败（已跳过修补）:', errorText(err));
-      }
-    }
 
     // 资料员取材结果随消息落库：
     //   - payload.skills 里放过程条，重载对话仍能看到「问了什么、给了什么」；
@@ -4960,9 +5110,8 @@ router.post('/chat', async (req, res) => {
       briefCoverage: payload.briefCoverage || null,
       mustReveal: payload.mustReveal || null,
       segmentInfo: payload.segmentInfo || null,
-      // 形态缺口与后台修补任务：正文已交付，抢占修状态在消息里更新。
-      shapeShortfall,
-      shapeRepair: payload.shapeRepair || null,
+      // 读者审记录：起稿后与交付前各审一遍，删了几段、改了几段。
+      readerReview: readerReviewPasses.length ? readerReviewPasses : null,
       // 写后质量自审结果。未触发时不带这个字段，保持与旧版本一致。
       ...(payload.qualityReview ? { qualityReview: payload.qualityReview } : {}),
     });
@@ -4980,31 +5129,8 @@ router.post('/chat', async (req, res) => {
       // 章末锚点断言结果（未启用模板 / 非正文 / 检查失败时为空数组）。
       // 前端不读也不影响；存在就是为了让「命中了什么」有据可查。
       anchorViolations,
-      // 形态缺口与修补任务同样在 done 里带一份：事件顺序变化时不丢面板。
-      shapeShortfall,
-      shapeRepair: payload.shapeRepair || null,
+      readerReview: readerReviewPasses.length ? readerReviewPasses : null,
     });
-
-    // ---- 后台形态修补（先交付、后台再修）----
-    //
-    // 不 await：作者已经拿到正文，修补在后台跑；结果只写该章消息，
-    // 作者关页面或切章也不会被打断。同章已有任务时服务端会拒绝启动。
-    if (shapeRepairId && payload.shapeRepair) {
-      shapeRepairTasks.startRepairTask({
-        repairId: shapeRepairId,
-        chapterId,
-        messageId,
-        body: payload.content,
-        plan: beatPlan,
-        blockers: blockingShape,
-        namedCast: planCharacterNames,
-        profile: shapeProfile,
-        provider,
-        role,
-        name,
-        traceId,
-      });
-    }
 
     // ---- 生成即记录（B）----
     //
@@ -5427,11 +5553,8 @@ router.get('/conversations/:id/messages', async (req, res) => {
         toolTrace: Array.isArray(payload && payload.skills)
           ? payload.skills.map((s) => ({ ...s, status: 'done' }))
           : [],
-        // 形态缺口与后台修补：刷新/切章回来仍能看到对照入口。
-        shapeShortfall: Array.isArray(payload && payload.shapeShortfall)
-          ? payload.shapeShortfall
-          : [],
-        shapeRepair: (payload && payload.shapeRepair) || null,
+        // 读者审记录：刷新/切章回来仍能看到这一稿删了几段、改了几段。
+        readerReview: Array.isArray(payload && payload.readerReview) ? payload.readerReview : null,
         // 写后质量自审：刷新/切章后仍能看到这一稿过了哪些检查。
         qualityReview: (payload && payload.qualityReview) || null,
       };

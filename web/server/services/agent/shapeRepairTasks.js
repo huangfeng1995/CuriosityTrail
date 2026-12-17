@@ -16,6 +16,7 @@
 
 const { get, run } = require('../../database');
 const shapeRepair = require('./shapeRepair');
+const segmentWriter = require('./segmentWriter');
 const { DEFAULT_PROFILE } = require('./shapeProfile');
 
 /** chapterId → { id, controller } */
@@ -200,6 +201,16 @@ function startRepairTask({
         return;
       }
 
+      // 形态修补也是一次正文改写。若它新制造了整段重演、复读对白或时间
+      // 倒退，就不能把这版建议交给作者替换；原有问题不在这里扩大处理。
+      result = guardRepairContinuity({
+        body,
+        content: result && result.content,
+        plan,
+        namedCast,
+        result,
+      });
+
       if (result && result.ok) {
         await run(
           `UPDATE shape_repairs
@@ -250,6 +261,7 @@ function startRepairTask({
         before: (result && result.before) || null,
         after: (result && result.after) || null,
         changes: (result && result.changes) || [],
+        continuityBlocked: (result && result.continuityBlocked) || [],
         note: (result && result.note) || '',
       });
     } catch (err) {
@@ -258,6 +270,37 @@ function startRepairTask({
   });
 
   return { started: true, id: repairId };
+}
+
+/**
+ * 后台修补建议的连续性门禁（纯函数，便于测试）。
+ * 返回原结果或带 continuityBlocked 的失败结果，不修改入参。
+ */
+function guardRepairContinuity({ body, content, plan, namedCast = [], result }) {
+  if (!result || !result.ok || !content) return result;
+  const characters = namedCast.map((item) => item && item.name).filter(Boolean);
+  const beforeReport = segmentWriter.detectChapterContinuityIssues({
+    plan,
+    body,
+    characters,
+  });
+  const afterReport = segmentWriter.detectChapterContinuityIssues({
+    plan,
+    body: content,
+    characters,
+  });
+  const introduced = segmentWriter.diffContinuityIssues(
+    beforeReport.blocking,
+    afterReport.blocking
+  );
+  if (!introduced.length) return result;
+  return {
+    ...result,
+    ok: false,
+    content: '',
+    note: '修补稿引入了新的重复或时间顺序问题，已保留原稿',
+    continuityBlocked: introduced.map((issue) => issue.kind),
+  };
 }
 
 function log(payload) {
@@ -342,6 +385,7 @@ function markDismissed(id, userId) {
 
 module.exports = {
   payloadOf,
+  guardRepairContinuity,
   startRepairTask,
   cancelRepairTask,
   getRepairByChapter,

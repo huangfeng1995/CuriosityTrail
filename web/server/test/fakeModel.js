@@ -18,6 +18,21 @@ function isBriefCall(body) {
   return system.includes('章节分场 brief 规划器');
 }
 
+/** 读者审请求的特征：system 就是读者审稿提示词（逐段审或章末钩子）。 */
+function isReaderReviewCall(body) {
+  const system = body && Array.isArray(body.messages) ? String(body.messages[0]?.content || '') : '';
+  return system.includes('你是这一章的读者');
+}
+
+/** 读者审的默认回复：不删不改；章末钩子判为「说得清」。 */
+function defaultReaderReply(body) {
+  const system = String(body.messages[0]?.content || '');
+  return {
+    content: system.includes('只判断一件事') ? '{"clear":true}' : '{"verdicts":[]}',
+    finishReason: 'stop',
+  };
+}
+
 /**
  * @param {Object} [options]
  * @param {Array} [options.queue] 按次序返回的响应。取完就用 defaultBehavior。
@@ -29,12 +44,19 @@ function startFakeModel(options = {}) {
     const sockets = new Set();
     let queue = Array.isArray(options.queue) ? [...options.queue] : [];
     let defaultBehavior = options.defaultBehavior || { content: '', finishReason: 'stop' };
+    // 按请求内容动态返回响应；返回 null 时继续使用队列/默认值。
+    // 用于测试「只有最后一道修复调用才返回修订稿」这类按阶段触发的场景。
+    let responder = options.responder || null;
     // 分场 brief 是规划前新增的一步：默认返回空清单，不占用队列，
     // 这样既有规划用例的 setQueue 次序保持不变。
     let briefBehavior = options.brief || { content: '{"items":[]}', finishReason: 'stop' };
+    // 读者审同理：默认不删不改，不占用队列，也不计入「写作/规划调用」的次数断言。
+    let readerBehavior = options.reader || null;
     const calls = [];
     // brief 是规划前的独立一步，不计入「写作/规划调用」的次数断言。
     const briefCalls = [];
+    // 读者审是写作之后的独立一步，同样单列。
+    const readerCalls = [];
 
     const srv = http.createServer((req, res) => {
       let raw = '';
@@ -47,13 +69,18 @@ function startFakeModel(options = {}) {
           body = {};
         }
 
-        const isBrief = isBriefCall(body);
-        if (isBrief) briefCalls.push(body);
+        const isReader = isReaderReviewCall(body);
+        const isBrief = !isReader && isBriefCall(body);
+        if (isReader) readerCalls.push(body);
+        else if (isBrief) briefCalls.push(body);
         else calls.push(body);
 
-        const b = isBrief
-          ? briefBehavior
-          : (queue.length ? queue.shift() : defaultBehavior);
+        const dynamic = !isBrief && !isReader && responder ? responder(body) : null;
+        const b = isReader
+          ? (readerBehavior || defaultReaderReply(body))
+          : isBrief
+            ? briefBehavior
+            : (dynamic || (queue.length ? queue.shift() : defaultBehavior));
 
         // 模拟供应商直接报错（限流、鉴权失败等）
         if (b.httpStatus) {
@@ -151,14 +178,21 @@ function startFakeModel(options = {}) {
         server: srv,
         calls,
         briefCalls,
+        readerCalls,
         setQueue(next) {
           queue = [...next];
         },
         setDefault(next) {
           defaultBehavior = next;
         },
+        setResponder(next) {
+          responder = typeof next === 'function' ? next : null;
+        },
         setBrief(next) {
           briefBehavior = next;
+        },
+        setReader(next) {
+          readerBehavior = next || null;
         },
         close() {
           for (const socket of sockets) socket.destroy();

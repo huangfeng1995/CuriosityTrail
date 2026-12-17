@@ -34,7 +34,7 @@ function planJson() {
     obstacle: '有人阻拦',
     cost: '暴露自己',
     delta: { variable: '处境', from: '被动', to: '主动' },
-    infoGain: '得到一条新线索',
+    infoGain: '得到一条新线索', actor: '林砚', choice: '把这件事查到底', givesUp: '安稳的余地', newInfo: '得到一条新线索', 
     paragraphs: 10,
     endHook: '门外传来脚步声',
     ...extra,
@@ -169,7 +169,7 @@ test.after(async () => {
   env.cleanup();
 });
 
-test('20 万字目标：规划提示词按 5000 字分章，决策落库', async () => {
+test('20 万字目标：按 5000 字分章并落库，规划提示词不再带单章字数目标', async () => {
   const { workId, chapterId } = await seedWorkWithChapter(200000);
   installResponder();
   const before = fakeModel.calls.length;
@@ -179,13 +179,10 @@ test('20 万字目标：规划提示词按 5000 字分章，决策落库', async
 
   const planCall = fakeModel.calls
     .slice(before)
-    .find((call) => JSON.stringify(call).includes('单章按'));
+    .find((call) => JSON.stringify(call).includes('章节节拍规划器'));
   assert.ok(planCall, '应发生一次规划调用');
-  assert.match(
-    JSON.stringify(planCall),
-    /单章按 5000 /,
-    '20 万字 / 40 章应推导出单章 5000 字，而不是 5047'
-  );
+  // 规划不再派篇幅：单章字数只作为写手的软提示，不进规划提示词。
+  assert.doesNotMatch(JSON.stringify(planCall), /单章按 \d+ /);
 
   const row = await get(
     `SELECT * FROM work_decisions

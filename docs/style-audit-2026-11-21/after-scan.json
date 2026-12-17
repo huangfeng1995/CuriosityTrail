@@ -1,0 +1,976 @@
+{
+  "写作页/情节": {
+    "fam": {
+      "\"Noto Serif SC\", \"Songti SC\", STSong, SimSun, serif": 2,
+      "-apple-system, \"system-ui\", \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", \"Noto Sans SC\", sans-serif": 152
+    },
+    "sizes": {
+      "16px/600": 1,
+      "11px/400": 61,
+      "13px/600": 2,
+      "13px/400": 60,
+      "12px/400": 14,
+      "12px/600": 3,
+      "12px/500": 6,
+      "12.5px/400": 2,
+      "14px/400": 2,
+      "12.5px/600": 1,
+      "16.5px/400": 1,
+      "12.5px/500": 1
+    },
+    "btns": {
+      "h=32.0 | fs=13px | fw=500 | r=7px | px=0px | lh=13px": {
+        "count": 1,
+        "samples": [
+          "ant-btn.css-12owzba.ant-btn-text"
+        ]
+      },
+      "h=24.0 | fs=12px | fw=500 | r=5px | px=0px | lh=12px": {
+        "count": 5,
+        "samples": [
+          "ant-btn.css-12owzba.ant-btn-text",
+          "ant-btn.css-12owzba.ant-btn-text",
+          "ant-btn.css-12owzba.ant-btn-text"
+        ]
+      },
+      "h=20.8 | fs=13px | fw=600 | r=0px | px=0px | lh=20.8px": {
+        "count": 2,
+        "samples": [
+          "ct-tree-label",
+          "ct-tree-label"
+        ]
+      },
+      "h=24.0 | fs=12px | fw=400 | r=5px | px=0px | lh=12px": {
+        "count": 65,
+        "samples": [
+          "ant-dropdown-trigger.ct-item-act",
+          "ant-dropdown-trigger.ct-item-act",
+          "ant-dropdown-trigger.ct-item-act"
+        ]
+      },
+      "h=28.0 | fs=12.5px | fw=500 | r=6px | px=8px | lh=12.5px": {
+        "count": 1,
+        "samples": [
+          "ct-tree-add"
+        ]
+      },
+      "h=20.8 | fs=13px | fw=400 | r=0px | px=0px | lh=20.8px": {
+        "count": 59,
+        "samples": [
+          "ct-tree-label",
+          "ct-tree-label",
+          "ct-tree-label"
+        ]
+      },
+      "h=47.6 | fs=12px | fw=400 | r=6px | px=2px | lh=15.6px": {
+        "count": 4,
+        "samples": [
+          "ct-panel-tab",
+          "ct-panel-tab",
+          "ct-panel-tab"
+        ]
+      },
+      "h=47.6 | fs=12px | fw=600 | r=6px | px=2px | lh=15.6px": {
+        "count": 1,
+        "samples": [
+          "ct-panel-tab.is-active"
+        ]
+      },
+      "h=28.0 | fs=12.5px | fw=500 | r=6px | px=10px | lh=12.5px": {
+        "count": 3,
+        "samples": [
+          "ct-add-btn",
+          "ct-palette-trigger",
+          "ant-btn.css-12owzba.ant-btn-primary"
+        ]
+      },
+      "h=26.0 | fs=14px | fw=400 | r=4px | px=0px | lh=24px": {
+        "count": 2,
+        "samples": [
+          "ct-resizer-collapse",
+          "ct-resizer-collapse"
+        ]
+      },
+      "h=32.0 | fs=12px | fw=600 | r=6px | px=1px | lh=12px": {
+        "count": 1,
+        "samples": [
+          "ct-role-tab.is-active"
+        ]
+      },
+      "h=32.0 | fs=12px | fw=400 | r=6px | px=1px | lh=12px": {
+        "count": 4,
+        "samples": [
+          "ct-role-tab",
+          "ct-role-tab",
+          "ct-role-tab"
+        ]
+      },
+      "h=24.0 | fs=12px | fw=500 | r=999px | px=10px | lh=12px": {
+        "count": 4,
+        "samples": [
+          "ct-chip",
+          "ct-chip",
+          "ct-chip"
+        ]
+      },
+      "h=28.0 | fs=12.5px | fw=500 | r=6px | px=0px | lh=12.5px": {
+        "count": 1,
+        "samples": [
+          "ant-btn.css-12owzba.ant-btn-text"
+        ]
+      }
+    }
+  },
+  "写作页/人物": {
+    "fam": {
+      "\"Noto Serif SC\", \"Songti SC\", STSong, SimSun, serif": 2,
+      "-apple-system, \"system-ui\", \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", \"Noto Sans SC\", sans-serif": 154
+    },
+    "sizes": {
+      "16px/600": 1,
+      "11px/400": 64,
+      "13px/600": 2,
+      "13px/400": 62,
+      "12px/600": 3,
+      "12px/400": 14,
+      "14px/400": 2,
+      "12.5px/600": 1,
+      "12.5px/400": 1,
+      "16.5px/400": 1,
+      "12px/500": 4,
+      "12.5px/500": 1
+    },
+    "btns": {
+      "h=32.0 | fs=13px | fw=500 | r=7px | px=0px | lh=13px": {
+        "count": 1,
+        "samples": [
+          "ant-btn.css-12owzba.ant-btn-text"
+        ]
+      },
+      "h=24.0 | fs=12px | fw=500 | r=5px | px=0px | lh=12px": {
+        "count": 5,
+        "samples": [
+          "ant-btn.css-12owzba.ant-btn-text",
+          "ant-btn.css-12owzba.ant-btn-text",
+          "ant-btn.css-12owzba.ant-btn-text"
+        ]
+      },
+      "h=20.8 | fs=13px | fw=600 | r=0px | px=0px | lh=20.8px": {
+        "count": 2,
+        "samples": [
+          "ct-tree-label",
+          "ct-tree-label"
+        ]
+      },
+      "h=24.0 | fs=12px | fw=400 | r=5px | px=0px | lh=12px": {
+        "count": 71,
+        "samples": [
+          "ant-dropdown-trigger.ct-item-act",
+          "ant-dropdown-trigger.ct-item-act",
+          "ant-dropdown-trigger.ct-item-act"
+        ]
+      },
+      "h=28.0 | fs=12.5px | fw=500 | r=6px | px=8px | lh=12.5px": {
+        "count": 1,
+        "samples": [
+          "ct-tree-add"
+        ]
+      },
+      "h=20.8 | fs=13px | fw=400 | r=0px | px=0px | lh=20.8px": {
+        "count": 59,
+        "samples": [
+          "ct-tree-label",
+          "ct-tree-label",
+          "ct-tree-label"
+        ]
+      },
+      "h=47.6 | fs=12px | fw=600 | r=6px | px=2px | lh=15.6px": {
+        "count": 1,
+        "samples": [
+          "ct-panel-tab.is-active"
+        ]
+      },
+      "h=47.6 | fs=12px | fw=400 | r=6px | px=2px | lh=15.6px": {
+        "count": 4,
+        "samples": [
+          "ct-panel-tab",
+          "ct-panel-tab",
+          "ct-panel-tab"
+        ]
+      },
+      "h=28.0 | fs=12.5px | fw=500 | r=6px | px=10px | lh=12.5px": {
+        "count": 3,
+        "samples": [
+          "ct-add-btn",
+          "ct-palette-trigger",
+          "ant-btn.css-12owzba.ant-btn-primary"
+        ]
+      },
+      "h=22.1 | fs=13px | fw=400 | r=0px | px=0px | lh=22.1px": {
+        "count": 1,
+        "samples": [
+          "ct-item-main"
+        ]
+      },
+      "h=44.2 | fs=13px | fw=400 | r=0px | px=0px | lh=22.1px": {
+        "count": 1,
+        "samples": [
+          "ct-item-main"
+        ]
+      },
+      "h=26.0 | fs=14px | fw=400 | r=4px | px=0px | lh=24px": {
+        "count": 2,
+        "samples": [
+          "ct-resizer-collapse",
+          "ct-resizer-collapse"
+        ]
+      },
+      "h=32.0 | fs=12px | fw=600 | r=6px | px=1px | lh=12px": {
+        "count": 1,
+        "samples": [
+          "ct-role-tab.is-active"
+        ]
+      },
+      "h=32.0 | fs=12px | fw=400 | r=6px | px=1px | lh=12px": {
+        "count": 4,
+        "samples": [
+          "ct-role-tab",
+          "ct-role-tab",
+          "ct-role-tab"
+        ]
+      },
+      "h=24.0 | fs=12px | fw=500 | r=999px | px=10px | lh=12px": {
+        "count": 4,
+        "samples": [
+          "ct-chip",
+          "ct-chip",
+          "ct-chip"
+        ]
+      },
+      "h=28.0 | fs=12.5px | fw=500 | r=6px | px=0px | lh=12.5px": {
+        "count": 1,
+        "samples": [
+          "ant-btn.css-12owzba.ant-btn-text"
+        ]
+      }
+    }
+  },
+  "写作页/设定": {
+    "fam": {
+      "\"Noto Serif SC\", \"Songti SC\", STSong, SimSun, serif": 2,
+      "-apple-system, \"system-ui\", \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", \"Noto Sans SC\", sans-serif": 150
+    },
+    "sizes": {
+      "16px/600": 1,
+      "11px/400": 61,
+      "13px/600": 2,
+      "13px/400": 60,
+      "12px/400": 14,
+      "12px/600": 3,
+      "12.5px/400": 2,
+      "14px/400": 2,
+      "12.5px/600": 1,
+      "16.5px/400": 1,
+      "12px/500": 4,
+      "12.5px/500": 1
+    },
+    "btns": {
+      "h=32.0 | fs=13px | fw=500 | r=7px | px=0px | lh=13px": {
+        "count": 1,
+        "samples": [
+          "ant-btn.css-12owzba.ant-btn-text"
+        ]
+      },
+      "h=24.0 | fs=12px | fw=500 | r=5px | px=0px | lh=12px": {
+        "count": 5,
+        "samples": [
+          "ant-btn.css-12owzba.ant-btn-text",
+          "ant-btn.css-12owzba.ant-btn-text",
+          "ant-btn.css-12owzba.ant-btn-text"
+        ]
+      },
+      "h=20.8 | fs=13px | fw=600 | r=0px | px=0px | lh=20.8px": {
+        "count": 2,
+        "samples": [
+          "ct-tree-label",
+          "ct-tree-label"
+        ]
+      },
+      "h=24.0 | fs=12px | fw=400 | r=5px | px=0px | lh=12px": {
+        "count": 65,
+        "samples": [
+          "ant-dropdown-trigger.ct-item-act",
+          "ant-dropdown-trigger.ct-item-act",
+          "ant-dropdown-trigger.ct-item-act"
+        ]
+      },
+      "h=28.0 | fs=12.5px | fw=500 | r=6px | px=8px | lh=12.5px": {
+        "count": 1,
+        "samples": [
+          "ct-tree-add"
+        ]
+      },
+      "h=20.8 | fs=13px | fw=400 | r=0px | px=0px | lh=20.8px": {
+        "count": 59,
+        "samples": [
+          "ct-tree-label",
+          "ct-tree-label",
+          "ct-tree-label"
+        ]
+      },
+      "h=47.6 | fs=12px | fw=400 | r=6px | px=2px | lh=15.6px": {
+        "count": 4,
+        "samples": [
+          "ct-panel-tab",
+          "ct-panel-tab",
+          "ct-panel-tab"
+        ]
+      },
+      "h=47.6 | fs=12px | fw=600 | r=6px | px=2px | lh=15.6px": {
+        "count": 1,
+        "samples": [
+          "ct-panel-tab.is-active"
+        ]
+      },
+      "h=28.0 | fs=12.5px | fw=500 | r=6px | px=10px | lh=12.5px": {
+        "count": 3,
+        "samples": [
+          "ct-add-btn",
+          "ct-palette-trigger",
+          "ant-btn.css-12owzba.ant-btn-primary"
+        ]
+      },
+      "h=26.0 | fs=14px | fw=400 | r=4px | px=0px | lh=24px": {
+        "count": 2,
+        "samples": [
+          "ct-resizer-collapse",
+          "ct-resizer-collapse"
+        ]
+      },
+      "h=32.0 | fs=12px | fw=600 | r=6px | px=1px | lh=12px": {
+        "count": 1,
+        "samples": [
+          "ct-role-tab.is-active"
+        ]
+      },
+      "h=32.0 | fs=12px | fw=400 | r=6px | px=1px | lh=12px": {
+        "count": 4,
+        "samples": [
+          "ct-role-tab",
+          "ct-role-tab",
+          "ct-role-tab"
+        ]
+      },
+      "h=24.0 | fs=12px | fw=500 | r=999px | px=10px | lh=12px": {
+        "count": 4,
+        "samples": [
+          "ct-chip",
+          "ct-chip",
+          "ct-chip"
+        ]
+      },
+      "h=28.0 | fs=12.5px | fw=500 | r=6px | px=0px | lh=12.5px": {
+        "count": 1,
+        "samples": [
+          "ant-btn.css-12owzba.ant-btn-text"
+        ]
+      }
+    }
+  },
+  "写作页/检查": {
+    "fam": {
+      "\"Noto Serif SC\", \"Songti SC\", STSong, SimSun, serif": 2,
+      "-apple-system, \"system-ui\", \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", \"Noto Sans SC\", sans-serif": 152
+    },
+    "sizes": {
+      "16px/600": 1,
+      "11px/400": 61,
+      "13px/600": 2,
+      "13px/400": 60,
+      "12px/400": 14,
+      "12px/600": 3,
+      "12px/500": 6,
+      "12.5px/400": 2,
+      "14px/400": 2,
+      "12.5px/600": 1,
+      "16.5px/400": 1,
+      "12.5px/500": 1
+    },
+    "btns": {
+      "h=32.0 | fs=13px | fw=500 | r=7px | px=0px | lh=13px": {
+        "count": 1,
+        "samples": [
+          "ant-btn.css-12owzba.ant-btn-text"
+        ]
+      },
+      "h=24.0 | fs=12px | fw=500 | r=5px | px=0px | lh=12px": {
+        "count": 5,
+        "samples": [
+          "ant-btn.css-12owzba.ant-btn-text",
+          "ant-btn.css-12owzba.ant-btn-text",
+          "ant-btn.css-12owzba.ant-btn-text"
+        ]
+      },
+      "h=20.8 | fs=13px | fw=600 | r=0px | px=0px | lh=20.8px": {
+        "count": 2,
+        "samples": [
+          "ct-tree-label",
+          "ct-tree-label"
+        ]
+      },
+      "h=24.0 | fs=12px | fw=400 | r=5px | px=0px | lh=12px": {
+        "count": 65,
+        "samples": [
+          "ant-dropdown-trigger.ct-item-act",
+          "ant-dropdown-trigger.ct-item-act",
+          "ant-dropdown-trigger.ct-item-act"
+        ]
+      },
+      "h=28.0 | fs=12.5px | fw=500 | r=6px | px=8px | lh=12.5px": {
+        "count": 1,
+        "samples": [
+          "ct-tree-add"
+        ]
+      },
+      "h=20.8 | fs=13px | fw=400 | r=0px | px=0px | lh=20.8px": {
+        "count": 59,
+        "samples": [
+          "ct-tree-label",
+          "ct-tree-label",
+          "ct-tree-label"
+        ]
+      },
+      "h=47.6 | fs=12px | fw=400 | r=6px | px=2px | lh=15.6px": {
+        "count": 4,
+        "samples": [
+          "ct-panel-tab",
+          "ct-panel-tab",
+          "ct-panel-tab"
+        ]
+      },
+      "h=47.6 | fs=12px | fw=600 | r=6px | px=2px | lh=15.6px": {
+        "count": 1,
+        "samples": [
+          "ct-panel-tab.is-active"
+        ]
+      },
+      "h=24.0 | fs=12px | fw=500 | r=5px | px=8px | lh=12px": {
+        "count": 2,
+        "samples": [
+          "ant-btn.css-12owzba.ant-btn-default",
+          "ant-btn.css-12owzba.ant-btn-default"
+        ]
+      },
+      "h=26.0 | fs=14px | fw=400 | r=4px | px=0px | lh=24px": {
+        "count": 2,
+        "samples": [
+          "ct-resizer-collapse",
+          "ct-resizer-collapse"
+        ]
+      },
+      "h=28.0 | fs=12.5px | fw=500 | r=6px | px=10px | lh=12.5px": {
+        "count": 2,
+        "samples": [
+          "ct-palette-trigger",
+          "ant-btn.css-12owzba.ant-btn-primary"
+        ]
+      },
+      "h=32.0 | fs=12px | fw=600 | r=6px | px=1px | lh=12px": {
+        "count": 1,
+        "samples": [
+          "ct-role-tab.is-active"
+        ]
+      },
+      "h=32.0 | fs=12px | fw=400 | r=6px | px=1px | lh=12px": {
+        "count": 4,
+        "samples": [
+          "ct-role-tab",
+          "ct-role-tab",
+          "ct-role-tab"
+        ]
+      },
+      "h=24.0 | fs=12px | fw=500 | r=999px | px=10px | lh=12px": {
+        "count": 4,
+        "samples": [
+          "ct-chip",
+          "ct-chip",
+          "ct-chip"
+        ]
+      },
+      "h=28.0 | fs=12.5px | fw=500 | r=6px | px=0px | lh=12.5px": {
+        "count": 1,
+        "samples": [
+          "ant-btn.css-12owzba.ant-btn-text"
+        ]
+      }
+    }
+  },
+  "写作页/灵感": {
+    "fam": {
+      "\"Noto Serif SC\", \"Songti SC\", STSong, SimSun, serif": 2,
+      "-apple-system, \"system-ui\", \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", \"Noto Sans SC\", sans-serif": 190
+    },
+    "sizes": {
+      "16px/600": 1,
+      "11px/400": 78,
+      "13px/600": 2,
+      "13px/400": 76,
+      "12px/400": 15,
+      "12px/600": 3,
+      "12px/500": 11,
+      "14px/400": 2,
+      "12.5px/600": 1,
+      "12.5px/400": 1,
+      "16.5px/400": 1,
+      "12.5px/500": 1
+    },
+    "btns": {
+      "h=32.0 | fs=13px | fw=500 | r=7px | px=0px | lh=13px": {
+        "count": 1,
+        "samples": [
+          "ant-btn.css-12owzba.ant-btn-text"
+        ]
+      },
+      "h=24.0 | fs=12px | fw=500 | r=5px | px=0px | lh=12px": {
+        "count": 5,
+        "samples": [
+          "ant-btn.css-12owzba.ant-btn-text",
+          "ant-btn.css-12owzba.ant-btn-text",
+          "ant-btn.css-12owzba.ant-btn-text"
+        ]
+      },
+      "h=20.8 | fs=13px | fw=600 | r=0px | px=0px | lh=20.8px": {
+        "count": 2,
+        "samples": [
+          "ct-tree-label",
+          "ct-tree-label"
+        ]
+      },
+      "h=24.0 | fs=12px | fw=400 | r=5px | px=0px | lh=12px": {
+        "count": 114,
+        "samples": [
+          "ant-dropdown-trigger.ct-item-act",
+          "ant-dropdown-trigger.ct-item-act",
+          "ant-dropdown-trigger.ct-item-act"
+        ]
+      },
+      "h=28.0 | fs=12.5px | fw=500 | r=6px | px=8px | lh=12.5px": {
+        "count": 1,
+        "samples": [
+          "ct-tree-add"
+        ]
+      },
+      "h=20.8 | fs=13px | fw=400 | r=0px | px=0px | lh=20.8px": {
+        "count": 59,
+        "samples": [
+          "ct-tree-label",
+          "ct-tree-label",
+          "ct-tree-label"
+        ]
+      },
+      "h=47.6 | fs=12px | fw=400 | r=6px | px=2px | lh=15.6px": {
+        "count": 4,
+        "samples": [
+          "ct-panel-tab",
+          "ct-panel-tab",
+          "ct-panel-tab"
+        ]
+      },
+      "h=47.6 | fs=12px | fw=600 | r=6px | px=2px | lh=15.6px": {
+        "count": 1,
+        "samples": [
+          "ct-panel-tab.is-active"
+        ]
+      },
+      "h=24.0 | fs=12px | fw=500 | r=5px | px=8px | lh=12px": {
+        "count": 1,
+        "samples": [
+          "ct-insp-refresh"
+        ]
+      },
+      "h=24.0 | fs=12px | fw=500 | r=999px | px=10px | lh=12px": {
+        "count": 11,
+        "samples": [
+          "ct-insp-dim.is-on",
+          "ct-insp-dim",
+          "ct-insp-dim"
+        ]
+      },
+      "h=28.0 | fs=12.5px | fw=500 | r=6px | px=10px | lh=12.5px": {
+        "count": 4,
+        "samples": [
+          "ct-add-btn",
+          "ct-add-btn.is-plain",
+          "ct-palette-trigger"
+        ]
+      },
+      "h=66.3 | fs=13px | fw=400 | r=0px | px=0px | lh=22.1px": {
+        "count": 13,
+        "samples": [
+          "ct-item-main",
+          "ct-item-main",
+          "ct-item-main"
+        ]
+      },
+      "h=22.1 | fs=13px | fw=400 | r=0px | px=0px | lh=22.1px": {
+        "count": 3,
+        "samples": [
+          "ct-item-main",
+          "ct-item-main",
+          "ct-item-main"
+        ]
+      },
+      "h=26.0 | fs=14px | fw=400 | r=4px | px=0px | lh=24px": {
+        "count": 2,
+        "samples": [
+          "ct-resizer-collapse",
+          "ct-resizer-collapse"
+        ]
+      },
+      "h=32.0 | fs=12px | fw=600 | r=6px | px=1px | lh=12px": {
+        "count": 1,
+        "samples": [
+          "ct-role-tab.is-active"
+        ]
+      },
+      "h=32.0 | fs=12px | fw=400 | r=6px | px=1px | lh=12px": {
+        "count": 4,
+        "samples": [
+          "ct-role-tab",
+          "ct-role-tab",
+          "ct-role-tab"
+        ]
+      },
+      "h=28.0 | fs=12.5px | fw=500 | r=6px | px=0px | lh=12.5px": {
+        "count": 1,
+        "samples": [
+          "ant-btn.css-12owzba.ant-btn-text"
+        ]
+      }
+    }
+  },
+  "写作页/弹窗": {
+    "fam": {
+      "\"Noto Serif SC\", \"Songti SC\", STSong, SimSun, serif": 3,
+      "-apple-system, \"system-ui\", \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", \"Noto Sans SC\", sans-serif": 177
+    },
+    "sizes": {
+      "16px/600": 2,
+      "11px/400": 64,
+      "13px/600": 2,
+      "13px/400": 75,
+      "12px/600": 3,
+      "12px/400": 14,
+      "14px/400": 10,
+      "12.5px/600": 1,
+      "12.5px/400": 1,
+      "16.5px/400": 1,
+      "12px/500": 4,
+      "12.5px/500": 1,
+      "13px/500": 2
+    },
+    "btns": {
+      "h=32.0 | fs=13px | fw=500 | r=7px | px=0px | lh=13px": {
+        "count": 1,
+        "samples": [
+          "ant-btn.css-12owzba.ant-btn-text"
+        ]
+      },
+      "h=24.0 | fs=12px | fw=500 | r=5px | px=0px | lh=12px": {
+        "count": 5,
+        "samples": [
+          "ant-btn.css-12owzba.ant-btn-text",
+          "ant-btn.css-12owzba.ant-btn-text",
+          "ant-btn.css-12owzba.ant-btn-text"
+        ]
+      },
+      "h=20.8 | fs=13px | fw=600 | r=0px | px=0px | lh=20.8px": {
+        "count": 2,
+        "samples": [
+          "ct-tree-label",
+          "ct-tree-label"
+        ]
+      },
+      "h=24.0 | fs=12px | fw=400 | r=5px | px=0px | lh=12px": {
+        "count": 71,
+        "samples": [
+          "ant-dropdown-trigger.ct-item-act",
+          "ant-dropdown-trigger.ct-item-act",
+          "ant-dropdown-trigger.ct-item-act"
+        ]
+      },
+      "h=28.0 | fs=12.5px | fw=500 | r=6px | px=8px | lh=12.5px": {
+        "count": 1,
+        "samples": [
+          "ct-tree-add"
+        ]
+      },
+      "h=20.8 | fs=13px | fw=400 | r=0px | px=0px | lh=20.8px": {
+        "count": 59,
+        "samples": [
+          "ct-tree-label",
+          "ct-tree-label",
+          "ct-tree-label"
+        ]
+      },
+      "h=47.6 | fs=12px | fw=600 | r=6px | px=2px | lh=15.6px": {
+        "count": 1,
+        "samples": [
+          "ct-panel-tab.is-active"
+        ]
+      },
+      "h=47.6 | fs=12px | fw=400 | r=6px | px=2px | lh=15.6px": {
+        "count": 4,
+        "samples": [
+          "ct-panel-tab",
+          "ct-panel-tab",
+          "ct-panel-tab"
+        ]
+      },
+      "h=28.0 | fs=12.5px | fw=500 | r=6px | px=10px | lh=12.5px": {
+        "count": 3,
+        "samples": [
+          "ct-add-btn",
+          "ct-palette-trigger",
+          "ant-btn.css-12owzba.ant-btn-primary"
+        ]
+      },
+      "h=22.1 | fs=13px | fw=400 | r=0px | px=0px | lh=22.1px": {
+        "count": 1,
+        "samples": [
+          "ct-item-main"
+        ]
+      },
+      "h=44.2 | fs=13px | fw=400 | r=0px | px=0px | lh=22.1px": {
+        "count": 1,
+        "samples": [
+          "ct-item-main"
+        ]
+      },
+      "h=26.0 | fs=14px | fw=400 | r=4px | px=0px | lh=24px": {
+        "count": 2,
+        "samples": [
+          "ct-resizer-collapse",
+          "ct-resizer-collapse"
+        ]
+      },
+      "h=32.0 | fs=12px | fw=600 | r=6px | px=1px | lh=12px": {
+        "count": 1,
+        "samples": [
+          "ct-role-tab.is-active"
+        ]
+      },
+      "h=32.0 | fs=12px | fw=400 | r=6px | px=1px | lh=12px": {
+        "count": 4,
+        "samples": [
+          "ct-role-tab",
+          "ct-role-tab",
+          "ct-role-tab"
+        ]
+      },
+      "h=24.0 | fs=12px | fw=500 | r=999px | px=10px | lh=12px": {
+        "count": 4,
+        "samples": [
+          "ct-chip",
+          "ct-chip",
+          "ct-chip"
+        ]
+      },
+      "h=28.0 | fs=12.5px | fw=500 | r=6px | px=0px | lh=12.5px": {
+        "count": 1,
+        "samples": [
+          "ant-btn.css-12owzba.ant-btn-text"
+        ]
+      },
+      "h=32.0 | fs=14px | fw=600 | r=7px | px=0px | lh=14px": {
+        "count": 1,
+        "samples": [
+          "ant-modal-close"
+        ]
+      },
+      "h=32.0 | fs=13px | fw=500 | r=7px | px=14px | lh=13px": {
+        "count": 2,
+        "samples": [
+          "ant-btn.css-12owzba.ant-btn-default",
+          "ant-btn.css-12owzba.ant-btn-primary"
+        ]
+      }
+    }
+  },
+  "设置页": {
+    "fam": {
+      "\"Noto Serif SC\", \"Songti SC\", STSong, SimSun, serif": 1,
+      "-apple-system, \"system-ui\", \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", \"Noto Sans SC\", sans-serif": 26,
+      "ui-monospace, \"SF Mono\", Menlo, Consolas, monospace": 1
+    },
+    "sizes": {
+      "16px/600": 1,
+      "13px/400": 13,
+      "13px/600": 1,
+      "12.5px/600": 2,
+      "12.5px/400": 9,
+      "13px/500": 2
+    },
+    "btns": {
+      "h=30.0 | fs=13px | fw=400 | r=6px | px=12px | lh=normal": {
+        "count": 5,
+        "samples": [
+          "ct-nav-item",
+          "ct-nav-item",
+          "ct-nav-item"
+        ]
+      },
+      "h=30.0 | fs=13px | fw=600 | r=6px | px=12px | lh=normal": {
+        "count": 1,
+        "samples": [
+          "ct-nav-item.is-active"
+        ]
+      },
+      "h=32.0 | fs=13px | fw=500 | r=7px | px=0px | lh=13px": {
+        "count": 2,
+        "samples": [
+          "ant-btn.css-12owzba.ant-btn-text",
+          "ant-btn.css-12owzba.ant-btn-text"
+        ]
+      },
+      "h=28.0 | fs=12.5px | fw=600 | r=6px | px=10px | lh=12.5px": {
+        "count": 1,
+        "samples": [
+          "ct-role-pick.is-active"
+        ]
+      },
+      "h=28.0 | fs=12.5px | fw=400 | r=6px | px=10px | lh=12.5px": {
+        "count": 4,
+        "samples": [
+          "ct-role-pick",
+          "ct-role-pick",
+          "ct-role-pick"
+        ]
+      },
+      "h=32.0 | fs=13px | fw=500 | r=7px | px=14px | lh=13px": {
+        "count": 2,
+        "samples": [
+          "ant-btn.css-12owzba.ant-btn-primary",
+          "ant-btn.css-12owzba.ant-btn-default"
+        ]
+      }
+    }
+  },
+  "作品列表": {
+    "fam": {
+      "\"Noto Serif SC\", \"Songti SC\", STSong, SimSun, serif": 62,
+      "-apple-system, \"system-ui\", \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", \"Noto Sans SC\", sans-serif": 132
+    },
+    "sizes": {
+      "16px/600": 1,
+      "13px/600": 1,
+      "13px/400": 7,
+      "24px/600": 1,
+      "13px/500": 1,
+      "17px/600": 60,
+      "12px/400": 63,
+      "12px/500": 60
+    },
+    "btns": {
+      "h=30.0 | fs=13px | fw=600 | r=6px | px=12px | lh=normal": {
+        "count": 1,
+        "samples": [
+          "ct-nav-item.is-active"
+        ]
+      },
+      "h=30.0 | fs=13px | fw=400 | r=6px | px=12px | lh=normal": {
+        "count": 5,
+        "samples": [
+          "ct-nav-item",
+          "ct-nav-item",
+          "ct-nav-item"
+        ]
+      },
+      "h=32.0 | fs=13px | fw=500 | r=7px | px=0px | lh=13px": {
+        "count": 2,
+        "samples": [
+          "ant-btn.css-12owzba.ant-btn-text",
+          "ant-btn.css-12owzba.ant-btn-text"
+        ]
+      },
+      "h=32.0 | fs=13px | fw=500 | r=7px | px=14px | lh=13px": {
+        "count": 1,
+        "samples": [
+          "ant-btn.css-12owzba.ant-btn-primary"
+        ]
+      },
+      "h=24.0 | fs=12px | fw=500 | r=5px | px=8px | lh=12px": {
+        "count": 60,
+        "samples": [
+          "ant-btn.css-12owzba.ant-btn-default",
+          "ant-btn.css-12owzba.ant-btn-default",
+          "ant-btn.css-12owzba.ant-btn-default"
+        ]
+      }
+    }
+  },
+  "资料库": {
+    "fam": {
+      "\"Noto Serif SC\", \"Songti SC\", STSong, SimSun, serif": 1,
+      "-apple-system, \"system-ui\", \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", \"Noto Sans SC\", sans-serif": 15
+    },
+    "sizes": {
+      "16px/600": 1,
+      "13px/400": 7,
+      "13px/600": 1,
+      "13px/500": 2,
+      "12px/500": 5
+    },
+    "btns": {
+      "h=30.0 | fs=13px | fw=400 | r=6px | px=12px | lh=normal": {
+        "count": 5,
+        "samples": [
+          "ct-nav-item",
+          "ct-nav-item",
+          "ct-nav-item"
+        ]
+      },
+      "h=30.0 | fs=13px | fw=600 | r=6px | px=12px | lh=normal": {
+        "count": 1,
+        "samples": [
+          "ct-nav-item.is-active"
+        ]
+      },
+      "h=32.0 | fs=13px | fw=500 | r=7px | px=0px | lh=13px": {
+        "count": 2,
+        "samples": [
+          "ant-btn.css-12owzba.ant-btn-text",
+          "ant-btn.css-12owzba.ant-btn-text"
+        ]
+      },
+      "h=32.0 | fs=13px | fw=500 | r=7px | px=14px | lh=13px": {
+        "count": 3,
+        "samples": [
+          "ant-btn.css-12owzba.ant-btn-default",
+          "ant-btn.css-12owzba.ant-btn-default",
+          "ant-btn.css-12owzba.ant-btn-primary"
+        ]
+      }
+    }
+  },
+  "登录页": {
+    "fam": {
+      "\"Noto Serif SC\", \"Songti SC\", STSong, SimSun, serif": 1,
+      "-apple-system, \"system-ui\", \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", \"Noto Sans SC\", sans-serif": 3
+    },
+    "sizes": {
+      "26px/600": 1,
+      "13px/500": 2,
+      "14px/400": 1
+    },
+    "btns": {
+      "h=32.0 | fs=13px | fw=500 | r=7px | px=14px | lh=13px": {
+        "count": 2,
+        "samples": [
+          "ant-btn.css-12owzba.ant-btn-default",
+          "ant-btn.css-12owzba.ant-btn-primary"
+        ]
+      }
+    }
+  }
+}

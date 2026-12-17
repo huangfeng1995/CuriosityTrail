@@ -17,6 +17,10 @@ const {
   validateBeatPlan,
   salvageBeatPlan,
   validateCoverage,
+  requiredEventMissingReason,
+  requiredEventAudit,
+  extractRequiredEvents,
+  attachRequiredEvents,
   formatBeatPlan,
   buildRewriteInstruction,
   beatBadge,
@@ -50,7 +54,10 @@ function makePlan(overrides = {}) {
         cost: '把唯一的信物押在门口',
         delta: { variable: '处境', from: '被挡在庙外', to: '得以进入内殿' },
         infoGain: '庙里供着的不是城隍像，而是一张旧照片',
-        paragraphs: 10,
+        actor: '林砚',
+        choice: '把唯一的信物押在门口换进门',
+        givesUp: '随身信物',
+        newInfo: '庙里供着的不是城隍像，而是一张旧照片',
         endHook: '照片上的人穿着现任知县的官服',
       },
       {
@@ -61,7 +68,10 @@ function makePlan(overrides = {}) {
         cost: '激怒庙祝，被赶出去',
         delta: { variable: '关系', from: '互相试探', to: '彻底翻脸' },
         infoGain: '旧案发生在二十年前，当时知县尚未到任',
-        paragraphs: 10,
+        actor: '林砚',
+        choice: '当面追问照片来历',
+        givesUp: '与庙祝相安无事的余地',
+        newInfo: '旧案发生在二十年前',
         endHook: '庙祝说漏了「那年冬天」四个字',
       },
       {
@@ -72,7 +82,10 @@ function makePlan(overrides = {}) {
         cost: '惊动了管档的主簿',
         delta: { variable: '信息', from: '以为只是一桩旧案', to: '发现有人一直在抹掉它' },
         infoGain: '缺失的几页正好是案发前后三个月',
-        paragraphs: 10,
+        actor: '林砚',
+        choice: '连夜去翻旧档',
+        givesUp: '不惊动任何人的打算',
+        newInfo: '有人一直在抹掉这桩旧案',
         endHook: '主簿当夜就请了病假',
       },
       {
@@ -83,7 +96,10 @@ function makePlan(overrides = {}) {
         cost: '失去当面指认的机会',
         delta: { variable: '决心', from: '只想查清线索', to: '决定把这桩旧案翻到底' },
         infoGain: '取走照片的人留下了与知县相同的印泥',
-        paragraphs: 10,
+        actor: '林砚',
+        choice: '把这桩旧案翻到底',
+        givesUp: '当面指认照片上那个人的机会',
+        newInfo: '取走照片的人用的是知县的印泥',
         endHook: '县衙后门当晚抬出一口箱子',
       },
     ],
@@ -130,15 +146,24 @@ test('合格节拍表通过校验并归一化', () => {
   assert.strictEqual(result.ok, true);
   assert.strictEqual(result.errors.length, 0);
   assert.strictEqual(result.plan.beats.length, 4);
-  assert.strictEqual(result.plan.totalParagraphs, 40);
   assert.deepStrictEqual(result.plan.beats[0].delta, {
     variable: '处境',
     from: '被挡在庙外',
     to: '得以进入内殿',
   });
+  // 四件事原样落到拍上；拍表不再带段数、字数、份额。
+  assert.strictEqual(result.plan.beats[0].actor, '林砚');
+  assert.strictEqual(result.plan.beats[0].choice, '把唯一的信物押在门口换进门');
+  assert.strictEqual(result.plan.beats[0].givesUp, '随身信物');
+  assert.strictEqual(result.plan.beats[0].newInfo, '庙里供着的不是城隍像，而是一张旧照片');
+  for (const beat of result.plan.beats) {
+    assert.ok(!('paragraphs' in beat), '不再带段数');
+    assert.ok(!('wordShare' in beat), '不再带份额');
+    assert.ok(!('targetChars' in beat), '不再带字数目标');
+  }
 });
 
-test('节拍数越界、缺字段、缺 endHook、段数越界都会被拒绝', () => {
+test('节拍数越界、缺字段、缺 endHook、四件事缺一都会被拒绝', () => {
   const cases = [
     ['拍数太少', makePlan({ beats: makePlan().beats.slice(0, 3) }), /节拍数必须在 4–8/],
     [
@@ -149,23 +174,24 @@ test('节拍数越界、缺字段、缺 endHook、段数越界都会被拒绝', 
       /endHook 不能为空/,
     ],
     [
-      '全章段数太少',
-      makePlan({ beats: makePlan().beats.map((b) => ({ ...b, paragraphs: 1 })) }),
-      /全章段落数必须在 20–80/,
+      '缺谁做出选择',
+      makePlan({ beats: makePlan().beats.map((b, i) => (i === 0 ? { ...b, actor: '' } : b)) }),
+      /actor（谁做出选择）不能为空/,
     ],
     [
-      '单拍段落少于 3',
-      makePlan({
-        beats: makePlan().beats.map((b, i) => (i === 0 ? { ...b, paragraphs: 2 } : b)),
-      }),
-      /paragraphs 必须是 3–12/,
+      '缺做了什么选择',
+      makePlan({ beats: makePlan().beats.map((b, i) => (i === 0 ? { ...b, choice: '' } : b)) }),
+      /choice（做了什么选择）不能为空/,
     ],
     [
-      '单拍段落多于 12',
-      makePlan({
-        beats: makePlan().beats.map((b, i) => (i === 0 ? { ...b, paragraphs: 13 } : b)),
-      }),
-      /paragraphs 必须是 3–12/,
+      '缺为此放弃了什么',
+      makePlan({ beats: makePlan().beats.map((b, i) => (i === 0 ? { ...b, givesUp: '' } : b)) }),
+      /givesUp（为此放弃了什么）不能为空/,
+    ],
+    [
+      '缺读者新知道什么',
+      makePlan({ beats: makePlan().beats.map((b, i) => (i === 0 ? { ...b, newInfo: '' } : b)) }),
+      /newInfo（读者读完这一拍新知道了什么）不能为空/,
     ],
     [
       'infoGain 太短',
@@ -441,19 +467,26 @@ test('avoidRepeat 会写进分组起稿指令（写手真的能看到）', () =>
   assert.match(instruction, /主角在城门口被拦下/, '具体旧事件要列出来');
 });
 
-test('规划提示词的段数区间与校验器一致（全章 20–80）', () => {
-  assert.match(PLAN_PROMPT, /每拍 3–12 段/, '单拍区间要写清楚');
-  assert.match(PLAN_PROMPT, /全章合计必须落在 20–80 段之间/, '总区间必须与校验器同口径');
+test('规划提示词不再派篇幅：不要求段数、字数、份额与对白占比', () => {
+  for (const prompt of [PLAN_PROMPT, OUTLINE_PLAN_PROMPT]) {
+    assert.doesNotMatch(prompt, /wordShare/);
+    assert.doesNotMatch(prompt, /targetChars/);
+    assert.doesNotMatch(prompt, /dialoguePercent/);
+    assert.doesNotMatch(prompt, /paragraphs（/);
+    assert.match(prompt, /actor（谁做出选择）/);
+    assert.match(prompt, /choice（做了什么选择）/);
+    assert.match(prompt, /givesUp（为此放弃了什么）/);
+    assert.match(prompt, /newInfo（读者读完这一拍新知道了什么）/);
+  }
 
-  // 校验器真的按 20–80 卡：8 拍 × 12 段 = 96 段要判废。
-  const tooMany = makePlan();
-  tooMany.beats = Array.from({ length: 8 }, (_, i) => ({
-    ...tooMany.beats[i % tooMany.beats.length],
+  // 校验器也不再卡段数：8 拍、每拍 12 段这种表只要四件事齐就算合格。
+  const many = makePlan();
+  many.beats = Array.from({ length: 8 }, (_, i) => ({
+    ...many.beats[i % many.beats.length],
     id: `B${i + 1}`,
-    paragraphs: 12,
   }));
-  const result = validateBeatPlan(tooMany);
-  assert.ok(result.errors.some((e) => /全章段落数必须在 20–80 之间/.test(e)), '超上限要被校验器挡下');
+  const result = validateBeatPlan(many);
+  assert.strictEqual(result.ok, true, result.errors.join('；'));
 });
 
 test('重写指令逐条列出缺失拍的要素，并要求重写全文', () => {
@@ -475,6 +508,349 @@ test('重写指令逐条列出缺失拍的要素，并要求重写全文', () =>
   assert.match(instruction, /只想查清线索/, '要说明变量起点');
   assert.match(instruction, /把这桩旧案翻到底/, '要说明变量终点');
   assert.match(instruction, /重写全文/, '要求整篇重写，不让模型局部拼接');
+});
+
+test('必发事件：从大纲原句提取，数量一致时逐条挂到节拍并进入补写指令', () => {
+  const outline = [
+    '【本章剧情】司马朗留守坞堡。',
+    '',
+    '【必须依次发生的事件】',
+    '1. 杜衡要求入堡并讨一封荐书，司马朗只许他进前门洞。',
+    '2. 司马防归来，认出符传逾制。',
+    '3. 真正的使者到场，带来一句让司马家无法置身事外的话。',
+    '',
+    '【可以虚构的空白】',
+    '- 夜哨规矩。',
+  ].join('\n');
+
+  assert.deepStrictEqual(extractRequiredEvents(outline), [
+    '杜衡要求入堡并讨一封荐书，司马朗只许他进前门洞。',
+    '司马防归来，认出符传逾制。',
+    '真正的使者到场，带来一句让司马家无法置身事外的话。',
+  ]);
+
+  const plan = validateBeatPlan(makePlan()).plan;
+  // 这份夹具是四拍；改成三条事件以外的数量时只保留总表，不硬配。
+  attachRequiredEvents(plan, outline);
+  assert.strictEqual(plan.requiredEvents.length, 3);
+  assert.ok(plan.beats.every((beat) => !beat.requiredEvent), '数量不一致不能乱配拍号');
+
+  const threeBeatPlan = {
+    ...plan,
+    beats: plan.beats.slice(0, 3),
+    totalParagraphs: 30,
+  };
+  attachRequiredEvents(threeBeatPlan, outline);
+  assert.match(threeBeatPlan.beats[2].requiredEvent, /真正的使者到场/);
+  attachRequiredEvents(threeBeatPlan, '【必须依次发生的事件】\n1. 只保留一件事。');
+  assert.deepStrictEqual(threeBeatPlan.requiredEvents, ['只保留一件事。']);
+  assert.ok(threeBeatPlan.beats.every((beat) => !beat.requiredEvent), '拍数不一致时要清掉旧绑定');
+
+  const block = formatBeatPlan(threeBeatPlan);
+  assert.match(block, /必须真正发生的事件/);
+  assert.match(block, /只保留一件事/);
+
+  attachRequiredEvents(threeBeatPlan, outline);
+  const fullBlock = formatBeatPlan(threeBeatPlan);
+  assert.match(fullBlock, /讨一封荐书/);
+  assert.match(fullBlock, /真正的使者到场/);
+  assert.match(fullBlock, /"requiredEvent"/);
+
+  const instruction = buildRewriteInstruction(threeBeatPlan, {
+    missing: ['B3'],
+    weak: [],
+  });
+  assert.match(instruction, /【必须真正发生】/);
+  assert.match(instruction, /真正的使者到场/);
+  assert.match(instruction, /不能只在对话里提到/);
+});
+
+test('必发事件复核：许可进门洞不等于本人已经进入，想到逾制也不等于认出', () => {
+  const plan = validateBeatPlan(makePlan()).plan;
+  plan.requiredEvents = [
+    '杜衡要求入堡并讨一封荐书，司马朗只许他进前门洞，不许开正门。',
+    '司马防看过夜哨簿与符传描述，认出其中「逾制」的不对劲。',
+  ];
+  plan.beats[0].requiredEvent = plan.requiredEvents[0];
+  plan.beats[1].requiredEvent = plan.requiredEvents[1];
+  const body = [
+    '司马朗说：“只开前门洞，正门落闩。”杜衡把木牍从门缝里递进来。',
+    '司马朗看完，把木牍递还出去，始终隔着门说话。',
+    '司马防翻过夜哨簿，说这不像寻常驿路文书。',
+    '他想说“逾制”，话到嘴边又咽了回去。',
+    '其余情节继续推进，众人等待天亮。',
+    '使者在天亮以后到达堡外。',
+  ].join('\n\n');
+  const candidate = {
+    covered: plan.beats.map((beat, index) => ({
+      id: beat.id,
+      evidence: index === 0 ? '只开前门洞' : index === 1 ? '不像寻常驿路文书' : '使者在天亮以后',
+    })),
+    missing: [],
+    weak: [],
+  };
+  const out = validateCoverage(candidate, plan, body);
+  assert.ok(out.missing.includes('B1'));
+  assert.ok(out.missing.includes('B2'));
+  assert.match(out.requiredEventMissingReasons.B1, /实际进入前门洞/);
+  assert.match(out.requiredEventMissingReasons.B2, /明确认出/);
+  const instruction = buildRewriteInstruction(plan, out);
+  assert.match(instruction, /本次具体缺口/);
+  assert.match(instruction, /只写了许可、开门缝/);
+});
+
+test('必发事件复核：实际走进门洞并明确指出逾制后不再误判', () => {
+  const plan = validateBeatPlan(makePlan()).plan;
+  plan.requiredEvents = [
+    '杜衡要求入堡并讨一封荐书，司马朗只许他进前门洞，不许开正门。',
+    '司马防看过夜哨簿与符传描述，认出其中「逾制」的不对劲。',
+  ];
+  plan.beats[0].requiredEvent = plan.requiredEvents[0];
+  plan.beats[1].requiredEvent = plan.requiredEvents[1];
+  const body = [
+    '杜衡跨过门槛，走进前门洞，仍没有被放进内堡。',
+    '司马朗在门洞里当面问他荐书和符传的事。',
+    '司马防指着印式说：“这方印用得不对，是逾制。”',
+    '众人听完都没有再说话。',
+    '其余情节继续推进，众人等待天亮。',
+    '使者在天亮以后到达堡外。',
+  ].join('\n\n');
+  const candidate = {
+    covered: plan.beats.map((beat, index) => ({
+      id: beat.id,
+      evidence: index === 0 ? '走进前门洞' : index === 1 ? '是逾制' : '使者在天亮以后',
+    })),
+    missing: [],
+    weak: [],
+  };
+  const out = validateCoverage(candidate, plan, body);
+  assert.ok(!out.missing.includes('B1'));
+  assert.ok(!out.missing.includes('B2'));
+  assert.deepStrictEqual(out.requiredEventMissingReasons, {});
+});
+
+test('必发事件复核：从侧门侧身进来算实际入场，未进门仍不算', () => {
+  const event = '杜衡要求入堡并讨荐书；只许其进前门洞，不许开正门。';
+  assert.ok(!requiredEventMissingReason(event, '杜衡翻身下马，侧着身子进来，随行的人被拦在门外。'));
+  assert.ok(!requiredEventMissingReason(event, '杜衡侧身进来，站在门洞里。'));
+  assert.ok(!requiredEventMissingReason(event, '杜衡把缰绳交给身后的人，整了整袍袖，侧身进来，袍角擦着门框。'));
+  assert.match(requiredEventMissingReason(event, '杜衡没有进门，只在门外说话。'), /没有写到本人实际进入/);
+});
+
+test('最终事件审计：使者到场但只说“一句话”不算带来具体压力', () => {
+  const event = '真正的司空府使者随后到堡，带来一句让司马家无法置身事外的话。';
+  const emptyMessage = [
+    '清晨，一名司空府吏员到了堡门外。',
+    '他走到司马防面前，说奉司空府之命来问一句话。',
+    '他把话说完，便合上漆匣，等着司马防回话。',
+    '司马防请他先行回复，随后站在阶上没有说话。',
+  ].join('\n\n');
+  assert.match(requiredEventMissingReason(event, emptyMessage), /具体话语或要求/);
+
+  const concrete = emptyMessage.replace(
+    '他把话说完，便合上漆匣，等着司马防回话。',
+    '他说：“昨夜司马家送水粟的事，许都已经知道，请司马家给一个明确回话。”'
+  );
+  assert.ok(!requiredEventMissingReason(event, concrete));
+
+  const levy = [
+    '清晨，司空府掾属韩暨到了堡门外，先递进名刺。',
+    '他站在正门外说：“司空有令，河内诸堡凡能出丁助军者，各以堡主名姓上簿。”',
+  ].join('\n\n');
+  assert.ok(!requiredEventMissingReason(event, levy));
+
+  const chooseSide = [
+    '堡门外七八骑勒住马，为首那人拱手：“司空府门下，奉司空公命，送书与司马京兆。”',
+    '他扬声道：“司空公问，如今这个局面，司马家是站着看，还是选一边站。”',
+  ].join('\n\n');
+  assert.ok(!requiredEventMissingReason(event, chooseSide));
+});
+
+test('使者门禁：只有通报不算具体要求，赴郡城听调与输粟算', () => {
+  const event = '真正的司空府使者随后到堡，带来一句让司马家无法置身事外的话。';
+  const announcement = [
+    '司马防转身要往内墙走，脚步忽然停住。',
+    '堡外又起了马蹄声，只一骑，到门下停稳。墙上的哨探身问，下头的人扬声报：“奉司空府之命，有话要当面带给司马家。”',
+    '司马防回过身来，跟司马朗对看了一眼，谁都没先动。',
+  ].join('\n\n');
+  assert.match(requiredEventMissingReason(event, announcement), /具体话语或要求/);
+
+  const concrete = [
+    '司马防亲自到门洞接的。司空府掾属周毗进门后呈上封好的文书。',
+    '周毗说：“请司马氏三日内遣人至郡城听调，并输粟二百斛至县仓。”',
+  ].join('\n\n');
+  assert.strictEqual(requiredEventMissingReason(event, concrete), '');
+});
+
+test('现场验传：帛书翻到背面与紧邻代词承接也算验看', () => {
+  const event = '司马朗在言谈与验看符传中试探杜衡，发现符传印色新、说辞有破绽，却没有当场揭穿。';
+  const body = [
+    '司马朗伸手说：“照规矩验传。”杜衡双手把帛书递过来。',
+    '他把帛书凑到火把下，随后翻到背面去看那行字，没有立刻说话。',
+    '司马朗问：“从事这一路从获嘉来，走的是哪条道？”杜衡答了原武渡口。',
+  ].join('\n\n');
+  assert.strictEqual(requiredEventMissingReason(event, body), '');
+});
+
+test('最终事件审计：原题六拍拆成七拍后仍逐条核验全部原始事件', () => {
+  const requiredEvents = [
+    '司马朗巡夜时发现一队流民接近堡门，队伍里混着不像难民的骑马者。',
+    '自称司空府从事的杜衡要求入堡并讨一封荐书，司马朗只许他进前门洞，不许开正门。',
+    '司马朗在言谈与验看符传中试探杜衡，发现符传印色新、说辞有破绽，却没有当场揭穿。',
+    '族人施压、杜衡催逼，司马朗最终决定不开堡门，只送水粟安置流民，并记下当夜一切。',
+    '天亮时司马防连夜赶回，看过夜哨簿与符传描述，认出其中「逾制」的不对劲。',
+    '真正的司空府使者随后到堡，带来一句让司马家无法置身事外的话。',
+  ];
+  const plan = {
+    requiredEvents,
+    beats: [
+      { id: 'B1', goal: '夜哨生疑' },
+      { id: 'B2', goal: '发现骑马者' },
+      { id: 'B3', goal: '开门安置，只许进前门洞' },
+      { id: 'B4', goal: '验传试探' },
+      { id: 'B5', goal: '抉择与记录' },
+      { id: 'B6', goal: '父亲认出逾制' },
+      { id: 'B7', goal: '真使到场' },
+    ],
+  };
+  const body = [
+    '流民接近堡门，队伍里有骑马者。',
+    '杜衡始终站在门槛外，没有进入前门洞。',
+    '司马朗接过符传，看见印色新，又问获嘉道路，杜衡回答有破绽。',
+    '司马朗决定不开正门，只送水粟，并把经过记入夜哨簿。',
+    '司马防回堡看簿，说这枚印很大，却没有指出任何逾制异常。',
+    '使者到场，只说许都在问河内各家，随后转身离开。',
+  ].join('\n\n');
+  const reasons = [...requiredEventAudit(plan, body).entries()];
+  assert.ok(reasons.some(([id, reason]) => id === 'B3' && /没有写到本人实际进入前门洞/.test(reason)));
+  assert.ok(reasons.some(([id, reason]) => id === 'B6' && /没有明确认出/.test(reason)));
+  assert.ok(reasons.some(([id, reason]) => id === 'B7' && /具体话语或要求/.test(reason)));
+});
+
+test('最终事件审计：假设某官称才逾制，不等于已经认出眼前实物逾制', () => {
+  const rankEvent = '司马防看过夜哨簿与符传描述，认出其中「逾制」的不对劲。';
+  const conditional = '司马防说：“司空府私辟掾属，从来只署从事两字。若在从事前头还压着别的官称，那就是逾制。”';
+  assert.match(requiredEventMissingReason(rankEvent, conditional), /没有明确认出/);
+  const actual = '司马防指着簿上记下的署衔说：“这枚符传在从事前多了一层官称，与我见过的旧样不合，疑似逾制，还得核对。”';
+  assert.strictEqual(requiredEventMissingReason(rankEvent, actual), '');
+});
+
+test('最终事件审计：经验性样式异常与“不能只做看客”也算具体事件证据', () => {
+  const rankEvent = '司马防看过夜哨簿与符传描述，认出其中「逾制」的不对劲。';
+  const empirical = '司马防指着木牍说：“这不是司空府该发出来的样式，先记下疑点，明日再查。”';
+  assert.strictEqual(requiredEventMissingReason(rankEvent, empirical), '');
+
+  const envoyEvent = '真正的司空府使者随后到堡，带来一句让司马家无法置身事外的话。';
+  const onlooker = [
+    '司空府使者到栅外勒住，下马后抱着封泥匣子走到门前。',
+    '他高声说：“司空传话，河内之事，司马氏既在温县，便不好只做个看客了。”',
+  ].join('\n\n');
+  assert.strictEqual(requiredEventMissingReason(envoyEvent, onlooker), '');
+
+  const levyOrTroops = [
+    '两名骑者到堡门前勒住，一名吏员进堡向司马防拱手。',
+    '他说：“河内诸豪族，或输粮，或出兵，总得择一头站着。”',
+  ].join('\n\n');
+  assert.strictEqual(requiredEventMissingReason(envoyEvent, levyOrTroops), '');
+});
+
+test('最终事件审计：印位边栏旧样差异和使者交兵要求可客观识别', () => {
+  const rankEvent = '司马防看过夜哨簿与符传描述，认出其中「逾制」的不对劲。';
+  const empirical = '司马防说：“我见过旧传，印压的位置、边栏的宽窄，不是这个样子。疑似逾制，还得取旧传核对。”';
+  assert.strictEqual(requiredEventMissingReason(rankEvent, empirical), '');
+
+  const envoyEvent = '真正的司空府使者随后到堡，带来一句让司马家无法置身事外的话。';
+  const envoy = [
+    '王则翻身下马，走到阶前，说：“司空府遣我来。”',
+    '他接着要求：“把坞堡的兵交出来，随军听调。”',
+  ].join('\n\n');
+  assert.strictEqual(requiredEventMissingReason(envoyEvent, envoy), '');
+
+  const command = [
+    '使者走到门槛前，向司马防拱手。',
+    '他说：“府君传话，请司马公择日到郡城，当面说清。”',
+  ].join('\n\n');
+  assert.strictEqual(requiredEventMissingReason(envoyEvent, command), '');
+
+  const charge = [
+    '司空府使者到堡门外下马，手持文书。',
+    '他说：“凡坞堡藏匿袁氏细作者，以同罪论。”',
+  ].join('\n\n');
+  assert.strictEqual(requiredEventMissingReason(envoyEvent, charge), '');
+});
+
+test('最终事件审计：问发传日期和使者要求转输堡也算现场盘问与具体要求', () => {
+  const inspectEvent = '司马朗在言谈与验看符传中试探杜衡，发现符传印色新、说辞有破绽，却没有当场揭穿。';
+  const inspected = [
+    '杜衡把纸卷递过来，司马朗伸手接过符传，就着火光展开。',
+    '他问杜衡：“这传是哪一日发的？”杜衡答是本月初。',
+    '司马朗看出朱色浮在纸面，没有当场揭穿。',
+  ].join('\n\n');
+  assert.strictEqual(requiredEventMissingReason(inspectEvent, inspected), '');
+
+  const envoyEvent = '真正的司空府使者随后到堡，带来一句让司马家无法置身事外的话。';
+  const envoy = [
+    '一骑快马到壕边勒住，张固下马，取出封泥书信。',
+    '他说：“府君有令，望即日择一堡为转输之所，请当面给个回话。”',
+  ].join('\n\n');
+  assert.strictEqual(requiredEventMissingReason(envoyEvent, envoy), '');
+});
+
+test('现场验传：事后写簿不能替代接过符传和盘问说辞', () => {
+  const event =
+    '司马朗在言谈与验看符传中试探杜衡，发现符传印色新、说辞有破绽，却没有当场揭穿。';
+  const live = [
+    '杜衡从怀里取出符传递过来，司马朗接在手里，就着灯看印色和纸背。',
+    '司马朗问：“获嘉城外的乡聚还在不在？”杜衡答得含糊。',
+    '司马朗没有当场揭穿，只把符传还给他。',
+    '族人随后聚在门内争论。',
+    '司马朗决定不开正门，只送水粟。',
+    '他把当夜的人数和符传形制写进夜哨簿。',
+    '司马防天亮回堡看簿，指出逾制。',
+    '真使者随后到堡传话。',
+  ].join('\n\n');
+  assert.strictEqual(requiredEventMissingReason(event, live), '');
+
+  const recordOnly = [
+    '杜衡进了门洞，司马朗让他先等着，没有接他的符传。',
+    '族人聚在门内争论是否开门。',
+    '司马朗决定不开正门，只送水粟。',
+    '他在夜哨簿上写下“印色鲜”，又记下来人来自获嘉。',
+    '司马防天亮回堡看簿，指出逾制。',
+    '真使者随后到堡传话。',
+  ].join('\n\n');
+  assert.match(requiredEventMissingReason(event, recordOnly), /事后.*不能替代/);
+});
+
+test('最终事件审计：同一顶层事件只核一次，换拍不重复误报', () => {
+  const plan = {
+    requiredEvents: [
+      '杜衡要求入堡，司马朗只许他进前门洞，不许开正门。',
+      '司马朗在言谈与验看符传中试探杜衡，发现印色新、说辞有破绽。',
+      '司马防看过夜哨簿与符传描述，认出其中「逾制」的不对劲。',
+    ],
+    beats: [
+      { id: 'B1', goal: '杜衡到门前，族人争论' },
+      { id: 'B2', goal: '只许杜衡进前门洞，不许开正门' },
+      { id: 'B3', goal: '司马朗借验看符传盘问' },
+      { id: 'B4', goal: '司马防认出逾制' },
+    ],
+  };
+  const body = [
+    '门缝里挤进一个人，他进门先拱手，正是杜衡。',
+    '司马朗把木牍拿过来，凑到灯下看印色，又问获嘉乡聚和渡口。',
+    '杜衡答得迟疑，司马朗没有当场揭穿。',
+    '司马防回堡翻过夜哨簿，说：“印式大一圈，就是逾制。”',
+  ].join('\n\n');
+  assert.deepStrictEqual(Object.fromEntries(requiredEventAudit(plan, body)), {});
+
+  const recordOnly = body.replace(
+    '司马朗把木牍拿过来，凑到灯下看印色，又问获嘉乡聚和渡口。',
+    '司马朗后来在夜哨簿上记下印色新，又向司马防复述了一遍。'
+  );
+  const reasons = Object.fromEntries(requiredEventAudit(plan, recordOnly));
+  assert.ok(reasons.B3);
+  assert.match(reasons.B3, /事后.*不能替代/);
 });
 
 test('formatBeatPlan 输出硬约束标题与节拍表 JSON', () => {
@@ -546,7 +922,7 @@ test('规划：第一次不合格时带错误清单重试，第二次合格即�
   assert.ok(out.plan, '第二次合格时应当拿到节拍表');
   assert.strictEqual(calls.length, 2, '不合格才重试，且最多两次');
   assert.deepStrictEqual(calls[0].jsonOutput, true);
-  assert.strictEqual(calls[0].maxTokens, 3600, '规划预算须容得下具名清单，2600 会截断');
+  assert.ok(calls[0].maxTokens >= 5200, '规划预算须容得下 8 拍完整结构，3600 曾耗尽并截断');
   assert.match(String(calls[0].messages[1].content), /写第一章/);
   assert.match(
     String(calls[1].messages[1].content),
@@ -630,86 +1006,28 @@ test('规划：信号已取消时不再发起请求', async () => {
   assert.strictEqual(out.reason, 'timeout');
 });
 
-test('篇幅配比：模型没给 wordShare 时按段落权重折算，合计 100', () => {
-  const result = validateBeatPlan(makePlan());
-  assert.strictEqual(result.ok, true);
-  assert.deepStrictEqual(result.plan.beats.map((b) => b.wordShare), [25, 25, 25, 25]);
-});
-
-test('篇幅配比：模型给齐且合计接近 100 时保留原目标', () => {
-  const plan = makePlan({
-    beats: makePlan().beats.map((beat, index) => ({
-      ...beat,
-      wordShare: [10, 14, 30, 46][index],
-    })),
-  });
-  const result = validateBeatPlan(plan);
-  assert.strictEqual(result.ok, true);
-  assert.deepStrictEqual(result.plan.beats.map((b) => b.wordShare), [10, 14, 30, 46]);
-});
-
 test('事件链：function 是自由标签，原样保留且不触发任何固定配比', () => {
   const plan = sixBeatFunctionPlan(['入城', '试探', '交底', '对峙', '抉择', '离场']);
-  plan.beats.forEach((beat, index) => {
-    beat.wordShare = [12, 18, 22, 20, 18, 10][index];
-  });
   const result = validateBeatPlan(plan);
   assert.strictEqual(result.ok, true);
   assert.deepStrictEqual(
     result.plan.beats.map((b) => b.function),
     ['入城', '试探', '交底', '对峙', '抉择', '离场']
   );
-  assert.deepStrictEqual(
-    result.plan.beats.map((b) => b.wordShare),
-    [12, 18, 22, 20, 18, 10],
-    '作者/模型给的份额不能被范文六类份额覆盖'
-  );
+  assert.ok(result.plan.beats.every((b) => !('wordShare' in b)), '不再派份额');
   assert.deepStrictEqual(result.plan.functionMissing, []);
   assert.deepStrictEqual(result.plan.shareMissing, []);
   assert.strictEqual(result.plan.chainSource, 'draft');
 });
 
 test('事件链：旧六类标签也只当普通文字，不再决定篇幅', () => {
-  const plan = sixBeatFunctionPlan();
-  plan.beats.forEach((beat) => {
-    beat.wordShare = 100 / 6;
-  });
-  const result = validateBeatPlan(plan);
+  const result = validateBeatPlan(sixBeatFunctionPlan());
   assert.strictEqual(result.ok, true);
   assert.ok(!('shareRole' in result.plan.beats[0]), '不再有 shareRole 概念');
   assert.ok(
-    result.plan.beats.every((b) => Math.abs(b.wordShare - 16.7) < 0.001),
-    '旧标签不能把份额改回 9/25/16…'
+    result.plan.beats.every((b) => !('wordShare' in b) && !('targetChars' in b)),
+    '旧标签不能带出篇幅'
   );
-});
-
-test('篇幅记账：目标字数来自这份拍表自己的 wordShare，不再按 function 换算', () => {
-  const plan = makePlan({
-    beats: makePlan().beats.map((beat, index) => ({
-      ...beat,
-      wordShare: [10, 14, 30, 46][index],
-    })),
-  });
-  const result = validateBeatPlan(plan);
-  assert.strictEqual(result.ok, true);
-  // targetChars 是纯汉字：全章目标 4433 个纯汉字。
-  assert.deepStrictEqual(
-    result.plan.beats.map((b) => b.targetChars),
-    [443, 621, 1330, 2039]
-  );
-
-  const rows = result.plan.beats.flatMap((beat) =>
-    Array.from({ length: beat.paragraphs }, () => '雪'.repeat(100))
-  );
-  const shares = checkWordShares(result.plan, rows.join('\n\n'));
-  assert.strictEqual(shares.applicable, true);
-  assert.strictEqual(shares.beats.length, 4);
-  assert.deepStrictEqual(shares.roleShares, [], '不再按六类功能汇总');
-  for (const row of shares.beats) {
-    assert.ok(Array.isArray(row.range), `${row.id} 必须有目标区间`);
-    assert.strictEqual(typeof row.share, 'number');
-    assert.strictEqual(typeof row.hit, 'boolean');
-  }
 });
 
 test('R4：结构不合格时不返回 null，按最接近合法的版本交付', async () => {
@@ -732,7 +1050,6 @@ test('R4：结构不合格时不返回 null，按最接近合法的版本交付'
               cost: '代价',
               delta: { variable: '处境', from: '甲', to: '乙' },
               infoGain: '信息增量足够长',
-              paragraphs: 99,
               endHook: '钩子',
             },
           ],
@@ -745,26 +1062,27 @@ test('R4：结构不合格时不返回 null，按最接近合法的版本交付'
   assert.ok(out.plan, '可解析但不合格的节拍表应修复后交付');
   assert.strictEqual(out.reason, 'salvaged');
   assert.strictEqual(out.plan.salvaged, true);
-  assert.strictEqual(out.plan.beats[0].paragraphs, 12, '段数夹到 3–12');
   assert.strictEqual(out.plan.beats[0].type, '过渡', '非法 type 回落为过渡');
+  assert.match(out.plan.beats[0].actor, /原计划缺谁做出选择/);
+  assert.match(out.plan.beats[0].choice, /原计划缺做了什么选择/);
+  assert.match(out.plan.beats[0].givesUp, /原计划缺为此放弃了什么/);
+  assert.match(out.plan.beats[0].newInfo, /原计划缺读者读完这一拍新知道了什么/);
   assert.ok(out.errors.length > 0);
 });
 
-test('事件链：两拍可以承担同一种功能标签，份额各按拍表目标，不做类别汇总', () => {
+test('事件链：两拍可以承担同一种功能标签，不做类别汇总', () => {
   const plan = makePlan({
     beats: makePlan().beats.map((beat, index) => ({
       ...beat,
       goal: index === 2 || index === 3 ? '回城交代身世' : beat.goal,
       function: index === 2 || index === 3 ? 'identity' : '',
-      paragraphs: index === 2 ? 6 : index === 3 ? 4 : beat.paragraphs,
-      wordShare: index === 2 ? 12 : index === 3 ? 9 : 39.5,
     })),
   });
   const result = validateBeatPlan(plan);
   assert.strictEqual(result.ok, true);
   assert.deepStrictEqual(
-    result.plan.beats.filter((b) => b.function === 'identity').map((b) => b.wordShare),
-    [12, 9]
+    result.plan.beats.filter((b) => b.function === 'identity').map((b) => b.id),
+    ['B3', 'B4']
   );
   assert.deepStrictEqual(result.plan.shareMissing, []);
 });
@@ -797,10 +1115,8 @@ test('计划校验拒绝：两拍都写完整交付', () => {
   );
 });
 
-test('篇幅配比自检：正文纯汉字份额超出 ±5pp 的拍被列出', () => {
+test('篇幅配比自检：只给每拍实际份额，不设目标区间、不列超标拍', () => {
   const plan = validateBeatPlan(makePlan()).plan;
-  // 这组用例只验证份额计算，不验证六段功能是否排齐。
-  plan.shareMissing = [];
   const body = [
     '甲乙丙丁戊己庚辛壬癸',
     '子丑寅卯辰巳午未申酉',
@@ -815,9 +1131,11 @@ test('篇幅配比自检：正文纯汉字份额超出 ±5pp 的拍被列出', (
     shares.beats.map((row) => row.share),
     [9.4, 9.4, 47.2, 34]
   );
-  assert.ok(shares.outOfRange.includes('B1'));
-  assert.ok(shares.outOfRange.includes('B3'));
-  assert.ok(shares.outOfRange.includes('B4'));
+  assert.deepStrictEqual(shares.outOfRange, [], '拍表不再给目标份额，没有超标可列');
+  for (const row of shares.beats) {
+    assert.strictEqual(row.target, null);
+    assert.strictEqual(row.range, null);
+  }
 });
 
 test('篇幅记账：旧拍表里的 shareMissing 不再让整章退出篇幅统计', () => {
@@ -870,8 +1188,7 @@ test('规划提示词：AI 起草事件链，明确禁止固定功能模板与�
   assert.doesNotMatch(PLAN_PROMPT, /六类必须各出现至少一次/);
   assert.doesNotMatch(PLAN_PROMPT, /opening：开场/);
   assert.doesNotMatch(PLAN_PROMPT, /范文实测配比/);
-  assert.match(PLAN_PROMPT, /paragraphs 是这一拍的段落数，硬上限 12/);
-  assert.match(PLAN_PROMPT, /targetChars 与 wordShare 要能对上/);
+  assert.match(PLAN_PROMPT, /每拍必须写清四件事，缺一件这一拍就不成立/);
 });
 
 // ---------------------------------------------------------------------------
@@ -899,7 +1216,7 @@ function makeOutlinePlan(overrides = {}) {
   return { ...plan, ...overrides };
 }
 
-test('大纲模式：4 拍自由 function 通过，不套六类，也不改大纲的份额', () => {
+test('大纲模式：4 拍自由 function 通过，不套六类，也不派份额', () => {
   const plan = makeOutlinePlan();
   const check = validateBeatPlan(plan, { mode: 'outline', ground: OUTLINE_GROUND });
 
@@ -912,11 +1229,7 @@ test('大纲模式：4 拍自由 function 通过，不套六类，也不改大�
     ['入场', '试探', '冲突', '决定'],
     'function 作为自由标签原样保留'
   );
-  assert.deepStrictEqual(
-    check.plan.beats.map((beat) => beat.wordShare),
-    [25, 25, 25, 25],
-    '不再被范文份额覆盖'
-  );
+  assert.ok(check.plan.beats.every((beat) => !('wordShare' in beat)), '不再派份额');
 });
 
 test('大纲模式：拍里出现无出处的人名/道具时拒绝该计划', () => {
@@ -1157,48 +1470,6 @@ test('篇幅记账：大纲模式与 AI 起草模式都按拍表目标统计每�
   assert.ok(report.beats.every((row) => row.chars > 0));
 });
 
-test('A2 规划阶段给对白占比目标：缺省 18%，越界夹到 27%', () => {
-  const withTarget = makeOutlinePlan({ dialoguePercent: 15 });
-  const plan = validateBeatPlan(withTarget, { mode: 'outline', ground: OUTLINE_GROUND }).plan;
-  assert.strictEqual(plan.dialoguePercent, 15);
-
-  const missing = validateBeatPlan(makeOutlinePlan(), {
-    mode: 'outline',
-    ground: OUTLINE_GROUND,
-  }).plan;
-  assert.strictEqual(missing.dialoguePercent, 18, '没给就按范文 18%');
-
-  const tooHigh = validateBeatPlan(makeOutlinePlan({ dialoguePercent: 45 }), {
-    mode: 'outline',
-    ground: OUTLINE_GROUND,
-  }).plan;
-  assert.strictEqual(tooHigh.dialoguePercent, 27, '目标上限 27%，不因此判计划作废');
-
-  const tooLow = validateBeatPlan(makeOutlinePlan({ dialoguePercent: 5 }), {
-    mode: 'outline',
-    ground: OUTLINE_GROUND,
-  }).plan;
-  assert.strictEqual(tooLow.dialoguePercent, 14, '目标下限 14%（范文 -20%）');
-});
-
-test('A2 两个规划提示词都要求给 dialoguePercent，并写进写手节拍表', () => {
-  assert.match(PLAN_PROMPT, /dialoguePercent/);
-  assert.match(PLAN_PROMPT, /不得低于 14%/);
-  assert.match(PLAN_PROMPT, /不得超过 27%/);
-  assert.match(OUTLINE_PLAN_PROMPT, /dialoguePercent/);
-  assert.match(OUTLINE_PLAN_PROMPT, /不得低于 14%/);
-  assert.match(OUTLINE_PLAN_PROMPT, /不得超过 27%/);
-
-  const plan = validateBeatPlan(makeOutlinePlan({ dialoguePercent: 15 }), {
-    mode: 'outline',
-    ground: OUTLINE_GROUND,
-  }).plan;
-  const text = formatBeatPlan(plan);
-  assert.match(text, /对白占比目标 14–27%/);
-  assert.match(text, /低于下限要把关键交锋写成直接引语/);
-  assert.match(text, /同一轮交流写进同一段/);
-});
-
 test('大纲提示词：要求 4–8 拍与每拍目标/阻碍/转折/代价', () => {
   assert.match(OUTLINE_PLAN_PROMPT, /4–8 拍/);
   assert.match(OUTLINE_PLAN_PROMPT, /目标/);
@@ -1207,31 +1478,6 @@ test('大纲提示词：要求 4–8 拍与每拍目标/阻碍/转折/代价', (
   assert.match(OUTLINE_PLAN_PROMPT, /代价/);
   assert.match(OUTLINE_PLAN_PROMPT, /entities/);
   assert.doesNotMatch(OUTLINE_PLAN_PROMPT, /六类必须各出现至少一次/);
-});
-
-
-test('大纲模式：段数按目标纯汉字 ÷ 范文纯汉字段均 98.5 反推', () => {
-  // 这是 HP14 验收里「计划 26 段、正文 6328 字」的回归。
-  // 份额按范文纯汉字 4433 折算，段数按 4433/45≈98.5 字/段反推；
-  // 单拍上限 12 把第三拍压到 12，共 43 段。
-  const plan = makePlan();
-  const shares = [26.9, 23.1, 30.8, 19.2];
-  plan.beats.forEach((beat, index) => {
-    beat.paragraphs = 7;
-    beat.wordShare = shares[index];
-    beat.entities = [];
-  });
-
-  const result = validateBeatPlan(plan, { mode: 'outline' });
-  assert.strictEqual(result.ok, true, (result.errors || []).join('；'));
-  assert.deepStrictEqual(
-    result.plan.beats.map((beat) => beat.targetChars),
-    [1192, 1024, 1365, 851]
-  );
-  assert.deepStrictEqual(
-    result.plan.beats.map((beat) => beat.paragraphs),
-    [12, 10, 12, 9]
-  );
 });
 
 // ---------------------------------------------------------------------------

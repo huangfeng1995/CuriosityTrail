@@ -1,0 +1,67 @@
+{
+  "initialIssueCount": 2,
+  "panelWidth": 220,
+  "afterDismissCount": 1,
+  "adoptedTagCount": 1,
+  "adoptedButtonsDisabled": true,
+  "apiAfterActions": [
+    {
+      "title": "人物「沈砚」从未在正文中出现",
+      "status": "adopted",
+      "source": "rule"
+    }
+  ],
+  "afterReload": {
+    "zhou": 0,
+    "shen": 1,
+    "adopted": 1,
+    "disabled": true
+  },
+  "progress0": "跨章检查中 · 已完成 0 / 3 次调用",
+  "progress1": "跨章检查中 · 已完成 1 / 3 次调用",
+  "doneHint": "跨章总检完成 · 本次调用模型 3 次。",
+  "groupTitles": [
+    "第 1 章 · 雨夜",
+    "第 2 章 · 雪停之后，临潢府西门外的长街与旧桥",
+    "全书"
+  ],
+  "unlocatable": {
+    "label": "第 1 章 · 雨夜",
+    "note": "定位不到原句",
+    "jump": 0
+  },
+  "locatable": {
+    "label": "第 2 章 · 雪停之后，临潢府西门外的长街与旧桥",
+    "jump": 1
+  },
+  "bookWide": {
+    "label": "全书",
+    "note": 0,
+    "jump": 0
+  },
+  "overflow": {
+    "panel": {
+      "client": 220,
+      "scroll": 220
+    },
+    "items": [
+      {
+        "title": "时间线冲突：同一场雨里出现在两座城",
+        "client": 194,
+        "scroll": 194
+      },
+      {
+        "title": "设定冲突：临潢府的位置前后不一致",
+        "client": 194,
+        "scroll": 194
+      },
+      {
+        "title": "全书范围：主角动机缺少铺垫",
+        "client": 194,
+        "scroll": 194
+      }
+    ]
+  },
+  "jumpChapterText": "雪停了。临潢府西门外的长街上，只有一串脚印往旧桥去。",
+  "jumpLandedOnChapter2": true
+}

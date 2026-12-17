@@ -26,6 +26,7 @@ const path = require('path');
 function parseArgs(argv) {
   const args = {
     caseId: '', out: '', meta: '', aiConfig: '', label: '',
+    askOut: '', answers: '', askWait: '1800',
     dryRun: false, keepData: false, help: false,
   };
   for (let i = 0; i < argv.length; i += 1) {
@@ -36,6 +37,9 @@ function parseArgs(argv) {
     else if (arg === '--meta') args.meta = take();
     else if (arg === '--ai-config') args.aiConfig = take();
     else if (arg === '--label') args.label = take();
+    else if (arg === '--ask-out') args.askOut = take();
+    else if (arg === '--answers') args.answers = take();
+    else if (arg === '--ask-wait') args.askWait = take();
     else if (arg === '--dry-run') args.dryRun = true;
     else if (arg === '--keep-data') args.keepData = true;
     else if (arg === '--help' || arg === '-h') args.help = true;
@@ -47,7 +51,12 @@ function usage() {
   console.log(`用法：
   node scripts/baseline-run.js --case <考题 id> [--out 正文.md] [--meta 过程.json] [--label 第1轮]
   node scripts/baseline-run.js --case <考题 id> --dry-run
+  node scripts/baseline-run.js --case <考题 id> --ask-out /tmp/ct-ask-n117.json --answers /tmp/ct-ask-n117.answer.json
   node scripts/baseline-run.js --help
+
+写手提问：跑分时写手若判断信息不足，会把问题写到 --ask-out 指定的文件并停下，
+脚本等 --answers 指定的回答文件（JSON，{"answers":[{"id":"Q1","answer":"..."}]}），
+读到后代作者回答并续跑同一轮。默认最多等 1800 秒（--ask-wait）。
 
 用 --list-cases 查看考题（baseline-check.js）。`);
 }
@@ -70,6 +79,8 @@ async function main() {
   process.env.CARD_PROPOSALS_AUTO = 'off';
   process.env.CHAPTER_SUMMARY_AUTO = 'off';
   process.env.MEMORY_ENABLED = 'false';
+  // 只在本地跑分进程导出被门禁拦下的候选稿，便于核对误报；不影响正常服务。
+  process.env.CT_DUMP_BLOCKED_CANDIDATE = '1';
 
   const { getCase, validateCase } = require('../services/baseline/cases');
   const item = getCase(args.caseId);
@@ -243,6 +254,9 @@ async function main() {
     return [
       item.prompt,
       '',
+      '时代、地点和局势只通过人物行动、见闻、对话或文书自然交代；题面已有的年号、地名与各方势力至少各落实一处，不要集中解释背景，也不要重复罗列。',
+      '真实官制、文书和器物须符合时代；没有把握的验伪流程、印色尺寸、名押制度不要写成朝廷统一规定，只能作为人物自己的观察或怀疑。',
+      '',
       `【本章剧情】${item.synopsis}`,
       '',
       '【必须依次发生的事件】',
@@ -323,6 +337,36 @@ async function main() {
     return { events, action, error, done };
   }
 
+  /**
+   * 等回答文件。
+   *
+   * 跑分时由 agent 代替作者回答：问题落盘后脚本在这里轮询，
+   * 回答文件写好（能解析出 answers）就返回，读完即删，避免下一轮读到旧答案。
+   */
+  async function waitForAnswers(answerPath, timeoutSeconds) {
+    const deadline = Date.now() + Math.max(1, Number(timeoutSeconds) || 0) * 1000;
+    while (Date.now() < deadline) {
+      if (fs.existsSync(answerPath)) {
+        try {
+          const raw = JSON.parse(fs.readFileSync(answerPath, 'utf8'));
+          const answers = Array.isArray(raw) ? raw : raw && raw.answers;
+          if (answers && typeof answers === 'object') {
+            try {
+              fs.rmSync(answerPath, { force: true });
+            } catch (error) {
+              // 删不掉不影响本轮：答案已经读到内存里了。
+            }
+            return answers;
+          }
+        } catch (error) {
+          // 文件还没写完，接着等。
+        }
+      }
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+    }
+    return null;
+  }
+
   let exitCode = 0;
   let meta = null;
 
@@ -349,8 +393,59 @@ async function main() {
 
       // 历史模板会在关键抉择处暂停等作者选。跑分无人值守，自动选择推荐项
       // （没有推荐项就按原计划放行），再带着 planId 续跑同一轮。
+      //
+      // 写手判断信息不足时会提问：问题落盘，脚本等 agent 代作者回答，
+      // 答完带着 planId 续跑同一轮（每章最多问一次）。
       let resumeRounds = 0;
+      let askRounds = 0;
       while (!run.action && !run.error) {
+        const ask = run.events.find((event) => event.type === 'writer_ask');
+        if (ask && ask.planId && askRounds < 1) {
+          askRounds += 1;
+          const askPath = path.resolve(
+            args.askOut || `/tmp/ct-ask-${args.label || item.id}.json`
+          );
+          fs.mkdirSync(path.dirname(askPath), { recursive: true });
+          fs.writeFileSync(
+            askPath,
+            JSON.stringify(
+              {
+                caseId: item.id,
+                label: args.label || '',
+                planId: ask.planId,
+                chapterId: chapter.id,
+                createdAt: new Date().toISOString(),
+                questions: ask.questions || [],
+              },
+              null,
+              2
+            ),
+            'utf8'
+          );
+          const answerPath = path.resolve(
+            args.answers || askPath.replace(/\.json$/, '.answer.json')
+          );
+          console.log(`【需要回答】写手提问已落盘：${askPath}`);
+          console.log(`等待回答文件：${answerPath}（最多 ${args.askWait}s）`);
+          const answers = await waitForAnswers(answerPath, args.askWait);
+          if (!answers) {
+            console.error('等待回答超时，本轮中止。');
+            exitCode = 1;
+            break;
+          }
+          const answerResponse = await request(
+            `/api/chapters/${chapter.id}/plans/${ask.planId}/choose`,
+            { method: 'POST', body: { answers } }
+          );
+          await jsonOrThrow(answerResponse, '回答写手提问');
+          console.log('已代作者回答写手提问，继续写作。');
+          run = await runChat(work, chapter, message, {
+            resumePlanId: ask.planId,
+            conversationId: (run.done && run.done.conversationId) || undefined,
+          });
+          continue;
+        }
+
         const ready = run.events.find((event) => event.type === 'plan_ready');
         if (!ready || !ready.planId || resumeRounds >= 3) break;
         resumeRounds += 1;

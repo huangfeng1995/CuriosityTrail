@@ -162,16 +162,41 @@ router.post('/:id/summary', async (req, res) => {
 });
 
 /**
- * 选定一个选项，或按原计划放行。
+ * 选定一个选项、回答写手的提问，或按原计划放行。
  *
  * 只改 chapter_plans 的状态：正文由作者紧接着发起的那一轮写作生成，
- * 服务端在恢复时按 chosen 追加「本节拍已定」约束，不整章重跑规划。
+ * 服务端在恢复时按 chosen 追加「本节拍已定」约束、或按 answers 追加
+ * 「作者补充事实」，都不整章重跑规划。
  * 不带 optionId 即放行（chosen 置空）。
  */
 router.post('/:id/plans/:planId/choose', async (req, res) => {
   try {
     const chapter = await ownedChapter(req.params.id, req.userId);
     if (!chapter) return res.status(404).json({ error: '章节不存在' });
+
+    // 带 answers 就是回答写手的提问（选项 + 自由输入），与选项抉择互斥。
+    if (req.body?.answers !== undefined && req.body?.answers !== null) {
+      const answered = await planStore.answerWriterAsk({
+        workId: chapter.work_id,
+        chapterId: chapter.id,
+        planId: req.params.planId,
+        answers: req.body.answers,
+      });
+      if (answered.error === 'not_found') return res.status(404).json({ error: '计划不存在' });
+      if (answered.error === 'abandoned') {
+        return res.status(409).json({ error: '这次规划已放弃，重新写会重新规划' });
+      }
+      if (answered.error === 'no_ask') {
+        return res.status(409).json({ error: '这一轮没有待回答的问题' });
+      }
+      if (answered.error === 'bad_option') {
+        return res.status(422).json({ error: '选项不存在', ...answered });
+      }
+      if (answered.error === 'incomplete') {
+        return res.status(422).json({ error: '还有问题没回答', ...answered });
+      }
+      return res.json({ ok: true, ...answered });
+    }
 
     const result = await planStore.choosePlanOption({
       workId: chapter.work_id,

@@ -47,7 +47,7 @@ const RULE_LABELS = Object.freeze({
   concreteness: '具体性承担世界感',
   chapterHook: '章末钩子是具体未解问题',
   setupPayoff: '伏笔埋下即用',
-  factContinuity: '同一物件与人物状态前后一致',
+  factContinuity: '物件归属、人物位置与上下场前后一致',
   quantityDate: '数量与日期前后对得上',
   factAnchor: '与已确认的史实设定不冲突',
 });

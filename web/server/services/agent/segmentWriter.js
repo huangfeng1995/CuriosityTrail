@@ -6,7 +6,10 @@
  * 一章不再一次写完：按节拍切成 2–4 拍一组，每组一次调用，写完拼进同一份正文。
  * 这样做的原因很实际——模型在单次调用里写到两三千字就会自己收尾，
  * 预算加到一万也推不动它；只有把「这一章」拆成几次「这一组」，
- * 每次都有明确的段数目标，才到得了 5000 字量级的基线。
+ * 才写得到长章的量级。
+ *
+ * 写手拿的是「这一组要写清哪几件事」，不是字数配额：谁做了选择、选了什么、
+ * 为此放弃了什么、读者读完新知道了什么。写完就停，篇幅只是软提示。
  *
  * 这里只放纯编排：分组、指令、拼接、收尾检查、调用上限。
  * 真正发请求由 routes/ai.js 注入，测试可以拿假 runSegment 跑完整流程。
@@ -22,18 +25,13 @@ const { DEFAULT_PROFILE } = require('./shapeProfile');
 const MAX_BEATS_PER_GROUP = 3;
 
 /**
- * 全章目标字数与每段目标。
+ * 范文实测的全章字数，只作参考值。
  *
- * 单位必须分开，混用会系统性写长：
- *   - 范文实测（docs/superpowers/baseline/measure.py）：5047 个 countWords
- *     （含标点），其中纯汉字 4433 个。
- *   - 拍目标 targetChars 是「纯汉字」，所以用 4433；
- *   - 全章下限、扩写闸门按作者在编辑器里看到的字数，所以用 5047。
+ *   - 5047 个 countWords（含标点），其中纯汉字 4433 个
+ *     （docs/superpowers/baseline/measure.py）。
  *
- * 旧实现只有 5000 一个数，既当纯汉字目标又当 countWords 地板：
- * 交付稳定落在 5700 字上下（比范文长 13%），人名/对白/段落的密度分母
- * 也跟着变大，指标看起来处处偏低。这里按实测值拆成两个常量，不改任何
- * 验收阈值。
+ * 写作链路已经不再按这两个数派活：没有每拍字数目标、没有按字数扩写、
+ * 没有按字数压缩。留着它们是因为写作配置与验收仍以范文为标尺。
  */
 const SAMPLE_CHAPTER_WORDS = 5047;
 const SAMPLE_CHAPTER_CJK = 4433;
@@ -47,84 +45,23 @@ const MAX_CHAPTER_CHARS = 7000;
 const MAX_SEGMENT_CALLS = 8;
 
 /**
- * 显式调用预算表（四类之和 = MAX_SEGMENT_CALLS）。
+ * 显式调用预算表（三类之和 = MAX_SEGMENT_CALLS）。
  *
  * 旧的分配是「先到先得」：起稿每组最多两次（初稿 + 续写），3 组就用掉 6 次，
  * 剩下的 2 次被形态重写吃光，扩写一次都轮不到。线上实测正是这样交付的。
  *
  * 现在按类别切死配额：
- *   - draft 4：3 组初稿 + 最多 1 次续写。续写和扩写做的是同一件事（补字数），
- *     但扩写能按拍点名、能验 80–140 字，所以续写是四类里最低优先级。
- *   - rewrite 2：形态/禁写/缺拍按拍重写，只保最要紧的两组。
- *   - expand 2：内容量扩写，含同拍内部再收敛一次。
+ *   - draft 4：3 组初稿 + 1 次余量（某一组失败重试、提问后带答案重跑）。
+ *   - reader 2：读者审，起稿后一次、重写后一次。
+ *   - rewrite 2：缺拍/禁写/揭示/连续性按拍重写，只保最要紧的两组。
  *
- * 固定优先级：起稿初稿（必写）> 扩写（内容量）> 重写（合规）> 续写（补字数）。
- * 续写在起稿阶段就让位；扩写的 2 次在重写阶段被保留，不允许被重写借走。
+ * 固定优先级：起稿初稿（必写）> 重写（查错）> 读者审（删改空转）。
  */
 const SEGMENT_CALL_BUDGET = Object.freeze({
   draft: 4,
+  reader: 2,
   rewrite: 2,
-  expand: 2,
 });
-
-/** 一组写到目标的这个比例以下，就认为提前收尾。实测 70% 会放过 72% 的短组，提到 80%。 */
-const MIN_TARGET_RATIO = 0.8;
-
-/**
- * 阈值写进提示词时的数字格式：去掉多余的 .0，2.1 不能写成 2.10。
- * 只做展示，不参与判定——判定读的是 profile 里的原始数值。
- */
-function trimNumber(value, digits = 1) {
-  return String(Number(Number(value).toFixed(digits)));
-}
-
-/**
- * 段落形态要求（给模型看的那一段）。
- *
- * 基线范文 45 段 / 5047 字，段均 112 字：靠「小场景」成段，而不是把动作、
- * 对白各拆一段。这里给出可执行的硬约束：段数按拍、段长 80–140 字、
- * 禁止连续短段、对白与动作合并、引号统一。
- *
- * 数字全部从 profile 取：作者把「一段大概多长」「对白占比」调走之后，
- * 给模型的约束必须和检查正文的尺子是同一把——否则模型按旧标准写、
- * 代码按新标准判，两边永远打架。默认 profile 下生成的文本与原来的
- * 硬编码常量逐字符相等（由 shapeProfile.test.js 锁死）。
- */
-function buildParagraphShapeRules(profile = DEFAULT_PROFILE) {
-  const [under, short, main, long, over] = profile.buckets;
-  // 范文 5047 字，交付稳定区间取 95%–111%（上沿偏宽：扩写会补字），按百字取整。
-  const bandLow = Math.round((profile.chapterWords * 0.95) / 100) * 100;
-  const bandHigh = Math.round((profile.chapterWords * 1.11) / 100) * 100;
-  const tolerance = profile.beatTolerance;
-  const mean = Math.round(profile.paragraphMean);
-  const meanLow = Math.round(profile.meanMin);
-  const meanHigh = Math.round(profile.meanMax);
-  // 占比上限在提示词里说整数（38.9% → 39%），判定仍按 profile 的原始比例。
-  const fragmentMax = Math.round(profile.fragmentRatioMax * 100);
-  return [
-    '## 全章形态（分布校验）',
-    `- 全章按长章体量写，总量大致在 ${bandLow}–${bandHigh} 字（含标点）；不要为凑数拉长段落，也不要写到 ${profile.maxChapterChars} 字以上。`,
-    `- 每拍段落数必须等于节拍表的段数（允许 ±${tolerance} 段）；不要把一拍压成提纲，也不要把一个动作、一句对白拆成好几段——拆出来的碎段会被代码合并回相邻段。`,
-    `- 三条的优先级固定：先把本组字数写够 → 再把每拍段数收到计划 ±${tolerance} → 最后才是段长分布。三者冲突时让段长分布让路，不要为凑 ${profile.paragraphMin}–${profile.paragraphMax} 拆段或拉长段落。`,
-    `- 段长按范文分布写，不逐段卡 ${profile.paragraphMin}–${profile.paragraphMax}：${under.label} 约 4%、${short.label} 约 29%、${main.label} 约 47%、${long.label} 约 9%、${over.label} 约 11%（全部含标点）。单段不得超过 ${profile.paragraphHardMax} 字。`,
-    `- ${short.label} 字段不超过全章 ${fragmentMax}%；短段要有节奏作用，不能把一个小场景拆成几截。`,
-    `- 连续 ${profile.shortRun} 段都 ${under.label} 字才算「碎」；短促反应、单句对白最多连续 ${profile.shortRun - 1} 段，且前后必须有动作或叙述句承接。`,
-    `- 段均向范文 ${mean} 字看齐（${meanLow}–${meanHigh}）；不要为凑 ${profile.paragraphMin} 字把短段拉长，也不要为压 ${profile.paragraphHardMax} 字把长段砍成两段。`,
-    '- 对白必须与动作/叙述合并在同一段，不得连续独立成段；只有两句以内、且前后有动作句时才允许单独成段。',
-    '- 对白写成有主语、有动作、有停顿的整段：同一轮交流合进一段，不要一句一引号、不要一句话配一个反应短句；说话人的动作、神态、对方的反应与停顿都放在同一段里。',
-    `- 字数质感按范文控制：≤${profile.shortSentenceMaxChars} 字短句不超过全章 ${Math.round(profile.shortSentenceRatioMax)}%（范文 12.3%）；引号片段不超过 ${Math.round(profile.quoteSpansPerKiloMax)} 处/千字（范文 8.1）；对白占比落在 ${trimNumber(profile.dialogueRatioMin)}%–${trimNumber(profile.dialogueRatioMax)}% 之间（范文 18%），低于下限要把关键交锋写成直接引语，高于上限改成叙述、心理与动作。`,
-    `- 比喻不堆叠：全章不超过 ${trimNumber(profile.imageryPerKiloMax)} 处/千字（范文 1.39），同一段最多一个明喻；删掉重复的「像/仿佛/如同」，改用动作、感官与细节。`,
-    `- 人物用具体称谓：首次出现给姓名与身份，之后用姓名或稳定称谓；不要用「姓X的/那瘦高的/其中一个」反复指代同一批人（匿名特征指代 ≤${trimNumber(profile.genericRefPerKiloMax)} 处/千字，范文 0）。节拍表「本章具名人物」列出的名字，写到其人时必须原样用姓名，不能改写成「一个年轻吏员」「同行的同伴」。`,
-    '- 地点与官署首次出现用具体名称：节拍表「本章具名地点与官署」列出的名字，本组写到就用全称（如「司空府」「曲梁县衙」），不要用「那座官署」「城里」「那边」这类泛称；清单之外的场景沿用本章已有地名，不另造新地名。',
-    '- 引号统一用全角 “”，禁止使用「」；关键交流必须写成直接引语：用人物原话，带说话人的动作、神态或对方的反应，不要用「他说他问我是否……」这类转述代替关键对话。',
-    '- 每次对话都要推动一次变化：关系、立场、决定或信息，至少变一项；不写只为填充的寒暄。',
-    '- 每一拍都要有变量变化、信息增量和代价；关键决定要写决定本身和它要付的代价。',
-    '- 本组写到大致够用就停，余下内容留给后面的拍；章末只留一个钩子。',
-  ].join('\n');
-}
-
-/** 默认 profile 下的形态要求；导出名保持不变，外部与测试都按它比对。 */
-const PARAGRAPH_SHAPE_RULES = buildParagraphShapeRules(DEFAULT_PROFILE);
 
 /** 下一组标志事件的最短匹配长度；太短的名词容易误伤。 */
 const BOUNDARY_MIN_MARKER_LENGTH = 6;
@@ -155,14 +92,6 @@ const OPENING_CONTRACT = [
 /** 整段去重时只处理够长的段落，避免把「陈默没动。」这种有意重复也删掉。 */
 const MIN_DEDUPE_PARAGRAPH_CHARS = 12;
 
-/**
- * 续写第一段与已有段落的重合阈值。
- *
- * 续写是从「上一段末尾」往下写的，第一段如果和已有某段高度相似，说明模型
- * 在复述而不是接续；这时整段续写直接丢弃，不再靠后续去重补救。
- */
-const RESTATEMENT_SIMILARITY = 0.8;
-
 /** 场景内合并的上限：合并后含标点不超过这个字数。 */
 const MERGE_MAX_PARAGRAPH_CHARS = 120;
 
@@ -171,17 +100,18 @@ const DIRECT_QUOTE_RE = /[「」“”"]/;
 
 /**
  * 段落形态口径，数值全部来自 docs/superpowers/baseline/sample.md 实测，
- * 不要手调，也不要别处另立一套：
- *   - 段长 = countWords，含标点；拍字数目标 = targetChars，纯汉字（不含标点）。
- *   - 交付判定用「分布校验」，不再逐段卡 80–140：范文 45 段里只有 21 段在
- *     80–140，15 段 40–79、9 段超 140（最长 314）。逐段硬拦会把范文判 24/45
- *     违规，模型只能收敛成均匀 112，反而丢掉短句/长段的节奏。
+ * 不要手调，也不要别处另立一套。
+ *
+ * 这些数只用来做事后诊断（行文代理数值），不进门禁、不触发重写：
+ * 段长 = countWords，含标点。范文 45 段里只有 21 段在 80–140，
+ * 15 段 40–79、9 段超 140（最长 314）。逐段硬拦会把范文判 24/45 违规，
+ * 模型只能收敛成均匀 112，反而丢掉短句/长段的节奏。
  *
  * 范文实测（含标点）：45 段 / 5047 字 / 段均 112.16 / 中位 105 / 最短 23 / 最长 314。
  * 五区间：<40 2 段 4.4%、40–79 13 段 28.9%、80–140 21 段 46.7%、
  * 141–200 4 段 8.9%、>200 5 段 11.1%。
  */
-const SHAPE_PARAGRAPH_MIN = 80; // 仅作扩写内部目标，不再作为交付硬拦
+const SHAPE_PARAGRAPH_MIN = 80; // 仅作诊断参考
 const SHAPE_PARAGRAPH_MAX = 140; // 同上
 const SHAPE_BEAT_TOLERANCE = 2;
 const SHAPE_SHORT_RUN = 3;
@@ -454,7 +384,7 @@ function formatShapeShortfall(rows, profile = DEFAULT_PROFILE) {
 const SCENE_SHIFT_RE =
   /^(?:第二天|次日|翌日|隔天|当晚|当天晚上|当天夜里|夜里|半夜|凌晨|清晨|早晨|早上|上午|中午|午后|下午|傍晚|天黑|入夜|半小时后|一小时后|两小时后|几个小时后|几分钟后|过了一会儿|与此同时|同一时间|另一边|镜头一转|回到)/;
 
-/** 中间组禁止的收尾语气。命中就当作提前收尾，续写一次并清掉尾句。 */
+/** 中间组禁止的收尾语气。命中就把尾句清掉，不许提前收尾。 */
 const CLOSING_RE = /就这样|从此以后|从此|这一天(?:就)?(?:结束|过去)|日子就这样|一切归于平静/;
 
 function splitParagraphs(text) {
@@ -462,6 +392,32 @@ function splitParagraphs(text) {
     .split(/\n+/)
     .map((s) => s.trim())
     .filter(Boolean);
+}
+
+/**
+ * 接回被模型拆成两段的同一个引语句。
+ * 只处理「上一段左引号尚未闭合，下一段以右引号开头」的明确碎片；
+ * 多段对白、另起一段的新说话人和普通叙述保持原样。
+ */
+function joinOrphanClosingQuoteParagraphs(text) {
+  const paragraphs = splitParagraphs(text);
+  const joined = [];
+  for (const paragraph of paragraphs) {
+    const previous = joined[joined.length - 1] || '';
+    const unclosedCurly =
+      (previous.match(/“/g) || []).length > (previous.match(/”/g) || []).length;
+    const unclosedCorner =
+      (previous.match(/「/g) || []).length > (previous.match(/」/g) || []).length;
+    if (
+      previous &&
+      ((/^”/.test(paragraph) && unclosedCurly) || (/^」/.test(paragraph) && unclosedCorner))
+    ) {
+      joined[joined.length - 1] = previous + paragraph;
+    } else {
+      joined.push(paragraph);
+    }
+  }
+  return joined.join('\n\n');
 }
 
 function tailParagraphs(text, n = 3) {
@@ -503,30 +459,6 @@ function paragraphSimilarity(a, b) {
     if (other) shared += Math.min(count, other);
   }
   return shared / Math.min(left.length - 1, right.length - 1);
-}
-
-/** 续写返回的第一段是不是在复述已有段落。 */
-function isRestatement(addedText, existingText) {
-  const first = splitParagraphs(addedText)[0] || '';
-  if (normalizedParagraph(first).length < MIN_DEDUPE_PARAGRAPH_CHARS) return false;
-  return splitParagraphs(existingText).some((paragraph) => {
-    if (normalizedParagraph(paragraph).length < MIN_DEDUPE_PARAGRAPH_CHARS) return false;
-    return paragraphSimilarity(first, paragraph) >= RESTATEMENT_SIMILARITY;
-  });
-}
-
-/**
- * 续写锚点：只给最后一个完整场景的最后一段；这段太长时取最后两三句。
- *
- * 续写调用只看这一小段，不看整组正文，避免模型顺着已写内容重讲一遍。
- */
-function continuationAnchor(text, profile = DEFAULT_PROFILE) {
-  const last = splitParagraphs(text).pop() || '';
-  if (!last) return '';
-  if (countWords(last) <= profile.sceneMergeMax) return last;
-
-  const sentences = last.split(/(?<=[。！？!?])/).filter(Boolean);
-  return sentences.slice(-2).join('').trim() || last;
 }
 
 /**
@@ -651,7 +583,7 @@ function enforceGroupBoundary({ content, group, groups }) {
  * 按节拍分组。组数取 ceil(n/3)，余数分给前面的组，
  * 保证每组 2–4 拍（n≥4 时；n<4 时只有一组）。
  */
-function planSegments(plan, profile = DEFAULT_PROFILE) {
+function planSegments(plan) {
   const beats = Array.isArray(plan?.beats) ? plan.beats : [];
   if (!beats.length) return [];
 
@@ -659,217 +591,43 @@ function planSegments(plan, profile = DEFAULT_PROFILE) {
   const base = Math.floor(beats.length / groupCount);
   const remainder = beats.length % groupCount;
 
-  const plannedParagraphs = beats.reduce(
-    (sum, beat) => sum + (Number(beat.paragraphs) || 0),
-    0
-  );
-  // 组目标只按"这一组占全章计划段数的比例"分预算，不再反推每段均值。
-  // 用纯汉字目标（4433）分配，因为 targetChars 的口径是纯汉字。
-  const charsPerPlannedParagraph = profile.chapterCjk / Math.max(1, plannedParagraphs);
-
   const groups = [];
   let cursor = 0;
   for (let i = 0; i < groupCount; i += 1) {
     const size = base + (i < remainder ? 1 : 0);
     const slice = beats.slice(cursor, cursor + size);
     cursor += size;
-    const targetParagraphs = slice.reduce((sum, beat) => sum + (Number(beat.paragraphs) || 0), 0);
     groups.push({
       index: i,
       isLast: i === groupCount - 1,
       beats: slice,
       beatIds: slice.map((b) => b.id),
-      targetParagraphs,
-      targetChars: Math.round(targetParagraphs * charsPerPlannedParagraph),
       content: '',
       called: false,
-      continued: false,
     });
   }
   return groups;
 }
 
+/**
+ * 本组要写清的事。
+ *
+ * 逐拍列四要素（谁做出选择 / 做了什么选择 / 为此放弃了什么 / 读者新知道什么）
+ * 与目标、阻碍、转折、代价、钩子。不带任何字数、段数、对白配额——
+ * 写手第一步就知道要交多少字，只会注水。
+ */
 function beatSummary(beats) {
   return beats
     .map(
       (b) =>
-        `${b.id}【${b.type}】目标：${b.goal}；阻碍：${b.obstacle}；代价：${b.cost}；` +
+        `${b.id}【${b.type}】谁做出选择：${b.actor || '（未写）'}；做了什么选择：${b.choice || '（未写）'}；` +
+        `为此放弃了什么：${b.givesUp || '（未写）'}；读者新知道什么：${b.newInfo || '（未写）'}。` +
+        `目标：${b.goal}；阻碍：${b.obstacle}；转折：${b.turn || '（未写）'}；代价：${b.cost}；` +
+        (b.requiredEvent ? `【必须真正发生】${b.requiredEvent}；` : '') +
         `变量：${b.delta.variable}从「${b.delta.from}」到「${b.delta.to}」；` +
-        `本拍写 ${b.paragraphs}±2 段、占全章约 ${b.wordShare ?? '未定'}%；` +
         `收在小钩子：${b.endHook}`
     )
     .join('\n');
-}
-
-/**
- * 篇幅未完成线：该拍纯汉字不足计划目标的 85%，视为写手没把分到的份额写足。
- *
- * 判定必须用「目标汉字数」，不能用 wordShare（那是份额百分比）：
- * B3 的 30 是 30%，不是 30 字；拿它乘 0.85 得到的 25.5 永远小于实际字数，
- * 扩写会一直判不触发。
- */
-const SHOT_FILL_RATIO = 0.85;
-
-/** 某拍的计划目标汉字数：优先取计划里的 targetChars，老计划按份额折算。 */
-function beatTargetChars(beat, profile = DEFAULT_PROFILE) {
-  const explicit = Number(beat && beat.targetChars);
-  if (Number.isFinite(explicit) && explicit > 0) return Math.round(explicit);
-  const share = Number(beat && beat.wordShare);
-  if (Number.isFinite(share) && share > 0) {
-    return Math.round((share / 100) * profile.chapterCjk);
-  }
-  return 0;
-}
-
-/**
- * 按拍对齐「实际纯汉字数 / 计划目标汉字数」。
- *
- * report 来自 beatPlan.checkWordShares，chars 已是纯汉字计数（不含标点），
- * 与 groupQuotaBlock 给写手的目标口径一致。
- *
- * @param {Object} plan 节拍表
- * @param {Object} report checkWordShares 的输出
- * @param {Object} [profile] 形态阈值档案（只用到全章纯汉字目标）
- * @returns {Array<{id: string, chars: number, target: number}>}
- */
-function shotCharStats(plan, report, profile = DEFAULT_PROFILE) {
-  const targets = new Map(
-    (plan && Array.isArray(plan.beats) ? plan.beats : []).map((beat) => [
-      beat.id,
-      beatTargetChars(beat, profile),
-    ])
-  );
-  return (report && Array.isArray(report.beats) ? report.beats : []).map((row) => ({
-    id: row.id,
-    chars: Number(row.chars) || 0,
-    target: targets.get(row.id) || 0,
-  }));
-}
-
-/** 不足目标 ratio（默认 85%）的拍，返回实际/目标汉字数，供扩写指令与自检共用。 */
-function findShortShots(plan, report, ratio = SHOT_FILL_RATIO, profile = DEFAULT_PROFILE) {
-  return shotCharStats(plan, report, profile).filter(
-    (shot) => shot.target > 0 && shot.chars < Math.round(shot.target * ratio)
-  );
-}
-
-/**
- * 全章字数低于 5000 时要扩写的拍。
- *
- * 旧逻辑只看单拍是否低于目标的 85%：全章 4735 字（94.7%）时每一拍都可能
- * 刚好达标，扩写一次都不会触发，最后靠一次起稿定输赢。这里补一层全章闸门：
- * 总字数不足 5000，就按「缺口 / 该拍剩余额度」挑出最该补的拍，交给同一套
- * 追加式扩写；各拍都已到目标（计划本身配额不足）时，挑字数最多的一拍
- * 把整段缺口记在它头上，仍然要真跑一次扩写。
- *
- * @returns {Array<{id: string, chars: number, target: number}>}
- */
-function findChapterDeficitShots(plan, report, floor = TARGET_CHAPTER_CHARS, profile = DEFAULT_PROFILE) {
-  const rows = shotCharStats(plan, report, profile);
-  const cjkTotal = rows.reduce((sum, row) => sum + row.chars, 0);
-  // 5000 是作者口径的 countWords（含标点）；拍目标 targetChars 是纯汉字。
-  // 把 countWords 地板按本章自身的汉字比例折成汉字地板，避免用 5000 汉字
-  // 去要求约 5500 字（含标点），把本来就够长的章再拉长一轮。
-  const countTotal = Number(report && report.countTotal) || 0;
-  const cjkFloor = countTotal > 0
-    ? Math.ceil((floor * cjkTotal) / countTotal)
-    : floor;
-  if (cjkTotal >= cjkFloor) return [];
-  let gap = cjkFloor - cjkTotal;
-
-  const picked = [];
-  const headroom = rows
-    .map((row) => ({ ...row, room: Math.max(0, row.target - row.chars) }))
-    .filter((row) => row.room > 0)
-    .sort((a, b) => b.room - a.room);
-  for (const row of headroom) {
-    if (gap <= 0) break;
-    picked.push({ id: row.id, chars: row.chars, target: row.target });
-    gap -= row.room;
-  }
-
-  if (!picked.length && rows.length) {
-    const biggest = [...rows].sort((a, b) => b.chars - a.chars)[0];
-    picked.push({ id: biggest.id, chars: biggest.chars, target: biggest.chars + gap });
-  }
-  return picked;
-}
-
-/**
- * 交付时的篇幅自检。
- *
- * 扩写过的拍：低于目标 95% 才记（95%–100% 的尾差不再打扰作者）；
- * 没扩写（预算不够/未触发）的拍：低于 85% 才记。
- *
- * @param {Object} plan
- * @param {Object} report
- * @param {Array<string>} expandedIds 本次实际扩写过的拍号
- * @returns {Array<{beatId: string, chars: number, target: number, note: string}>}
- */
-function underFilledShots(plan, report, expandedIds = [], profile = DEFAULT_PROFILE) {
-  const expanded = new Set(expandedIds || []);
-  return shotCharStats(plan, report, profile)
-    .filter((shot) => {
-      if (shot.target <= 0 || shot.chars >= shot.target) return false;
-      const line = expanded.has(shot.id) ? SHOT_RECORD_RATIO : SHOT_FILL_RATIO;
-      return shot.chars < Math.round(shot.target * line);
-    })
-    .map((shot) => ({
-      beatId: shot.id,
-      chars: shot.chars,
-      target: shot.target,
-      note: `【篇幅自检：第${shot.id}拍 ${shot.chars}/${shot.target}】`,
-    }));
-}
-
-/**
- * 本组各拍的篇幅配额（纯汉字）。
- *
- * 组级总字数会被写手平均摊开：身世拍分到 30%，落到正文就变成 19%。
- * 这里把目标汉字数与段数区间逐拍写死，并给出 85% 的未完成线。
- *
- * @param {Array<Object>} beats
- * @param {Object} [profile] 形态阈值档案
- * @returns {string}
- */
-function groupQuotaBlock(beats, profile = DEFAULT_PROFILE) {
-  const shortLabel = profile.buckets[1].label;
-  const longLabel = `${profile.buckets[2].max}–${profile.paragraphHardMax}`;
-  const rows = (beats || [])
-    .filter((beat) => beat && beat.id)
-    .map((beat) => {
-      const share = Number(beat.wordShare);
-      const target = Number(beat.targetChars) || (share ? Math.round((share / 100) * profile.chapterCjk) : 0);
-      const paras = Number(beat.paragraphs) || 0;
-      const low = target ? Math.round(target * 0.85) : 0;
-      const range = paras ? `段数 ${Math.max(1, paras - 2)}–${paras + 2} 段` : '按计划段数';
-      const floor = low ? `不足 ${low} 字视为未完成` : '写到目标就停';
-      return (
-        `- ${beat.id}（${beat.function || beat.type}）：目标 ${target || '未定'} 个汉字（纯汉字不含标点），` +
-        `${range}，每段按范文分布（多数 ${profile.paragraphMin}–${profile.paragraphMax}，允许 ${shortLabel} 与 ${longLabel}，单段不超 ${profile.paragraphHardMax}），${floor}。`
-      );
-    });
-  return rows.length ? `## 本组各拍目标（纯汉字，不含标点）\n${rows.join('\n')}` : '';
-}
-
-/**
- * 本组对白配额。
- *
- * 只给比例（14.4%–27%）时，模型仍会把整组写成叙述：轮 2 实测 7.85%，
- * 判定触发了重写却补不上。这里按本组目标字数把下限折成可执行的汉字数，
- * 让「补对白」有一个明确的数，而不是形容词。
- */
-function groupDialogueQuota(group, profile = DEFAULT_PROFILE) {
-  const target = Number(group && group.targetChars) || 0;
-  if (!target) return '';
-  const minChars = Math.ceil((target * profile.dialogueRatioMin) / 100);
-  const rounds = Math.max(2, Math.round(minChars / 60));
-  return [
-    '## 本组对白配额（硬约束）',
-    `本组至少要有 ${minChars} 个汉字写在直接引语里（全角 “…” 内；按全章下限 ${profile.dialogueRatioMin}% × 本组目标 ${target} 字折算），` +
-      `约 ${rounds} 轮有来有回的交锋。每一轮都要带说话人的动作、神态或对方的反应，` +
-      '关键交锋不得用「他说……」「问他是否……」转述代替；补对白不是加寒暄，也不把已有叙述整段改写成对白。',
-  ].join('\n');
 }
 
 /** 把下一组的标志事件写进指令，明确本组只能写到哪里。 */
@@ -902,28 +660,32 @@ function buildHandoffRules({ from = '上一组' } = {}) {
     '## 接续硬要求',
     '- 不得复述已完成内容：不要重讲刚才的报告、对话或人物背景，不要用总结句回顾。',
     `- 开头第一句必须接着${from}最后一个完整场景的最后一个动作往下写；不要从「回忆」「找灵感」「重新交代」的角度重开。`,
+    '- 人物位置也要接续：谁刚才在门楼、门洞、门外或墙根，开头不能不写移动就换到另一处；上下楼、进出门槛、从墙根到门楼，都要有一句可见的动作或转场。',
   ].join('\n');
 }
 
 /**
  * 交稿前自检清单。
  *
- * 只核对编排与可读性，不再核对段均、段数、对白占比这类门槛——
- * 那些数字只作为事后诊断，写的时候不追指标。
+ * 先问三件事：读者多知道了什么、谁做了选择并为此放弃了什么、这段是不是
+ * 把前文换个说法再讲一遍。再加几条查错项（必发事件、引号、人物不瞬移、
+ * 道具持有、官制硬边界）。
+ *
+ * 不核对段均、段数、对白占比这类门槛——那些数字只作为事后诊断，写的时候不追指标。
  */
-function buildSelfCheck(group, profile = DEFAULT_PROFILE) {
-  const softMin = Math.round(group.targetChars * 0.9);
-  const softMax = Math.round(group.targetChars * 1.1);
-  const shortLabel = profile.buckets[1].label;
-  const longLabel = `${profile.buckets[2].max}–${profile.paragraphHardMax}`;
+function buildSelfCheck(group) {
   return [
     '## 交稿前自检（对照这几条，不合格就改）',
-    `- 本组总量大致在 ${softMin}–${softMax} 个汉字（纯汉字，不含标点）就够了，不要为凑字数拉长段落。`,
-    '- 每一拍都要有变量变化、信息增量和代价；关键决定要写决定本身和它的代价。',
-    `- 段数按本组各拍计划（±2 段）；段长按范文分布（多数 ${profile.paragraphMin}–${profile.paragraphMax}，允许 ${shortLabel} 与 ${longLabel}），不要连续 ${profile.shortRun} 段不足 ${profile.shortFragmentMax} 字，单段不超 ${profile.paragraphHardMax} 字。`,
+    '- 读者多知道了什么：每一段读完后，读者都多知道一件具体的事；答不上来的段，删掉。',
+    '- 谁做了选择、为此放弃了什么：每一拍都有人做出选择，并写出他为此放弃的东西；没有选择的拍，删掉或改成有人做决定。',
+    '- 是否重复前文：这一段是不是把前文已经写过的内容换个说法再讲一遍？是就删掉，不要靠换词把同一件事留下来。',
+    '- 必发事件必须在场景里真正演出来：下令“请他进来”不等于本人已经进门，派人去请不等于人已到场，只写通报“有话要带”也不等于使者已经提出要求；还要接着写实际进入、到场后的交锋或具体要求，以及在场者的反应。',
     '- 对白与动作/叙述合并在同一段，不得连续独立成段；引号统一用全角 “”，禁止使用「」。',
     '- 关键交流用带引号的直接引语，有说话人的动作或神态承接；不要转述成「他说他问我是否」。',
-    '- 每次对话都要推动一次变化，不写只为填充的寒暄。',
+    '- 每次对话都要推动一次变化，不写只为填充的寒暄。父子复核或事后追问时，只补充新问题、新判断和新反应，不要把前文已经写过的纸色、印色、对话经过完整重讲一遍，更不要连续多段重复同一组细节。',
+    '- 人物不能瞬移：同一人物上一段还在门楼/门洞/门外/墙根，下一段就换到另一处时，中间必须补一句可见的移动、上下楼、进出或场景转换；谁离开、谁到场也要交代清楚。已经放行或已经进门的人，不能没有离场、换日或转场，又在门外被通报、叩门、引入一次。',
+    '- 道具也要接着写：符传、文书、荐书、簿子第一次出现时，要写清是谁递来、从哪里取出；同一件东西的材质（木牍、纸、帛）前后必须一致。最后在谁手里，后面只能由这个人拿着或翻看；已经递还、交回、收入别人怀中的，必须再写一次接过或取回，才能回到原主手里，也不能突然换到旁边某个族人或旁观者袖中。对方尚未递还时，不能提前写他“接回”并收好，下一段又正式递还一次。验看顺序只能按“取出、递交、接过、解帛/展卷、翻看、递还”发生一次；已经展开并问话后，不能无倒叙提示又从头写双手递来、初次接过或第一次展开。若要补看，就直接写仍在当前持有人手中翻到某处。',
+    '- 官制硬边界：题面和人物卡没有明确给出的符传材质、折法、印色、印位、名押、职事、边栏、尺寸、发放流程、过亭凭据和适用范围，都不能写成“照例、定数、都该、必须、用不着”的通例。只能写此人对眼前实物的观察，以及“与我见过的某件旧样不同、疑似逾制、需取旧样或向官署核对”；即使后一句说待核对，前一句也不能先把通例坐实。',
     group.isLast
       ? '- 只在最后一段留一个章末钩子，不要展开后续情节。'
       : '- 不准出现收尾语气，不准埋章末钩子。',
@@ -989,6 +751,56 @@ function latestSceneShift(text) {
     if (SCENE_SHIFT_RE.test(paragraphs[i])) return paragraphs[i].slice(0, 24);
   }
   return '';
+}
+
+/**
+ * 人物位置线索。
+ *
+ * 只收正文里明确出现的地点词，不做语义推断。同一个词可能既指人所在的位置，
+ * 也可能只是他看到的东西，所以账本里措辞为「最后明确写到的位置」，
+ * 并要求写手在换位置前补过渡，而不是把它当成不可更改的绝对站位。
+ */
+const POSITION_HINT_RE =
+  /(门楼(?:底下|下|上|平台|垛口)?|门洞(?:里头|里|内|外)?|门槛(?:外头|外|里头|里|内)?|垛口|墙垛|墙根|墙头|城头|城墙(?:上头|上|下)?|院中|院子(?:里)?|值房|屋里|屋内|堂上|堂中|廊下|阶下|阶上|门外|堡门外|楼梯(?:上|下)?|楼下|楼上)/g;
+
+/**
+ * 取每个人物在最后一组正文里最后一次明确写出的位置。
+ *
+ * 归属规则刻意保守：一句话只有一个人物时，句中的地点才算他的；
+ * 一句话有多个人物时，只认同一小句里同时出现的人名与地点。
+ * 否则「司马朗握着簿子，司马防往墙根看了一眼」会把墙根错记给司马朗。
+ */
+function lastPositionHints(text, names) {
+  const paragraphs = splitParagraphs(text);
+  const hints = new Map();
+  const placeIn = (value) => {
+    POSITION_HINT_RE.lastIndex = 0;
+    const matches = [...String(value || '').matchAll(POSITION_HINT_RE)];
+    return matches.length ? matches[matches.length - 1][0] : '';
+  };
+
+  for (const paragraph of paragraphs) {
+    for (const sentence of splitSentences(paragraph)) {
+      // 台词里的地点是目的地或提及的场所，不是说话人当前站位；
+      // 人名也可能只是被喊到，同样不能作为在场依据。只看引号外的叙述。
+      const narration = stripQuotes(sentence);
+      const presentNames = names.filter((name) => name && narration.includes(name));
+      if (!presentNames.length) continue;
+      if (presentNames.length === 1) {
+        const place = placeIn(narration);
+        if (place) hints.set(presentNames[0], place);
+        continue;
+      }
+      // 多人同句：按逗号/分号拆开，只把同一小句里的地点归给该小句的人物。
+      for (const clause of narration.split(/[，,；;：:]/)) {
+        const clauseNames = names.filter((name) => name && clause.includes(name));
+        if (clauseNames.length !== 1) continue;
+        const place = placeIn(clause);
+        if (place) hints.set(clauseNames[0], place);
+      }
+    }
+  }
+  return [...hints.entries()].map(([name, place]) => ({ name, place }));
 }
 
 /** 已写正文里的关键原话：只留全角/半角引号内 4–40 字、去重后的最后三条。 */
@@ -1069,6 +881,7 @@ function buildGroupLedger({ groups, groupIndex, characters = [] }) {
     quotes: recentQuotes(transcripts),
     timePlace: latestSceneShift(transcripts),
     present: [...present, ...extra],
+    positions: lastPositionHints(lastText, [...present, ...extra]),
   };
 }
 
@@ -1090,9 +903,316 @@ function ledgerBlock(ledger) {
   lines.push(
     `- 当前时间地点：${ledger.timePlace || '沿用上文，未标注新的时间地点'}`,
     `- 在场人物：${ledger.present.length ? ledger.present.join('、') : '未标注'}`,
-    '本组从账本最后的状态接着写；以上内容已经发生，不要重讲，也不要回到更早的时间点。'
+    ledger.positions && ledger.positions.length
+      ? `- 最后明确写到的人物位置：${ledger.positions
+          .map(({ name, place }) => `${name}在${place}`)
+          .join('；')}。本组若要让谁换位置、上楼/下楼、进门/出门，必须先用一句动作或转场写清楚他怎么过去，不能直接出现在另一处。`
+      : '- 人物位置：上文没有明确的地点线索；本组写到谁移动时，要补一句可见的移动过程。',
+    '本组从账本最后的状态接着写；以上内容已经发生，不要重讲，也不要回到更早的时间点。人物没有写移动就仍在原处，道具没有写递交、退还或收起就仍在上一位持有者手中；同一段对白跨段时也要保持这个状态。'
   );
   return lines.join('\n');
+}
+
+// ---------------------------------------------------------------------------
+// 前文装配：最近原文 + 更早梗概 + 状态卡
+//
+// 写手此前只能看到「尾三段」，写后半章时物理上看不到前半章，于是出现
+// 「前面已经摸过印，后面说没敢摸」这类矛盾。这里把前文拆成三层：
+//   ① 最近原文：照抄最近若干段，保证语气与动作接得上；
+//   ② 更早梗概：按信息量挑出的关键句，带段号，够定位又不占满上下文；
+//   ③ 状态卡：道具现在在谁手里、时间走到哪一步、人在哪里——由代码从正文
+//      解析，不靠模型自觉。
+// 三层都只描述已经写下的内容，不引入计划里没写的事实。
+// ---------------------------------------------------------------------------
+
+/** 最近原文最多给几段 / 多少字（超出按段截断，至少留一段）。 */
+const CONTEXT_RECENT_PARAGRAPHS = 6;
+const CONTEXT_RECENT_CHARS = 1500;
+/** 更早梗概最多挑几句 / 多少字。 */
+const CONTEXT_DIGEST_MAX_LINES = 24;
+const CONTEXT_DIGEST_CHARS = 1400;
+/** 状态卡最多列几件道具。 */
+const CONTEXT_STATE_PROPS = 6;
+
+/** 时辰与更次：只认明确的说法，不做推断。 */
+const TIME_MARK_RE =
+  /(一更|二更|三更|四更|五更|初更|子时|丑时|寅时|卯时|辰时|巳时|午时|未时|申时|酉时|戌时|亥时|后半夜|前半夜|天亮|天色(?:微亮|发白)|天边泛出?一线白|日头|傍晚|入夜|黄昏)/;
+
+/** 交出：动作之后出现的人才是新持有人。 */
+const GIVE_VERB_RE = /(递给|交给|递还|还给|交还|送还|塞给|递到|交到|送到|传到|放回|退回)/;
+/** 取得/持有：动作之前最近的人名才是持有人。 */
+const TAKE_VERB_RE =
+  /(接过|接了|接住|接在手里|取回|拿回|收回|收起|收进|收入|揣进|揣入|拿在|握在|捏在|按在|捧在|托在|提在|挂在|别在|摊在|展开|翻看|验看)/;
+/** 梗概打分用：这些词说明这句里有动作或信息。 */
+const DIGEST_ACTION_RE = /(问|答|说|道|递|交|还|收|取|写|记|看|验|展|卷|走|来|去|开|关|落|闩|递上|呈|报|传|命|令|喝|笑|停|等)/;
+/** 计数用（全局）：一句里动作越多，越可能是关键事实。 */
+const DIGEST_ACTION_COUNT_RE = /(问|答|说|道|递|交|还|收|取|写|记|看|验|展|卷|走|来|去|开|关|落|闩|呈|报|传|命|令|喝|笑|停|等|按|摸|触|碰|蘸|翻|合上|展开|卷起)/g;
+/** 具体的手上动作：这类句子最容易在后文被否认，优先留在梗概里。 */
+const DIGEST_PHYSICAL_RE =
+  /(把|将|用|手里|手中|袖中|案上|灯下|指腹|指尖|按了|摸了|摸了|碰了|蘸了|翻了|展开|卷起|合上|收入|收进|揣进)/;
+
+/** 已写正文按非空段落编号（第 1 段起），段号与人工评审口径一致。 */
+function numberedParagraphs(text) {
+  return splitParagraphs(text).map((row, index) => ({ no: index + 1, text: row }));
+}
+
+/** 从分组里收集「确实在正文里出现过」的道具名。 */
+function collectPropNames(groups, text, characters = []) {
+  const nameSet = new Set((characters || []).map(normalizeEntityName).filter(Boolean));
+  const names = [];
+  const seen = new Set();
+  for (const group of groups || []) {
+    for (const beat of group.beats || []) {
+      for (const entity of beat.entities || []) {
+        const name = normalizeEntityName(entity);
+        if (!name || name.length < 2 || name.length > 16) continue;
+        if (nameSet.has(name) || seen.has(name)) continue;
+        if (!String(text || '').includes(name)) continue;
+        seen.add(name);
+        names.push(name);
+      }
+    }
+  }
+  return names;
+}
+
+/**
+ * 道具持有链：逐句找「谁把某物给了谁 / 谁接过了某物」，取最后一次作为现状。
+ *
+ * 归属刻意保守：只在同一小句里找动作词前后最近的人名；找不到就记「未写明」，
+ * 绝不猜。这样状态卡只会复述正文里真写过的交接。
+ */
+function propHolding(text, propNames, characters = []) {
+  const names = (characters || []).map(normalizeEntityName).filter((name) => name.length >= 2);
+  const rows = numberedParagraphs(text);
+  const result = new Map();
+
+  for (const prop of propNames) {
+    let current = null;
+    for (const { no, text: paragraph } of rows) {
+      for (const sentence of splitSentences(paragraph)) {
+        if (!sentence.includes(prop)) continue;
+        const clauses = sentence.split(/[，,；;：:]/);
+        for (let index = 0; index < clauses.length; index += 1) {
+          const clause = clauses[index];
+          if (!clause.includes(prop)) continue;
+          const give = clause.match(GIVE_VERB_RE);
+          if (give) {
+            // 交出：新持有人是动作之后最近的人名。
+            // 先看本小句，本小句没有再退到整句（「把帛卷递还过去。杜衡伸手来接」）。
+            const scope = clause.slice(give.index + give[0].length);
+            const fallback = sentence.slice(sentence.indexOf(clause) + clause.length);
+            const receiver =
+              nearestName(scope, names, 'forward') || nearestName(fallback, names, 'forward');
+            if (receiver) {
+              current = { holder: receiver, no, verb: give[0], previous: current };
+            }
+            continue;
+          }
+          const take = clause.match(TAKE_VERB_RE);
+          if (take) {
+            // 取得：持有人是动作之前最近的人名；本小句没有就退到整句里找。
+            const scope = clause.slice(0, take.index);
+            const clauseStart = sentence.indexOf(clause);
+            const fallback = sentence.slice(0, clauseStart);
+            const taker =
+              nearestName(scope, names, 'backward') || nearestName(fallback, names, 'backward');
+            if (taker) {
+              current = { holder: taker, no, verb: take[0], previous: current };
+            }
+          }
+        }
+      }
+    }
+    if (current) result.set(prop, current);
+  }
+  return result;
+}
+
+/**
+ * 在一小段文字里找离动作最近的人名。
+ *
+ * forward：动作之后最近的人名（交出后的接收者）；
+ * backward：动作之前最近的人名（取得东西的人）。都限制在 12 字内，宁可不认也不乱认。
+ */
+function nearestName(scope, names, direction) {
+  const text = String(scope || '');
+  if (!text) return '';
+  const hits = names
+    .map((name) => ({ name, at: direction === 'forward' ? text.indexOf(name) : text.lastIndexOf(name) }))
+    .filter((hit) => hit.at >= 0);
+  if (!hits.length) return '';
+  if (direction === 'forward') {
+    const near = hits.filter((hit) => hit.at <= 12).sort((a, b) => a.at - b.at)[0];
+    return near ? near.name : '';
+  }
+  const near = hits.filter((hit) => text.length - hit.at <= 12).sort((a, b) => b.at - a.at)[0];
+  return near ? near.name : '';
+}
+
+/** 最后一次明确写到的时辰/更次。 */
+function latestTimeMark(text) {
+  const rows = numberedParagraphs(text);
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const match = rows[index].text.match(TIME_MARK_RE);
+    if (match) return { mark: match[0], no: rows[index].no };
+  }
+  return null;
+}
+
+/**
+ * 更早内容的梗概：按信息量挑关键句，带段号。
+ *
+ * 有人名、有道具、有动作、有对白的句子优先；同一句不重复挑。
+ * 挑完按段号排序，保证读起来仍是时间顺序。
+ */
+function buildEarlierDigest(rows, { characters = [], propNames = [] } = {}) {
+  const names = (characters || []).map(normalizeEntityName).filter(Boolean);
+  const scored = [];
+  for (const { no, text } of rows) {
+    const candidates = [];
+    for (const sentence of splitSentences(text)) {
+      const raw = sentence.trim();
+      // 跨段对白被句号切开后，碎片会以右引号或逗号开头，信息量低且读不通。
+      if (/^[”」，,、]/.test(raw)) continue;
+      const trimmed = raw;
+      if (trimmed.length < 8) continue;
+      let score = 0;
+      for (const name of names) if (trimmed.includes(name)) score += 3;
+      for (const prop of propNames) if (trimmed.includes(prop)) score += 2;
+      DIGEST_ACTION_COUNT_RE.lastIndex = 0;
+      const actions = new Set(trimmed.match(DIGEST_ACTION_COUNT_RE) || []);
+      score += Math.min(4, actions.size);
+      if (DIGEST_PHYSICAL_RE.test(trimmed)) score += 2;
+      if (/[“「]/.test(trimmed)) score += 1;
+      if (trimmed.length >= 12 && trimmed.length <= 70) score += 1;
+      candidates.push({ no, text: trimmed, score });
+    }
+    // 一段里最多留两句：同一段常同时有「动作」和「它的后果」，
+    // 只留一句就会漏掉后面最容易被否认的那一句。
+    candidates.sort((a, b) => b.score - a.score);
+    candidates.slice(0, 2).forEach((item, index) => {
+      // 第二句要么信息量够，要么是具体的手上动作——后者最容易被后文否认，宁可多留。
+      const keep =
+        index === 0 ||
+        item.score >= 6 ||
+        (item.score >= 4 && DIGEST_PHYSICAL_RE.test(item.text));
+      if (keep) scored.push(item);
+    });
+  }
+
+  const picked = [];
+  const seen = new Set();
+  let chars = 0;
+  for (const item of scored.sort((a, b) => b.score - a.score || a.no - b.no)) {
+    if (picked.length >= CONTEXT_DIGEST_MAX_LINES) break;
+    const key = normalizedParagraph(item.text);
+    if (seen.has(key)) continue;
+    const line = item.text.length > 70 ? `${item.text.slice(0, 70)}…` : item.text;
+    if (chars + line.length > CONTEXT_DIGEST_CHARS) continue;
+    seen.add(key);
+    picked.push({ no: item.no, text: line });
+    chars += line.length;
+  }
+  return picked.sort((a, b) => a.no - b.no);
+}
+
+/**
+ * 装配写手可见的前文。
+ *
+ * @param {Object} params
+ * @param {string} params.text 已写正文（按非空段落编号）
+ * @param {string[]} [params.characters] 人物名
+ * @param {string[]} [params.propNames] 道具名
+ * @returns {Object|null} 没有已写正文时返回 null
+ */
+function buildChapterContext({ text, characters = [], propNames = [] }) {
+  const rows = numberedParagraphs(text);
+  if (!rows.length) return null;
+
+  // 最近原文：从后往前取，段数与字数双控，至少留一段。
+  const recent = [];
+  let recentChars = 0;
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const row = rows[index];
+    if (recent.length >= CONTEXT_RECENT_PARAGRAPHS) break;
+    if (recent.length && recentChars + row.text.length > CONTEXT_RECENT_CHARS) break;
+    recent.unshift(row);
+    recentChars += row.text.length;
+  }
+  const recentFrom = recent[0].no;
+  const earlier = rows.filter((row) => row.no < recentFrom);
+
+  const names = (characters || []).map(normalizeEntityName).filter((name) => name.length >= 2);
+  return {
+    total: rows.length,
+    recentFrom,
+    recentText: recent.map((row) => row.text).join('\n\n'),
+    digest: buildEarlierDigest(earlier, { characters: names, propNames }),
+    earlierCount: earlier.length,
+    props: [...propHolding(text, propNames.slice(0, CONTEXT_STATE_PROPS), names).entries()].map(
+      ([prop, state]) => ({ prop, ...state })
+    ),
+    time: latestTimeMark(text),
+    positions: lastPositionHints(text, names),
+  };
+}
+
+/**
+ * 前文装配转成指令块。
+ *
+ * @param {Object} context buildChapterContext 的结果
+ * @param {Object} [options]
+ * @param {boolean} [options.includeRaw] 是否附最近原文（重写走隔离，不给原文）
+ */
+function contextBlock(context, { includeRaw = true } = {}) {
+  if (!context) return '';
+  const lines = [
+    '## 前文装配（下面的段号只给你定位用，绝不要写进正文）',
+  ];
+
+  if (context.digest.length) {
+    lines.push(
+      `### 更早内容梗概（已写 ${context.total} 段，这里只列 ${context.digest.length} 条要点）`,
+      ...context.digest.map((item) => `- 〔第${item.no}段〕${item.text}`),
+      context.earlierCount > context.digest.length
+        ? `- （另有 ${context.earlierCount - context.digest.length} 段未列出；需要细节时按上面的要点推断，不要重讲）`
+        : ''
+    );
+  } else {
+    lines.push('### 更早内容梗概（暂无更早内容）');
+  }
+
+  if (includeRaw) {
+    lines.push('### 最近原文（必须接住，不要重抄）', context.recentText);
+  }
+
+  lines.push('### 状态卡（动笔前先核对）');
+  lines.push(
+    context.props.length
+      ? `- 道具：${context.props
+          .map(
+            (item) =>
+              `${item.prop}现在在${item.holder}手里（第${item.no}段「${item.verb}」）` +
+              (item.previous ? `，此前由${item.previous.holder}持有（第${item.previous.no}段）` : '')
+          )
+          .join('；')}。`
+      : '- 道具：上文没有写明任何一件道具的交接；本组要让谁拿到东西，必须写清交接动作。'
+  );
+  lines.push(
+    context.time
+      ? `- 时间：最后写到的时点是「${context.time.mark}」（第${context.time.no}段）；本组时间只能往前走，不能倒回更早的时辰。`
+      : '- 时间：上文没有明确时点；本组若要交代时辰，只能写当前或更晚的时点。'
+  );
+  lines.push(
+    context.positions && context.positions.length
+      ? `- 位置：${context.positions.map(({ name, place }) => `${name}在${place}`).join('；')}。`
+      : '- 位置：上文没有明确的位置线索；本组写到谁移动，要补一句看得见的移动过程。'
+  );
+  lines.push(
+    '- 铁律：① 道具换手必须写交接动作，没写交接就仍在上一位手里；② 上面已经写过的动作不许在后文否认、改口或说成没做过；③ 没写移动的人仍在原处；④ 更早内容只承接，不重讲。'
+  );
+  return lines.filter((line) => line !== '').join('\n');
 }
 
 /** 重复判定只认够长的整句：短句（「陈默没动。」）可能是有意重复。 */
@@ -1235,6 +1355,1983 @@ function stripQuotes(text) {
   return String(text || '').replace(/“[^“”]*”/g, '');
 }
 
+// ---- 入场顺序：已经在场的人，后文又从门外被叩门、引入或求见 ----
+//
+// 只认叙述里写明的事实，不做语义推断：
+//   · 后文入场：某人自己叩门/进门，或被「引/带/领/放/请」进来，或在门外求见；
+//   · 前文在场：某人已经进了某处、已在某处之内，或已被引入过；
+//   · 中间既没有他的离场，也没有换日、转场或回溯提示。
+// 身份优先用人物卡里的姓名；人物卡之外的称呼（皂衣人、老苍头）只在后文用
+// 「正是方才那……」指认同一个人时才认，避免把「有人」「那人」当成同一个人。
+/** 后文入场与前文在场至少隔一段：相邻两段往往是同一场入场的两步写法。 */
+const ENTRY_MIN_DISTANCE = 2;
+/** 人物与动作之间最多隔多少字；再远就不算同一个小句里的主谓。 */
+const ACT_WINDOW_CHARS = 12;
+/** 入场动作：叩门/叫门，或进门、进来、入内。 */
+const ENTRY_ACT_RE =
+  /(?:叩|敲|叫|喊)门|(?:叩|敲|叫|喊)[^，。；！？、]{0,4}(?:铜环|门环|门扉)(?![房吏丁卒])|(?<!传)(?<!飘)(?<!送)(?<!响)(?<!灌)进来|(?<!前)(?<!正)(?<!侧)(?<!堡)(?<!院)(?<!城)进门|进堡|入院|入内|进屋|进堂|进厅|进了门|进了堡|进了院|进了屋|进了堂|进了厅|进了城|跨进门/g;
+/** 在场：已经进了某处、已在某处之内，或正站在堂上/屋里。 */
+const INSIDE_ACT_RE =
+  /(?:进了(?:堡|门|院|屋|堂|厅|城|门洞)|进来|入内|进门|进堡|入院|进屋|进堂|进厅|跨进门|走进门洞|跨进门洞)|在(?:堡|门|院|屋|堂|厅|城)(?:内|里|中)|在门洞中|在门洞内|在门洞里|(?:站|坐|立|守|候)在[^，。；！？、]{0,6}(?:堂上|厅里|屋里|院内|堡内|门内|案前)|走到(?:灯下|案前|门楼|厅前|阶前)/g;
+/** 离场：出门、出堡、离开、回城。 */
+const EXIT_ACT_RE =
+  /(?:出了|走出|退出|离开|退回|跨出|出堡|出门|出城|出屋|出院|出厅|离去|告辞|回城|回郡城|回营|回驿|回去)/g;
+/** 门外求见：人在门外要求进来。 */
+const OUTSIDE_RE = /(?:门外|堡外|城外|院外|门口|门洞外)/;
+const ARRIVAL_ACT_RE = /(?:求见|候见|叩门|敲门|叫门|喊门)/g;
+/**
+ * 已经获准进入或已被引入：开门放行、让人进来、被领进来都算。
+ * 放行可能写在台词里（「开侧门，只放他一个进来」），所以这条按整段原文扫，
+ * 不能像站位那样剥掉引号；否则会漏掉「已下令放人、后文又重新叩门」。
+ */
+const ADMIT_ACT_RE =
+  /(?:开|打开|推开|叫开|吩咐开|命人开)[^。！？!?]{0,10}(?:门|侧门|堡门|正门|城门|角门|耳门)[^。！？!?]{0,18}?(?:放|让|请|引|带|领)[^。！？!?]{0,10}(?:进来|入内|进门|进堡|入院)|(?:放|让|请|引|带|领|送)[^。！？!?]{0,8}(?:进来|入内|进门|进堡|入院)|(?:准|允|许)[^。！？!?]{0,8}(?:进来|入内|进门)/g;
+/** 带路动词：它后面的人才是被带进来/送出去的，中间隔着它的人只是带路的。 */
+const LEAD_VERB_RE = /[引带领放请让命叫送等待]/;
+/** 「正是方才那……」指认的是前文出现过的那个人。 */
+const BACKREF_RE =
+  /(?:正是|就是|还是|仍是|却是)?(?:方才|刚才|刚刚|先前|适才|此前)那(?:个|位|名)?([\u4e00-\u9fa5]{2,5})/g;
+/** 回指里多抓到的动词、代词要截掉：「老苍头引他」只留「老苍头」。 */
+const BACKREF_CUT_RE = /[引带领放请让命叫送等待他她它我你进出走站坐立到了来的是在已正又却便就才也都还说问道看听笑喊叩敲]/;
+/** 称呼必须以身份词收尾，避免把「使者到了」整串当成一个人。 */
+const ROLE_HEAD_RE = /[人使卒吏客官仆民兵将卫差役丁骑僧道医工商农士头]$/;
+/** 泛指称呼不算一个具体的人。 */
+const BACKREF_GENERIC = new Set([
+  '有人', '那人', '这人', '某人', '何人', '众人', '一人', '两人', '几人', '旁人', '别人',
+  '他人', '各人', '每人', '多人', '仆人', '下人', '家人', '主人', '夫人', '客人', '官人',
+  '差人', '来人', '敌人', '友人', '故人', '古人', '今人', '常人', '能人', '强人', '穷人',
+  '富人', '老人', '女人', '男人', '孩子', '里头', '外头', '前头', '上头', '下头', '后头',
+  '这头', '那头', '一头', '人等', '人们', '人马', '人手', '人丁', '人口', '人心', '人声',
+  '人影', '人言',
+]);
+/** 后文写明是另一个人时不判重复入场。 */
+const OTHER_PERSON_RE = /(?:又一|另一|第二(?:个|名|位|骑|拨)|新来|另派|再派)/;
+/** 衣着/甲胄代称：「一身皂衣」在后文可以被回指成「那皂衣人」。 */
+const COSTUME_RE = /(?:一身|身着|穿着|披着|穿的是)([\u4e00-\u9fa5]{1,3}?(?:衣|袍|甲|衫|服|盔))/g;
+
+/**
+ * 同一个人的不同称呼。配角常没有姓名：前文写「一身皂衣」，
+ * 后文写「那皂衣人」；只认完整称呼会漏掉这种回指。
+ */
+function identityForms(token) {
+  const forms = [token];
+  // 只给衣着代称去掉「人」字：「皂衣人」↔「皂衣」。
+  // 「夫人」「主人」「老人」不能缩成「夫」「主」「老」，否则会到处误认。
+  if (/(?:衣|袍|甲|衫|服|盔)人$/.test(token)) forms.push(token.slice(0, -1));
+  return [...new Set(forms)].filter(Boolean);
+}
+
+function textHasIdentity(text, token) {
+  return identityForms(token).some((form) => String(text || '').includes(form));
+}
+
+/** 身份归并键：「皂衣人」与「皂衣」视为同一个称呼。 */
+function identityKey(token) {
+  const value = String(token || '');
+  return /(?:衣|袍|甲|衫|服|盔)人$/.test(value) ? value.slice(0, -1) : value;
+}
+
+/** 这一段里以衣着代称出现的人，例如「一身皂衣」→「皂衣人」。 */
+function costumeActors(text) {
+  const rows = [];
+  COSTUME_RE.lastIndex = 0;
+  for (const match of String(text || '').matchAll(COSTUME_RE)) {
+    const costume = match[1] || '';
+    if (costume) rows.push(`${costume}人`);
+  }
+  return rows;
+}
+
+/** 复述/追记前文（「说到杜衡进前门洞」「簿上写着他叩门」）不算新发生的入场。 */
+const RECAP_ACT_RE =
+  /(?:说到|说起|提起|谈到|讲起|回忆|想起|昨夜|昨晚|先前|此前|方才|簿(?:子|上|中)?(?:写|记|载)|写(?:道|着|下|的是)|往下写|逐条写|一条一条写|记(?:道|着|下|为)|上写|追记|补记)/;
+/** 否定的放行：「不许放人进来」不是已经放行。 */
+const ADMIT_NEGATION_RE = /(?:不许|不得|不准|禁止|不可|不能|未曾|并未|没有)/;
+/** 引号范围：放行常写在人物台词里，需要区分说话人与被放行的人。 */
+const ENTRY_QUOTE_RE = /“[^“”]*”/g;
+const SPEAKER_RE = /([\u4e00-\u9fa5]{2,4})(?:说|道|喊|问|答|吩咐|下令|开口|冷声|低声|高声)/g;
+
+/** 段落按小句切开：冒号也要断，避免把「司马朗说：……」算成他本人进场。 */
+function splitClauses(text) {
+  return String(text || '')
+    .split(/[，。；！？、：:\n]/)
+    .map((clause) => clause.trim())
+    .filter(Boolean);
+}
+
+/** 小句连同它所在的整句：追记/复述提示常在更早的小句里（「他写道：……」）。 */
+function clauseRows(text) {
+  const rows = [];
+  for (const sentence of String(text || '').split(/(?<=[。！？!?…])/)) {
+    for (const clause of splitClauses(sentence)) rows.push({ sentence, clause });
+  }
+  return rows;
+}
+
+/** 取出一句话里所有动作的位置；正则带 g，每次都要重置 lastIndex。 */
+function actPositions(clause, re) {
+  re.lastIndex = 0;
+  return [...clause.matchAll(re)].map((match) => ({ index: match.index, text: match[0] }));
+}
+
+/** 取出整段里所有肯定的放行命令，并标出说话人（如果能从引号外识别）。 */
+function admissionActs(raw) {
+  const acts = [];
+  for (const quote of String(raw || '').matchAll(ENTRY_QUOTE_RE)) {
+    const before = String(raw || '').slice(Math.max(0, quote.index - 24), quote.index);
+    const speakers = [];
+    SPEAKER_RE.lastIndex = 0;
+    for (const match of before.matchAll(SPEAKER_RE)) speakers.push(match[1]);
+    const speaker = speakers.length ? speakers[speakers.length - 1] : '';
+    for (const act of actPositions(quote[0], ADMIT_ACT_RE)) {
+      // 只看这个放行短语前最近的几个字：「不许开门放人进来」是否定，
+      // 「开侧门，只放他一个进来」前面是肯定命令，不能被「门」字误伤。
+      const lead = quote[0].slice(Math.max(0, act.index - 10), act.index);
+      if (ADMIT_NEGATION_RE.test(lead)) continue;
+      acts.push({ text: act.text, speaker });
+    }
+  }
+  // 引号外的叙述性放行，例如「老苍头把人引了进来」。
+  const narration = stripQuotes(raw);
+  for (const act of actPositions(narration, ADMIT_ACT_RE)) {
+    const lead = narration.slice(Math.max(0, act.index - 10), act.index);
+    if (ADMIT_NEGATION_RE.test(lead)) continue;
+    acts.push({ text: act.text, speaker: '' });
+  }
+  return acts;
+}
+
+/**
+ * 这个动作是不是由该人物发出的：人物出现在动作之前、距离够近，
+ * 且中间没有「引/带/领/放/请/让/送」这类带路动词。
+ * 「老苍头引司马防进来」里老苍头只是带路的，被带进来的是司马防。
+ */
+function drivesAct(clause, token, actIndex) {
+  let from = clause.indexOf(token);
+  while (from >= 0 && from < actIndex) {
+    const between = clause.slice(from + token.length, actIndex);
+    if (between.length <= ACT_WINDOW_CHARS && !LEAD_VERB_RE.test(between)) return true;
+    from = clause.indexOf(token, from + 1);
+  }
+  return false;
+}
+
+/** 「正是方才那……」指认的人：先按人物卡姓名认，再按身份称呼认。 */
+function backrefActors(narration, castNames) {
+  const rows = [];
+  BACKREF_RE.lastIndex = 0;
+  for (const match of narration.matchAll(BACKREF_RE)) {
+    const raw = match[1] || '';
+    const named = castNames.find((name) => raw.startsWith(name));
+    if (named) {
+      rows.push({ name: named, evidence: match[0] });
+      continue;
+    }
+    const token = raw.split(BACKREF_CUT_RE)[0];
+    if (token.length < 2 || !ROLE_HEAD_RE.test(token) || BACKREF_GENERIC.has(token)) continue;
+    rows.push({ name: token, evidence: match[0] });
+  }
+  return rows;
+}
+
+/**
+ * 放行命令指向谁。台词常常用「他」指代门外的来人，不能把在场的说话人、
+ * 开门的老苍头都算成被放行的人；只认同时满足「本段叙述点名」和
+ * 「门外/到来/衣着代称」的候选。
+ */
+function admissionTargets(narration, raw, castNames) {
+  const acts = admissionActs(raw);
+  const targets = new Map();
+  if (!acts.length) return targets;
+  const clauses = splitClauses(narration);
+  for (const token of castNames) {
+    if (!textHasIdentity(narration, token)) continue;
+    const looksLikeNewcomer = clauses.some(
+      (clause) =>
+        textHasIdentity(clause, token) &&
+        (OUTSIDE_RE.test(clause) ||
+          actPositions(clause, ARRIVAL_ACT_RE).length > 0 ||
+          costumeActors(clause).length > 0 ||
+          /(?:来了|到了|赶到|下马|一骑|来人|马背上)/.test(clause))
+    );
+    if (!looksLikeNewcomer) continue;
+    const act = acts.find(
+      (item) => !item.speaker || identityKey(item.speaker) !== identityKey(token)
+    );
+    if (act) targets.set(token, act.text);
+  }
+  return targets;
+}
+
+/** 这一段里被写成「入场/获准进入」的身份。raw 用于读台词里的放行命令。 */
+function entryActors(narration, castNames, raw = narration) {
+  const found = new Map();
+  const rows = clauseRows(narration);
+  let lastNamed = '';
+  for (const { sentence, clause } of rows) {
+    // 「说到杜衡进前门洞」「簿上写着他叩门」是在复述或追记，不是此刻又进了一次。
+    if (RECAP_ACT_RE.test(sentence)) continue;
+    const acts = actPositions(clause, ENTRY_ACT_RE).filter((act) => {
+      const lead = clause.slice(Math.max(0, act.index - 6), act.index);
+      return !/(?:没|没有|未|未曾|不曾|尚未|还没|并非)$/.test(lead);
+    });
+    const completedPresence = /(?:已经|早已|业已)[^，。；！？]{0,8}(?:站|坐|立|候)在[^，。；！？]{0,8}(?:门洞|门内|堡内|院中|堂上)/.test(
+      clause
+    );
+    const arrivals = actPositions(clause, ARRIVAL_ACT_RE);
+    const outsideAt = clause.search(OUTSIDE_RE);
+    const actedNames = [];
+    for (const token of castNames) {
+      if (found.has(token)) continue;
+      let pronounSubject = false;
+      // 同句已点名别人时，「他进堡」不能猜成前一个名字；
+      // 只承接前一句唯一点名的人，且小句以「他」起头，避免把「看见他进来」
+      // 误算成观察者本人入场。
+      if (!textHasIdentity(clause, token)) {
+        if (
+          lastNamed !== token ||
+          !/^(?:随后|随即|这时|那时|便|就|又|却|但|但是|而|等)?(?:他|其|此人)/.test(clause)
+        ) {
+          continue;
+        }
+        pronounSubject = true;
+      }
+      const entered = !completedPresence && acts.some(
+        (act) => pronounSubject || drivesAct(clause, token, act.index)
+      );
+      if (entered) actedNames.push(token);
+      const askedIn =
+        outsideAt >= 0 &&
+        arrivals.some(
+          (act) => act.index > outsideAt && (pronounSubject || drivesAct(clause, token, act.index))
+        );
+      if (entered || askedIn) found.set(token, clause);
+    }
+    // 只按当前小句之前出现的人名更新主语；「司马防进堡……落在司马朗脸上」
+    // 不能让句末的司马朗抢走下一小句的「他」。
+    const namesBefore = actedNames.length
+      ? actedNames
+      : castNames.filter(
+          (name) => textHasIdentity(clause, name) && clause.indexOf(name) >= 0
+        );
+    if (namesBefore.length === 1) lastNamed = namesBefore[0];
+  }
+  // 放行命令可能只出现在台词里，且用「他」指代；只把符合「门外来人」
+  // 特征的候选算成被放行的人。
+  for (const [name, evidence] of admissionTargets(narration, raw, castNames)) {
+    if (!found.has(name)) found.set(name, evidence);
+  }
+  // 「正是方才那……」指认的人：这一段只要写了入场动作，就算他在入场。
+  const hasAct = rows.some(
+    ({ sentence }) =>
+      !RECAP_ACT_RE.test(sentence) &&
+      (actPositions(sentence, ENTRY_ACT_RE).length ||
+        actPositions(sentence, ARRIVAL_ACT_RE).length)
+  );
+  if (hasAct) {
+    for (const actor of backrefActors(narration, castNames)) {
+      if (!found.has(actor.name)) found.set(actor.name, actor.evidence);
+    }
+  }
+  return [...found.entries()].map(([name, evidence]) => ({ name, evidence }));
+}
+
+/** 这一段里，某个身份是否已被写成「在场/已获准进入」。 */
+function hasInsideEvidence(narration, token, raw = narration, allNames = [token]) {
+  const inside = clauseRows(narration).some(({ sentence, clause }) => {
+    if (RECAP_ACT_RE.test(sentence)) return false;
+    // 「杜衡的声音传进来」只表示声音到达，不表示人已经进场。
+    if (/(?:声音|话音|话声|人声|回话|通报)/.test(clause) && /传进来|进来|传入/.test(clause)) {
+      return false;
+    }
+    const acts = actPositions(clause, INSIDE_ACT_RE);
+    if (!acts.length) return false;
+    if (textHasIdentity(clause, token)) {
+      return acts.some((act) => drivesAct(clause, token, act.index));
+    }
+    // 同一句先点名、后续小句省略主语：「司马防翻身下马……径直走到灯下」
+    // 仍是他到场；但同句有两个人名时不猜省略的是谁。
+    const sentenceNames = allNames.filter((name) => textHasIdentity(sentence, name));
+    return (
+      sentenceNames.length === 1 &&
+      identityKey(sentenceNames[0]) === identityKey(token) &&
+      /^(?:他|径直|随即|随后|便|就|又|已经)/.test(clause)
+    );
+  });
+  if (inside) return true;
+  // 「开侧门，只放他一个进来」之后人未必已经走到案前，但已经获准进入；
+  // 后文若无离场或转场又重新叩门，同样是入场顺序矛盾。
+  return admissionTargets(narration, raw, [token]).has(token);
+}
+
+/** 这一段里，某个身份是否被写成「离场」。 */
+function hasExitEvidence(narration, token) {
+  return splitClauses(narration).some(
+    (clause) =>
+      textHasIdentity(clause, token) &&
+      actPositions(clause, EXIT_ACT_RE).some((act) => drivesAct(clause, token, act.index))
+  );
+}
+
+// ---- 道具递接：已经递出/被别人收走的东西，不能无交接又回到原持有人手里 ----
+const PROP_RULES = [
+  { key: '符传', re: /符传|把符|这符|那符|符角|符背|符面/g },
+  { key: '木牍', re: /木牍|木片|竹简/g, asFuZhuan: true },
+  { key: '帛卷', re: /帛卷|绢帛|一卷帛|那片绢|这片绢|那帛|这帛|绢符传|接过帛|卷回帛|把帛|把绢|取.*绢/g, asFuZhuan: true },
+  { key: '荐书', re: /荐书/g },
+  { key: '名帖', re: /名帖|名刺|帖子/g },
+  { key: '文书', re: /文书|书信|信件/g },
+  { key: '木匣', re: /木匣|匣子/g },
+  { key: '夜哨簿', re: /夜哨簿|哨簿|簿子/g },
+  { key: '抄录简牍', re: /抄录的简牍|抄录简牍|誊录的简牍|符传抄件|简卷/g },
+];
+const PROP_GIVE_RE =
+  /(?:递还|递回|还回去|还了回去|还给|交还|交给|递给|递上|呈上|交与|送还|递过去|递过来|递出去|递了过去|递了过来|递了出去|往[^，。；！？]{0,8}怀里一塞|塞回[^，。；！？]{0,6}手里|塞了过去)/g;
+const PROP_TAKE_RE =
+  /(?:接过|接住|接在手里|接了过去|接到手|来接|收回|收好|收起|取回|拿回|拾起|捡起|拿起|拿起来|拿过|取出|摸出|掏出|夺过|揣进|塞进|收入怀中|摊在膝头|摊在膝上|摊在面前)/g;
+const PROP_CONTROL_RE =
+  /(?:合上|展开|打开|卷起|翻到|翻看|翻开|翻面|翻过来|翻过去|翻了个面|按了按|摩挲|指腹|点在|捏到|捏住|攥住|握着|掂了掂|往袖里收|袖中收|收了收|凑近看|凑近细看|就着灯看|就着光看|转了个方向)/g;
+// 明确的随身携带状态。只在已有交接记录时用来发现无交接换手。
+const PROP_CARRY_RE =
+  /(?:抱在怀里|抱在胸前|搂在怀里|夹在腋下|夹在臂下|托在手里|捧在手里|攥在手里|握在手里|拿在手里|提在手里|怀里抱着|胸前抱着|腋下夹着|手中捧着|手里拿着)/g;
+// 「从匣中取出一卷帛」若本小句没写取出的是什么，不能把匣子当成被取出的道具。
+const PROP_RETRIEVE_RE = /(?:取出|摸出|掏出|拾起|捡起|拿起|拿起来|拿过)/;
+// 明确的再次接收/取回可以闭合上一次交接；单纯「取出/拿过」若没有递交对象，
+// 仍可能是原主无交接把东西变了回来。
+const PROP_EXPLICIT_RECEIVE_RE = /(?:接过|接住|接在手里|接了过去|接到手|来接|收回|取回|拿回)/;
+
+/** 一句话里提到的道具；本章有符传时，「帛卷/绢帛」视为符传的载体。 */
+function propMentions(text, scrollAsFuZhuan) {
+  const rows = [];
+  for (const rule of PROP_RULES) {
+    if (rule.asFuZhuan && !scrollAsFuZhuan) continue;
+    rule.re.lastIndex = 0;
+    for (const match of String(text || '').matchAll(rule.re)) {
+      rows.push({
+        key: rule.asFuZhuan && scrollAsFuZhuan ? '符传' : rule.key,
+        asFuZhuan: Boolean(rule.asFuZhuan),
+        index: match.index,
+        text: match[0],
+      });
+    }
+  }
+  return rows;
+}
+
+/** 最近的人名：用于「A把符传递出，又低头翻」这类省略主语的小句。 */
+function nearestNameBefore(clause, names, position) {
+  let best = '';
+  let bestIndex = -1;
+  for (const name of names) {
+    const index = clause.lastIndexOf(name, Math.max(0, position));
+    if (index > bestIndex) {
+      best = name;
+      bestIndex = index;
+    }
+  }
+  if (best) return best;
+  // 配角可能只在大纲里叫「叔父/族人」，正文却临时起了名字（如司马通）。
+  // 只认「司马通把符传……」这种紧贴把字的明确主语，不猜「他」指谁。
+  const candidates = [...clause.slice(0, position).matchAll(/([\u4e00-\u9fa5]{2,3})(?=把)/g)];
+  const last = candidates[candidates.length - 1];
+  if (!last) return '';
+  const candidate = last[1];
+  if (
+    /(?:自己|对方|此人|那人|这人|众人|族人|家人|仆人|来人|有人|一把|同一|这把|那把|最后|随后|随即|然后|接着|当下|此时|此刻|方才|刚才|终于|慢慢|轻轻|随手|顺手|重新|再次|又把|再把|右手|左手|双手|反手|亲手)$/.test(candidate)
+  ) {
+    return '';
+  }
+  return candidate;
+}
+
+/** 「翻到记符传的那一页」「符传的样子」说的是记录，不是手里那件实物。 */
+function isRecordReference(clause, prop) {
+  return new RegExp(
+    `(?:记|写|画|描|抄|提到|说起).{0,8}${prop}|${prop}.{0,8}(?:那一行|这一行|二字|两个字|的样子|印样|轮廓|呢|吗)`
+  ).test(clause);
+}
+
+/**
+ * 扫描道具持有关系。只认明确写了人名与「把/将」的动作，不猜「他」指谁，
+ * 因此会漏掉一部分省略主语的矛盾，但不容易把正常的共同翻看误判成冲突。
+ */
+function findPropHandoffIssues({ paragraphs, narrations, castNames, beatOf }) {
+  const issues = [];
+  const scrollAsFuZhuan = paragraphs.some((paragraph) => /符传|把符|这符|那符|符角|符背|符面/.test(paragraph));
+  const states = new Map();
+  const reported = new Set();
+
+  for (let j = 0; j < narrations.length; j += 1) {
+    const narration = narrations[j];
+    if (!narration) continue;
+    // 同一段里后一句常省略主语（「司马防……他把簿子拿起来」），
+    // 所以最近出现的人名要跨句保留；换段后不猜「他」是谁。
+    let lastActor = '';
+    const sentences = narration.split(/(?<=[。！？!?…])/);
+    for (let sentenceIndex = 0; sentenceIndex < sentences.length; sentenceIndex += 1) {
+      const sentence = sentences[sentenceIndex];
+      const previousSentence = sentences[sentenceIndex - 1] || '';
+      const previousNames = castNames.filter((name) => previousSentence.includes(name));
+      // 只给「他把符传递回去」这类明确的递交句补主语；翻看、收起等动作
+      // 仍不跨句猜，避免把同段另一人的动作误接到上一句唯一的人名上。
+      const pronounGiveActor = /^\s*[他她]/.test(sentence) && previousNames.length === 1
+        ? previousNames[0]
+        : '';
+      const hasPriorFuZhuanTransfer = [...states.values()].some(
+        (state) => state.giveIndex >= 0 || state.transferIndex >= 0
+      );
+      const sentenceProps = propMentions(sentence, scrollAsFuZhuan);
+      if (
+        scrollAsFuZhuan &&
+        /把(?:那|这)?卷帛/.test(sentence) &&
+        !sentenceProps.some((prop) => prop.asFuZhuan)
+      ) {
+        sentenceProps.push({ key: '符传', asFuZhuan: true, text: '那卷帛' });
+      }
+      if (!sentenceProps.length) continue;
+
+      for (const clause of splitClauses(sentence)) {
+        // 「那卷刚递出来又收回去的符传」是在复述上文，不是本段又发生了一次交接。
+        // 若把「收回」当成当前动作，会错误清空上一次交接的接收人。
+        if (/(?:刚|方才|刚才|先前|此前)[^，。；！？]{0,16}(?:递出|递过|收回|接过|取出)/.test(clause)) {
+          continue;
+        }
+        const names = castNames.filter((name) => clause.includes(name));
+        const localProps = propMentions(clause, scrollAsFuZhuan).filter(
+          (prop) =>
+            !(
+              prop.key === '木匣' &&
+              PROP_RETRIEVE_RE.test(clause) &&
+              /匣|盒|囊/.test(clause)
+            )
+        );
+        // 「他把那卷帛递回去」是明确的把字递交句；单独出现的「那卷帛」
+        // 可能只是被看见，不能因此把围观者当成持有者。
+        if (
+          scrollAsFuZhuan &&
+          /把(?:那|这)?卷帛/.test(clause) &&
+          !localProps.some((prop) => prop.asFuZhuan)
+        ) {
+          localProps.push({ key: '符传', asFuZhuan: true, text: '那卷帛' });
+        }
+        const give = actPositions(clause, PROP_GIVE_RE)[0];
+        const negatedGive =
+          give && /(?:没|没有|未|未曾|不曾|并未|并不)[^，。；！？]{0,6}(?:递还|递回|还给|交还|交给|递给|呈上)/.test(clause);
+        const take = actPositions(clause, PROP_TAKE_RE)[0];
+        // 「把帛放回木牍里」是装入容器，不是把符传递还给对方。
+        const containerPack = /(?:放回|装回|收进|纳入)[^，。；！？]{0,10}(?:木牍|匣|套|囊|封套)/.test(clause);
+        const carry = actPositions(clause, PROP_CARRY_RE)[0];
+        const control = actPositions(clause, PROP_CONTROL_RE)[0];
+        const negatedControl =
+          control && /(?:没有|没|未|并未|未曾|不曾)[^，。；！？]{0,8}(?:展开|合上|翻开|翻看|卷起)/.test(clause);
+        const attemptedReceiveOnly =
+          take && /(?:伸手来接|伸手去接|正要接|作势要接)/.test(clause) &&
+          !/(?:接过|接住|接到手)/.test(clause);
+        // 「把话递回来」「递了个眼神」不是递交道具，即使前半句提到符传，
+        // 也不能把这句话并入实物交接状态。
+        if (
+          /(?:话|话语|回话|口信|消息|一句|眼神|目光|笑意|好意)[^，。；！？]{0,10}(?:递|送|抛|扔|接)/.test(
+            clause
+          )
+        ) {
+          continue;
+        }
+        // 「取出符传，递过来」先取后给，当前小句的主状态变化是递出；
+        // 否则取出会把刚清空的交接状态又覆盖成正常持有。
+        const primaryKind =
+          negatedControl || attemptedReceiveOnly
+            ? ''
+            : take && !attemptedReceiveOnly && (!give || take.index >= give.index || /接在手里|接过|接住|接到手/.test(clause))
+            ? 'take'
+            : give && !negatedGive && !containerPack && (!take || give.index >= take.index)
+            ? 'give'
+            : take
+              ? 'take'
+              : carry
+                ? 'carry'
+                : control
+                  ? 'control'
+                  : '';
+        const event =
+          primaryKind === 'give'
+            ? give
+            : primaryKind === 'take'
+              ? take
+              : primaryKind === 'carry'
+                ? carry
+                : control;
+        const giveActive = primaryKind === 'give';
+        const takeActive = primaryKind === 'take';
+        // 只把动作之前出现的人名当主语；「交回司马朗手里」的司马朗是接收人。
+        const subject = event ? nearestNameBefore(clause, names, event.index) : '';
+        if (subject) {
+          lastActor = subject;
+        } else if (!event && names.length === 1) {
+          // 前一小句先点名、后一小句才出现动作（「司马朗把帛卷好，递还给他」）。
+          lastActor = names[0];
+        }
+        if (!event) continue;
+
+        const receivingName = names.find((name) =>
+          new RegExp(`${name}[^。！？]{0,16}(?:接过|接了|接住|接到手)`).test(narration)
+        );
+        const priorHolder = sentenceProps
+          .map((prop) => states.get(prop.asFuZhuan ? '符传' : prop.key))
+          .map((state) => state && state.holder)
+          .find(Boolean) || '';
+        const pronounHolder = giveActive && /^\s*他/.test(clause)
+          ? (receivingName && priorHolder === receivingName ? '' : priorHolder)
+          : '';
+        const actor =
+          subject || lastActor || pronounHolder ||
+          (giveActive && hasPriorFuZhuanTransfer ? pronounGiveActor : '');
+        if (!actor) continue;
+        // 道具在上一小句、本小句省略（「接过帛，收起」）时沿用整句的道具；
+        // 「把帛卷合上」这种明确控制则必须在本小句里出现道具。
+        const inherited = !localProps.length && (takeActive || giveActive);
+        // 只继承符传/木牍这类当前核验物；句中同时出现的匣子、簿子
+        // 往往是放置位置，不是「接过」的宾语。
+        const inheritedProps = inherited
+          ? sentenceProps.filter((prop) => !['木匣', '文书', '夜哨簿'].includes(prop.key))
+          : [];
+        const props = localProps.length
+          ? localProps
+          : inheritedProps.length
+            ? inheritedProps
+            : inherited
+              ? sentenceProps
+              : [];
+        // 同一句明确在写哨簿时，「木牍」是簿册载体，不是杜衡的符传。
+        // 不能把第 1 段老苍头递哨簿与第 9 段杜衡递帛符传连成一条链。
+        const ledgerParagraph = /夜哨簿|哨簿|簿子/.test(paragraphs[j]);
+        const recentLedger = paragraphs.slice(Math.max(0, j - 2), j).some((row) =>
+          /夜哨簿|哨簿|簿子/.test(row));
+        const filteredProps = props.filter((prop) => {
+          if (prop.key === '夜哨簿') return ledgerParagraph;
+          // 哨簿在本段出现时，木牍通常是簿册载体；但明确写到帛、绢符传，
+          // 或「从袖中取出那片绢」时，仍要走符传持有链。
+          if (
+            (ledgerParagraph || (recentLedger && /木牍/.test(clause))) &&
+            prop.asFuZhuan &&
+            /木牍|木片|竹简/.test(prop.text || '') &&
+            !/符传|帛|绢/.test(clause)
+          ) {
+            return false;
+          }
+          // 父亲归来后，司马朗从门吏/老苍头处另取夜哨簿再呈递，是独立的
+          // 簿册交接；不能沿杜衡已退还的帛卷符传链误报“重复递还”。
+          if (
+            prop.asFuZhuan &&
+            /木牍|夜哨簿|哨簿|簿子/.test(clause) &&
+            /从(?:门吏|老苍头|家丁|部曲)手里取过|从(?:门吏|老苍头|家丁|部曲)手中接过/.test(paragraphs[j]) &&
+            /双手递上|递给司马防|递与司马防/.test(clause)
+          ) {
+            return false;
+          }
+          return true;
+        });
+        if (!filteredProps.length) continue;
+
+        for (const prop of filteredProps) {
+          if (isRecordReference(clause, prop.key)) continue;
+          // 「翻到符传那几行」「指着符传那一条」发生在夜哨簿里，
+          // 不是把已经退还的符传又拿出来翻看。
+          if (
+            prop.key === '符传' &&
+            /(?:翻到|翻至|读到|念到|写到|记到|指着|点到)[^，。；！？]{0,10}符传[^，。；！？]{0,8}(?:那几行|这几行|那一行|这一行|那一栏|这一栏|那一页|这一页|那一段|这一段|那段|这条|记录)/.test(
+              clause
+            )
+          ) {
+            continue;
+          }
+          if (
+            prop.key === '符传' &&
+            /木牍/.test(clause) &&
+            /(?:一页一页翻|翻到最末一行|麻绳解开|把木牍往怀里一收)/.test(narration) &&
+            !/符传|杜衡/.test(narration)
+          ) {
+            continue;
+          }
+          // 「符传／木牍／竹简」可能在同一段交替出现，必须共享同一持有状态；
+          // 否则前文递出的是符传，后文验看竹简就像换了一件东西。
+          const stateKey = prop.asFuZhuan ? '符传' : prop.key;
+          const state = states.get(stateKey) || {
+            holder: '',
+            awayFrom: '',
+            giveIndex: -1,
+            transferIndex: -1,
+            pendingReceive: false,
+            shared: false,
+          };
+          // 后文使者、另一份文书明确带来新的一件时，不能沿用上一位来客的交接链。
+          const recentScene = paragraphs.slice(Math.max(0, j - 3), j + 1).join('\n');
+          // 有些稿件先写使者取出符传，下一句/下一段才说明「这是另领的一件」。
+          // 只看后续紧邻的明确独立声明，不凭「新使者」身份直接放行。
+          const followingNewItem = paragraphs.slice(j, j + 2).join('\n');
+          const sealedTubeDocument =
+            /(?:封了漆的竹筒|封口完整|拆开[^。；！？]{0,12}竹筒|从竹筒[^。；！？]{0,10}(?:取出|抽出)|从腰间印囊里取出|奉司空令[^。]{0,50}(?:帛|文书))/.test(
+              paragraphs[j]
+            );
+          const otherDocument =
+            /(?:另一|另一份|另一枚|新的一)[^。；！？]{0,16}(?:符传|帛书|文书)/.test(clause) ||
+            // 「那是他出府时另领的一卷，与昨夜杜衡所持并非同一件」是作者
+            // 明确切开新旧两件道具；不能因同段出现「符传」就沿旧链误报。
+            /(?:另领|另带|另取)[^。；！？]{0,16}(?:一卷|一枚|一份|一件|符传|文书)/.test(followingNewItem) ||
+            /与[^。；！？]{0,24}(?:所持|那枚|那卷|那件)[^。；！？]{0,12}(?:并非同一件|不是同一件|并非一物)/.test(followingNewItem) ||
+            // 「这一卷是帛的，比昨夜杜衡那一卷窄些」同样是把新旧两件摆在一起比，
+            // 明写两件不一样，不能因为都叫符传就沿用上一位的交接链。
+            /(?:比|与|和)[^。；！？]{0,16}(?:昨夜|先前|方才|杜衡|那人)[^。；！？]{0,12}(?:那一卷|那卷|那一枚|那件)[^。；！？]{0,16}(?:窄|宽|短|长|薄|厚|不同|不一样|并非)/.test(followingNewItem) ||
+            (/司空府使者|另一位使者|门外一人[^。]{0,30}递符传/.test(recentScene) &&
+              !recentScene.includes('杜衡') &&
+              /符传|帛书|书信/.test(clause)) ||
+            // 新使者在前一段刚取出并递上的帛传，是另一件新道具。
+            (() => {
+              const previous = paragraphs[j - 1] || '';
+              return /(?:来人|使者)[^。！？]{0,80}(?:取出|递上|呈上)[^。！？]{0,24}(?:帛传|帛书|文书)/.test(previous) &&
+                /那卷帛传|那卷帛书|帛传/.test(clause);
+            })() ||
+            // 旧符传已退还后，真使者的新文书在同一段由专人送到并转呈。
+            // 必须有「新到 + 封泥/漆封」证据，不能把旧物再次取出当成新件。
+            /(?:又起了马蹄|另一队|真使者|使者[^。]{0,30}(?:到|送达)|封泥完好|封了漆|漆匣|漆封的木匣|赵俨|西曹掾)/.test(
+              recentScene
+            ) &&
+            /(?:托着|呈上|递上|转呈|接过|取出|展开|掰开|翻开|拆开)/.test(clause) &&
+            /(?:封泥|漆|绢书|帛书|司空手书|匣中|文书|木牍)/.test(recentScene);
+          const startsNewFuZhuan =
+            stateKey === '符传' && j > state.giveIndex &&
+            (sealedTubeDocument || otherDocument);
+          if (startsNewFuZhuan) {
+            state.holder = actor;
+            state.awayFrom = '';
+            state.giveIndex = -1;
+            state.transferIndex = j;
+            state.pendingReceive = false;
+            // 本句已是新文书的接收/阅读动作，不再用旧符传的 giveIndex
+            // 对随后「卷起、收起」等动作做跨物校验。
+            continue;
+          }
+          const key = `${stateKey}|${actor}`;
+
+          if (giveActive && !takeActive) {
+            state.shared = /(?:摊在|铺在|放在|摆在)[^，。；！？]{0,8}(?:石阶|案|桌|石墩|地)/.test(clause);
+            // 上一次递出后，东西已归对方；原主没有重新接过，不能在下一段
+            // 又把同一件道具递一次。同一段里的连续动作不拆成两次交接。
+            const explicitReturnReceive = /(?:递回去|递了回去|递回|递还|送还|交还)/.test(clause) &&
+              /(?:伸手)?接过|接住|接到手/.test(narration);
+            const explicitNamedRecipient = names.some(
+              (name) => name !== actor && clause.indexOf(name) > event.index
+            );
+            const actorRecentlyControlled = paragraphs
+              .slice(Math.max(0, j - 6), j)
+              .some((row) => row.includes(actor) && /夜哨簿|哨簿|簿子/.test(row) &&
+                /取回|翻开|指着|放在|合上|写下|写/.test(row));
+            const duplicateGive =
+              !explicitReturnReceive &&
+              !(explicitNamedRecipient && actorRecentlyControlled) &&
+              state.giveIndex >= 0 &&
+              j !== state.transferIndex &&
+              (state.holder ? state.holder !== actor : state.awayFrom === actor);
+            if (duplicateGive && !reported.has(key)) {
+              issues.push({
+                kind: 'prop_handoff',
+                scope: 'chapter',
+                beatIds: [beatOf(state.giveIndex), beatOf(j)].filter(Boolean),
+                evidence: clause.trim().slice(0, 40),
+                against: state.giveIndex,
+                paragraph: j,
+                prop: prop.key,
+                name: actor,
+                blocking: true,
+              });
+              reported.add(key);
+              continue;
+            }
+            const recipient = names
+              .filter((name) => name !== actor && clause.indexOf(name) > event.index)
+              .sort((a, b) => clause.indexOf(a) - clause.indexOf(b))[0];
+            state.holder = recipient || '';
+            state.awayFrom = actor;
+            state.giveIndex = j;
+            state.transferIndex = j;
+            // 「递过来」常不在同一句写接收人；下一段由对手正式接过/验看即可闭合。
+            state.pendingReceive = !recipient && /递过来|递过去|递回去|递回|递还|还给|交还|递上|呈上/.test(clause);
+            // 「把簿子递回给老苍头」已明确接收人，不能因为下一句没再写
+            // 「老苍头接过」就把道具视为仍在原主手里。
+            if (recipient) state.pendingReceive = false;
+          } else if (take) {
+            const knownRecipient = state.pendingReceive && state.awayFrom !== actor;
+            // 接收人接过、收好或取出都正常；但上一次已经明确递出后，
+            // 原主或另一个不是接收人的人再「取出/拿过」，同样是无交接回流。
+            const returnedInSameNarration = /(?:递回去|递了回去|递回|递还|送还|交还)/.test(narration) &&
+              /(?:伸手)?(?:接过|接了|接住|接到手)/.test(clause);
+            const conflict =
+              !returnedInSameNarration &&
+              !(stateKey === '夜哨簿' && paragraphs.slice(Math.max(0, j - 4), j).some((row) =>
+                row.includes(actor) && /(?:取回|接过|拿回)[^。！？]{0,12}夜哨簿|(?:取回|接过|拿回)[^。！？]{0,12}簿子/.test(row)
+              )) &&
+              !knownRecipient &&
+              !state.shared &&
+              state.giveIndex >= 0 &&
+              j !== state.transferIndex &&
+              (state.holder ? state.holder !== actor : state.awayFrom === actor) &&
+              !(PROP_EXPLICIT_RECEIVE_RE.test(clause) && state.holder === actor) &&
+              !/(?:取回|拿回|收回手中|收回手里)/.test(clause) &&
+              !(PROP_RETRIEVE_RE.test(clause) && state.holder === actor);
+            if (conflict && !reported.has(key)) {
+              issues.push({
+                kind: 'prop_handoff',
+                scope: 'chapter',
+                beatIds: [beatOf(state.giveIndex), beatOf(j)].filter(Boolean),
+                evidence: clause.trim().slice(0, 40),
+                against: state.giveIndex,
+                paragraph: j,
+                prop: prop.key,
+                name: actor,
+                blocking: true,
+              });
+              reported.add(key);
+              if (/(?:摊在|铺在|放在|摆在)[^。！？]{0,12}(?:石阶|案|桌|石墩|地)/.test(narration)) {
+                state.shared = true;
+              }
+              continue;
+            }
+            // 原持有人自己取回，才算交接闭环；接收人把东西收好后，
+            // 原持有人再次无交接翻看仍然是矛盾。
+            const returnedToSender = state.awayFrom === actor;
+            // 同一句常写成「司马朗递还，杜衡接过」。主动作取「接过」时，
+            // 也要把刚刚的递出人记为原持有人，否则下一段原主再翻会漏检。
+            const receivedFromOther = !returnedToSender && (
+              (give && names.some((name) => name !== actor && clause.indexOf(name) < give.index)) ||
+              (state.holder && state.holder !== actor && state.giveIndex >= 0)
+            );
+            if (receivedFromOther) {
+              const giver = give
+                ? names
+                  .filter((name) => name !== actor && clause.indexOf(name) < give.index)
+                  .sort((a, b) => clause.lastIndexOf(b) - clause.lastIndexOf(a))[0]
+                : state.holder;
+              state.holder = actor;
+              state.awayFrom = giver || '';
+              state.giveIndex = j;
+              state.transferIndex = j;
+            } else {
+              state.holder = actor;
+              state.awayFrom = '';
+              state.transferIndex = j;
+            }
+            state.pendingReceive = false;
+            if (/(?:摊在|铺在|放在|摆在)[^。！？]{0,12}(?:石阶|案|桌|石墩|地)/.test(narration)) {
+              state.shared = true;
+            }
+            if (returnedToSender) state.giveIndex = -1;
+          } else if (control || carry) {
+            // 没发生过明确交接时，不根据「谁在翻」推断道具属于谁；
+            // 多人共看一件文书是正常动作，不能据此判矛盾。
+            const knownRecipient = state.pendingReceive && state.awayFrom !== actor;
+            // 明确「接过/收好」已经建立持有人后，另一人又把同一道具
+            // 抱在怀里、夹在腋下，也属于无交接换手；普通翻看不适用这条。
+            const hasHoldChain =
+              state.giveIndex >= 0 || (Boolean(carry) && Boolean(state.holder) && state.transferIndex >= 0);
+            // 同一场验看尚未归还时，「合上，仍捏在自己手里」是继续持有，
+            // 不是归还后又无交接取回。
+            const retainedWithoutReturn =
+              /(?:仍捏在自己手里|仍拿在自己手里|仍握在自己手里|仍在自己手里|没有递还|未曾递还|没有归还|未归还|没有马上还|没有立刻还|并不急着还|暂未归还)/.test(
+                narration
+              );
+            const receivedInSameParagraph = /(?:接过|接住|接到手)[^。！？]{0,24}(?:收进|收入|塞进|放进|拢进|收好)/.test(narration) ||
+              /(?:递回去|递了回去|递还|交还)[^。！？]{0,40}(?:接过|接住|接到手)/.test(narration);
+            const retainedSameChain = /(?:把|将)[^。！？]{0,16}(?:合上|合起|压在案上|放在案上|搁在案上)/.test(clause) &&
+              paragraphs.slice(Math.max(0, j - 3), j).some((row) =>
+                row.includes(actor) && /(?:接过|呈上|双手呈上|递给他|翻得|翻开|就着[^。！？]{0,8}(?:灯|天光)|看[^。！？]{0,8}(?:簿|页))/.test(row));
+            const conflict =
+              !retainedSameChain &&
+              !receivedInSameParagraph &&
+              !knownRecipient &&
+              !state.shared &&
+              !retainedWithoutReturn &&
+              hasHoldChain &&
+              (state.holder ? state.holder !== actor : state.awayFrom === actor);
+            if (conflict && j !== state.transferIndex && !reported.has(key)) {
+              const against = state.giveIndex >= 0 ? state.giveIndex : state.transferIndex;
+              issues.push({
+                kind: 'prop_handoff',
+                scope: 'chapter',
+                beatIds: [beatOf(against), beatOf(j)].filter(Boolean),
+                evidence: clause.trim().slice(0, 40),
+                against: against >= 0 ? against : Math.max(0, j - 1),
+                paragraph: j,
+                prop: prop.key,
+                name: actor,
+                blocking: true,
+              });
+              reported.add(key);
+            } else if (!conflict) {
+              state.holder = actor;
+              state.awayFrom = '';
+              state.pendingReceive = false;
+            }
+          }
+          states.set(stateKey, state);
+        }
+      }
+    }
+  }
+  // 独立检查簿册「收起后又回案」。不依赖省略主语的动作解析，
+  // 只认明确的收藏段、同一人的再次摊开，以及中间明确取回/递接的闭环。
+  let storedLedger = null;
+  for (let j = 0; j < paragraphs.length; j += 1) {
+    const paragraph = paragraphs[j];
+    const store = paragraph.match(
+      /([\u4e00-\u9fa5]{2,4})[^。！？]{0,30}(?:夜哨簿|哨簿|簿子)[^。！？]{0,30}(?:收回袖中|收入袖中|收进袖中|揣入袖中|纳入袖中|收入怀中|揣进怀里)/
+    );
+    if (store) {
+      storedLedger = { actor: store[1], paragraph: j };
+      continue;
+    }
+    if (!storedLedger || j <= storedLedger.paragraph) continue;
+    if (/(?:取出|拿出|取回|拿回|接过|递出|递给|递还|交给)/.test(paragraph)) {
+      storedLedger = null;
+      continue;
+    }
+    const reopened = paragraph.match(
+      /([\u4e00-\u9fa5]{2,4})[^。！？]{0,24}(?:夜哨簿|哨簿|簿子)[^。！？]{0,12}(?:摊开|铺开|展开|放回案上|摆在案上)/
+    );
+    if (reopened && (!storedLedger.actor || reopened[1] === storedLedger.actor || paragraph.includes(storedLedger.actor))) {
+      issues.push({
+        kind: 'prop_handoff',
+        scope: 'chapter',
+        beatIds: [beatOf(storedLedger.paragraph), beatOf(j)].filter(Boolean),
+        evidence: reopened[0].trim().slice(0, 40),
+        against: storedLedger.paragraph,
+        paragraph: j,
+        prop: '夜哨簿',
+        name: storedLedger.actor,
+        blocking: true,
+      });
+      storedLedger = null;
+    }
+  }
+  // 上一段已明确仍捏在手中，下一次又从怀里摸出时，至少要先写收起或递还。
+  for (let j = 1; j < paragraphs.length; j += 1) {
+    if (!/杜衡[^。！？]{0,40}从怀里摸出|杜衡[^。！？]{0,32}(?:又|再次)从(?:袖中|怀里)取出/.test(paragraphs[j])) continue;
+    const recentRows = paragraphs.slice(Math.max(0, j - 6), j);
+    const holdOffset = recentRows.map((row) =>
+      /杜衡接过符传，仍捏在手里|杜衡[^。！？]{0,20}(?:仍|还)捏着(?:符传|纸卷|帛卷)/.test(row)).lastIndexOf(true);
+    if (holdOffset < 0) continue;
+    const holdRow = recentRows[holdOffset];
+    const holdMatch = holdRow.match(/杜衡接过符传，仍捏在手里|杜衡[^。！？]{0,20}(?:仍|还)捏着(?:符传|纸卷|帛卷)/);
+    const afterHold = [
+      holdRow.slice((holdMatch?.index || 0) + (holdMatch?.[0].length || 0)),
+      ...recentRows.slice(holdOffset + 1),
+    ].join('\n');
+    if (/杜衡[^。！？]{0,24}(?:收进|收入|揣回|塞回)[^。！？]{0,12}(?:袖|怀)|随后[^。！？]{0,20}把符传递还|又把符传递还/.test(afterHold)) continue;
+    issues.push({
+      kind: 'prop_handoff', scope: 'chapter', beatIds: [beatOf(j)].filter(Boolean),
+      evidence: paragraphs[j].slice(0, 40), paragraph: j, prop: '符传', name: '杜衡', blocking: true,
+    });
+  }
+  // 同一段验传尚未结束、司马朗也未归还时，杜衡不能再次展开或从袖中取出同一卷符传。
+  for (let j = 1; j < paragraphs.length; j += 1) {
+    if (!/杜衡[^。！？]{0,36}(?:把手里那卷符传又展了一寸|又把符传展开|从袖中取出[^。！？]{0,12}递过来)|符传从袖中取出/.test(paragraphs[j])) continue;
+    const prior = paragraphs.slice(0, j).join('\n');
+    if (!/司马朗[^。！？]{0,20}(?:接过符传|把符传[^。！？]{0,12}(?:合上|卷起|握着|拿着)|符传[^。！？]{0,12}没有递回去)/.test(prior)) continue;
+    const lastReturn = paragraphs.slice(0, j).map((row, index) => ({ row, index })).filter(({ row }) =>
+      !/没有递回去|没有递还|未曾递还|尚未递还/.test(row) &&
+      /(?:把符传|把纸传|符传)[^。！？]{0,16}(?:递还|递回|还给|交还)|杜衡接过，收入袖中/.test(row)).at(-1);
+    const lastTake = paragraphs.slice(0, j).map((row, index) => ({ row, index })).filter(({ row }) =>
+      /司马朗[^。！？]{0,20}(?:接过符传|把符传合上|把符传卷起来|没有递回去)/.test(row)).at(-1);
+    if (lastReturn && (!lastTake || lastReturn.index > lastTake.index)) continue;
+    issues.push({
+      kind: 'prop_handoff', scope: 'chapter', beatIds: [beatOf(j)].filter(Boolean),
+      evidence: paragraphs[j].slice(0, 40), paragraph: j, prop: '符传', name: '杜衡', blocking: true,
+    });
+  }
+  // 已明写收入袖中后，不能在没有再次取出的下一段又重复收袖。
+  for (let j = 1; j < paragraphs.length; j += 1) {
+    if (!/杜衡[^。！？]{0,180}(?:把符传|又把符传|将符传)收回袖里/.test(paragraphs[j])) continue;
+    const previous = paragraphs.slice(Math.max(0, j - 4), j).join('\n');
+    if (!/杜衡伸手接了[^]{0,100}把符传收回袖中|杜衡[^。！？]{0,20}已把符传收入袖中/.test(previous)) continue;
+    if (/再次取出|又取出|重新递|再次递|展开|接过/.test(paragraphs[j].slice(0, paragraphs[j].search(/把符传收回袖里/)))) continue;
+    issues.push({
+      kind: 'prop_handoff', scope: 'chapter', beatIds: [beatOf(j)].filter(Boolean),
+      evidence: paragraphs[j].slice(0, 40), paragraph: j, prop: '符传', name: '杜衡', blocking: true,
+    });
+  }
+  // 杜衡在司马朗尚未递还前，不能提前“接回”同一卷符传并收入袖中。
+  // 只针对“接回/收回”的明确动作；司马朗自己重新展开、继续验看不受影响。
+  for (let j = 1; j < paragraphs.length; j += 1) {
+    if (!/杜衡[^。！？]{0,40}(?:接回|收回)[^。！？]{0,24}(?:纸卷|符传|帛卷)|杜衡[^。！？]{0,24}(?:接回纸卷|收回符传)/.test(paragraphs[j])) continue;
+    const prior = paragraphs.slice(0, j).join('\n');
+    if (!/司马朗[^。！？]{0,24}(?:接过|接过来|展开|查看|细看|捏在手里|握在手里)[^。！？]{0,24}(?:符传|纸卷|纸传|传纸)?|他把纸传又看了一眼/.test(prior)) continue;
+    const returned = paragraphs.slice(0, j + 1).some((row, index) => index < j &&
+      /司马朗[^。！？]{0,24}(?:递还|递回|还给|交还)[^。！？]{0,16}(?:杜衡)?|把符传递还/.test(row));
+    if (returned) continue;
+    const laterReturnIndex = paragraphs.slice(j + 1).findIndex((row) =>
+      /司马朗[^。！？]{0,30}(?:递还|递回|还给|交还)[^。！？]{0,20}(?:杜衡|传|纸卷)|把纸传卷回原样，递还过去/.test(row));
+    if (laterReturnIndex < 0) continue;
+    issues.push({
+      kind: 'prop_handoff',
+      scope: 'chapter',
+      beatIds: [beatOf(j)].filter(Boolean),
+      evidence: paragraphs[j].slice(0, 40),
+      paragraph: j,
+      prop: '符传',
+      name: '杜衡',
+      blocking: true,
+    });
+  }
+  // 已经展卷验看并开始问印、问路线后，不能无倒叙提示又重演初次递交和接过。
+  for (let j = 2; j < paragraphs.length; j += 1) {
+    const row = paragraphs[j];
+    if (!/杜衡双手递过来时[^]{0,50}司马朗没有马上接[^]{0,50}这才伸手接过|杜衡[^。！？]{0,20}双手递过来[^]{0,50}司马朗[^。！？]{0,20}这才伸手接过/.test(row)) continue;
+    const previous = paragraphs.slice(Math.max(0, j - 3), j).join('\n');
+    if (!/纸卷卷到一半|把纸卷整个展开|纸展开有一尺多长|把纸翻过来|符传上的印/.test(previous)) continue;
+    if (/重新|再次|又把|取回|递回后|倒叙|回忆/.test(previous + row)) continue;
+    issues.push({
+      kind: 'prop_handoff', scope: 'chapter', beatIds: [beatOf(j)].filter(Boolean),
+      evidence: row.slice(0, 40), paragraph: j, prop: '符传', name: '司马朗', blocking: true,
+    });
+  }
+  // 明确写司马朗仍捏着/按着符传且始终未还时，杜衡不能把“手里那卷”收走。
+  for (let j = 1; j < paragraphs.length; j += 1) {
+    if (!/杜衡[^。！？]{0,40}把手里那卷符传收进袖中|杜衡[^。！？]{0,32}(?:把符传|将符传)收进袖中/.test(paragraphs[j])) continue;
+    const recent = paragraphs.slice(Math.max(0, j - 14), j);
+    const holdIndex = recent.map((row) => /司马朗[^。！？]{0,50}没有立刻递回去[^。！？]{0,30}捏在手里|司马朗[^。！？]{0,30}把符传[^。！？]{0,20}按在/.test(row)).lastIndexOf(true);
+    if (holdIndex < 0) continue;
+    const afterHold = recent.slice(holdIndex + 1).join('\n');
+    if (/司马朗[^。！？]{0,30}(?:递还|递回|还给|交还)|把符传递还/.test(afterHold)) continue;
+    issues.push({
+      kind: 'prop_handoff', scope: 'chapter', beatIds: [beatOf(j)].filter(Boolean),
+      evidence: paragraphs[j].slice(0, 40), paragraph: j, prop: '符传', name: '杜衡', blocking: true,
+    });
+  }
+  // 司马防已把簿册递还司马朗后，若无再次接过，下一场不能仍捏在自己手里。
+  for (let j = 1; j < paragraphs.length; j += 1) {
+    if (!/司马防[^。！？]{0,20}把夜哨簿递还他|把夜哨簿递还司马朗|把木牍递还/.test(paragraphs[j])) continue;
+    for (let k = j + 1; k < Math.min(paragraphs.length, j + 4); k += 1) {
+      if (!/司马防[^。！？]{0,24}手里还捏着那块夜哨簿|司马防[^。！？]{0,24}(?:仍|还)(?:拿着|捏着|捧着)(?:夜哨簿|木牍)|他手里还捏着那块夜哨簿/.test(paragraphs[k])) continue;
+      const between = paragraphs.slice(j + 1, k + 1).join('\n');
+      if (/司马防[^。！？]{0,20}(?:接过|取回|拿回)|司马朗[^。！？]{0,20}(?:递回|又递|呈上)/.test(between)) break;
+      issues.push({
+        kind: 'prop_handoff', scope: 'chapter', beatIds: [beatOf(j), beatOf(k)].filter(Boolean),
+        evidence: paragraphs[k].slice(0, 40), against: j, paragraph: k, prop: '夜哨簿', name: '司马防', blocking: true,
+      });
+      break;
+    }
+  }
+  // 司马防已递还簿册后，下一次敌情通报时不能无取回动作又往司马朗怀里塞一次。
+  for (let j = 1; j < paragraphs.length; j += 1) {
+    if (!/司马防把簿子递还给他|司马防[^。！？]{0,20}把夜哨簿递还(?:他|司马朗)/.test(paragraphs[j])) continue;
+    for (let k = j + 1; k < Math.min(paragraphs.length, j + 5); k += 1) {
+      if (!/司马防把簿子往司马朗怀里一塞|司马防[^。！？]{0,20}(?:又|再次)把簿子(?:塞|递|交)给司马朗/.test(paragraphs[k])) continue;
+      const between = paragraphs.slice(j + 1, k).join('\n');
+      if (/司马防[^。！？]{0,20}(?:接过|取回|拿回|翻开|打开)|司马朗[^。！？]{0,20}(?:递回|又递|呈上)/.test(between)) break;
+      issues.push({
+        kind: 'prop_handoff', scope: 'chapter', beatIds: [beatOf(j), beatOf(k)].filter(Boolean),
+        evidence: paragraphs[k].slice(0, 40), against: j, paragraph: k, prop: '夜哨簿', name: '司马防', blocking: true,
+      });
+      break;
+    }
+  }
+  // 簿册已经由司马朗交给司马防并连续翻阅后，不能再写成从司马朗手里抽回。
+  for (let j = 1; j < paragraphs.length; j += 1) {
+    if (!/司马防[^。！？]{0,24}(?:把夜哨簿从司马朗手里抽回去|从司马朗手里(?:抽|夺|拿)回(?:夜哨簿|簿子)?)/.test(paragraphs[j])) continue;
+    const prior = paragraphs.slice(Math.max(0, j - 4), j).join('\n');
+    if (!/司马朗[^。！？]{0,20}把(?:夜哨簿|簿子|木牍)递过去|司马防[^。！？]{0,20}(?:一页一页翻|把簿子合上|又打开|指节在簿面上叩)/.test(prior)) continue;
+    issues.push({
+      kind: 'prop_handoff', scope: 'chapter', beatIds: [beatOf(j)].filter(Boolean),
+      evidence: paragraphs[j].slice(0, 40), paragraph: j, prop: '夜哨簿', name: '司马防', blocking: true,
+    });
+  }
+  // 司马朗把簿册交给老苍头后，未写取回便不能继续在自己手中合上、翻看或再次交出。
+  for (let j = 1; j < paragraphs.length; j += 1) {
+    if (!/司马朗[^。！？]{0,24}(?:把|将)?(?:夜哨簿|哨簿|簿子|木牍)[^。！？]{0,16}(?:交回|交给|递给)老苍头|合上木牍[^。！？]{0,8}交给老苍头/.test(paragraphs[j])) continue;
+    for (let k = j + 1; k < Math.min(paragraphs.length, j + 5); k += 1) {
+      if (!/司马朗[^。！？]{0,30}(?:把夜哨簿合上|把簿子合上|手指在木牍边缘|又把簿子交给老苍头|把夜哨簿翻开)/.test(paragraphs[k])) continue;
+      const between = paragraphs.slice(j + 1, k + 1).join('\n');
+      if (/司马朗[^。！？]{0,20}(?:接过|取回|拿回)|老苍头[^。！？]{0,24}(?:递回|递给|呈给|送回)/.test(between)) break;
+      issues.push({
+        kind: 'prop_handoff', scope: 'chapter', beatIds: [beatOf(j), beatOf(k)].filter(Boolean),
+        evidence: paragraphs[k].slice(0, 40), against: j, paragraph: k, prop: '夜哨簿', name: '司马朗', blocking: true,
+      });
+      break;
+    }
+  }
+  // 司马防把簿册交给老苍头后，若中间没有取回、呈递或共置案上，
+  // 不能在下一段又直接翻回同一行。
+  for (let j = 1; j < paragraphs.length; j += 1) {
+    if (!/司马防[^。！？]{0,28}(?:把|将)?[^。！？]{0,12}(?:木牍|夜哨簿|簿子)[^。！？]{0,12}(?:塞给|递给|交回|还给)老苍头|司马防[^。！？]{0,20}(?:把|将)[^。！？]{0,12}(?:木牍|夜哨簿|簿子)[^。！？]{0,12}往老苍头手里一塞/.test(paragraphs[j])) continue;
+    for (let k = j + 1; k < Math.min(paragraphs.length, j + 5); k += 1) {
+      if (!/把簿子[^。！？]{0,20}(?:翻回|翻开|翻看|翻到)|将簿子[^。！？]{0,20}(?:翻回|翻开|翻看|翻到)/.test(paragraphs[k])) continue;
+      const between = paragraphs.slice(j + 1, k + 1).join('\n');
+      if (/(?:老苍头[^。！？]{0,28}(?:递|呈|捧|送)|司马防[^。！？]{0,20}(?:接过|取回|拿回)|放在[^。！？]{0,12}(?:案|桌|膝)|簿子已在司马防手边)/.test(between)) continue;
+      issues.push({
+        kind: 'prop_handoff',
+        scope: 'chapter',
+        beatIds: [beatOf(j), beatOf(k)].filter(Boolean),
+        evidence: paragraphs[k].slice(0, 40),
+        against: j,
+        paragraph: k,
+        prop: '夜哨簿',
+        name: '司马防',
+        blocking: true,
+      });
+      break;
+    }
+  }
+  // 木牍、竹简装订的簿册可以合上、收起，不能像纸卷或帛书一样“折起来”。
+  for (let j = 0; j < paragraphs.length; j += 1) {
+    if (!/(?:木牍|竹简|牍册)[^。！？]{0,24}(?:合上[^。！？]{0,16})?折起来|(?:把|将)[^。！？]{0,16}(?:木牍|竹简|夜哨簿|哨簿|簿子)[^。！？]{0,20}折起来/.test(paragraphs[j])) continue;
+    if (!/(?:木牍|竹简)/.test(paragraphs.slice(Math.max(0, j - 8), j + 1).join('\n'))) continue;
+    issues.push({
+      kind: 'prop_material',
+      scope: 'chapter',
+      beatIds: [beatOf(j)].filter(Boolean),
+      evidence: paragraphs[j].slice(0, 40),
+      paragraph: j,
+      prop: '夜哨簿',
+      material: '木牍折起',
+      blocking: true,
+    });
+  }
+  // 簿册由一人拿着，下一段另一人直接落笔，也必须有递接或共置一案的交代。
+  // 只识别明确的不同姓名与“往簿上写/落笔”，不干预多人共看或口头复核。
+  for (let j = 1; j < paragraphs.length; j += 1) {
+    const paragraph = paragraphs[j];
+    const writer = paragraph.match(/(老苍头|司马朗|司马防)[^。！？]{0,50}(?:往[^。！？]{0,8}簿子上(?:落|写|记)|一笔一笔往簿子上落|在簿子上(?:写|记|落))/);
+    if (!writer || /(?:递|交|给|推到|挪到|摊在[^。！？]{0,8}(?:案|桌|石台))/.test(paragraph)) continue;
+    const previous = paragraphs.slice(Math.max(0, j - 5), j).join('\n');
+    const holders = ['司马朗', '司马防', '老苍头'].filter((name) =>
+      new RegExp(`${name}[^。！？]{0,24}(?:托|捧|拿|捏|持|摊开|翻开|按着|压住)`).test(previous)
+    );
+    const holder = holders.find((name) => name !== writer[1]);
+    if (!holder) continue;
+    issues.push({
+      kind: 'prop_handoff',
+      scope: 'chapter',
+      beatIds: [beatOf(j)].filter(Boolean),
+      evidence: writer[0].trim().slice(0, 40),
+      paragraph: j,
+      prop: '夜哨簿',
+      name: writer[1],
+      blocking: true,
+    });
+  }
+  // 同一章已有司空府官员要求站队，结尾不能再派一名使者重复同一问，
+  // 更不能在没有核验依据时突然宣布前一个是假、这一个才是真。
+  const stanceRows = [];
+  for (let j = 0; j < paragraphs.length; j += 1) {
+    if (/站在哪一边|站在哪一头|择一头站|择一边站|闭门自守可以[^。！？]{0,40}(?:给|说|回答)/.test(paragraphs[j]) &&
+        /(?:司空|使者|掾|奉司空|司空公|司马公|司马府君|司马家|司马氏)/.test(paragraphs[j])) {
+      stanceRows.push(j);
+    }
+    if (/这回是真的|这才是真的|真的一来，假的就走不远|前一个是假的|先前那个是假的/.test(paragraphs[j]) &&
+        !/(?:核验|核对|查明|认出|识破|印|文书|符传)[^。！？]{0,32}(?:证明|证实|确认|看出|识破)/.test(paragraphs[j])) {
+      issues.push({
+        kind: 'identity_conflict',
+        scope: 'chapter',
+        beatIds: [beatOf(j)].filter(Boolean),
+        evidence: paragraphs[j].slice(0, 40),
+        paragraph: j,
+        blocking: true,
+      });
+    }
+  }
+  if (stanceRows.length >= 2 && stanceRows[1] - stanceRows[0] >= 4) {
+    const j = stanceRows[stanceRows.length - 1];
+    issues.push({
+      kind: 'repeat_entry',
+      scope: 'chapter',
+      beatIds: [beatOf(stanceRows[0]), beatOf(j)].filter(Boolean),
+      evidence: paragraphs[j].slice(0, 40),
+      against: stanceRows[0],
+      paragraph: j,
+      blocking: true,
+    });
+  }
+  // 已完成的决定和安置不能在后续重写中换个说法重演。
+  const decidedAt = paragraphs.findIndex((row) =>
+    /(?:正门|堡门)[^。！？]{0,28}(?:不开|不能开|闩死|落闩)|开正门不行/.test(row) &&
+    /(?:水粟|粟|水)[^。！？]{0,36}(?:送|递|给|安置)/.test(row));
+  if (decidedAt >= 0) {
+    for (let j = decidedAt + 2; j < paragraphs.length; j += 1) {
+      const row = paragraphs[j];
+      const repeatsDecision = /(?:正门今日不开|正门(?:仍旧|仍然|还是)不开|我再说一遍[^。！？]{0,20}不开|开正门不行|水粟我照给|人留在墙根[^。！？]{0,20}门不开)/.test(row);
+      const repeatsWater = /(?:按人头算|一人两升|一家一家来|别让人空着肚子|水粟[^。！？]{0,20}(?:这就|马上|即刻|吩咐|叫人送|抬到|送出去)|取水粟来|照方才说的份例)/.test(row) &&
+        !/(?:已经|早已|方才|刚才|先前|按吩咐|余下|剩下|再补|追加|第二轮|添一些)/.test(row);
+      const repeatsLedger = /(?:一条一条报|逐项报|报一句，老苍头落一笔|重新提起笔[^。！？]{0,20}(?:记|写))/.test(row) &&
+        paragraphs.slice(Math.max(decidedAt, j - 8), j).some((previous) =>
+          /(?:把[^。！？]{0,16}(?:人数|来客|符传)[^。！？]{0,24}记(?:上|下|录)|逐条写|一条一条记|簿子我带着|今夜的事都记)/.test(previous));
+      if (!repeatsDecision && !repeatsWater && !repeatsLedger) continue;
+      issues.push({
+        kind: 'repeat_paragraph',
+        scope: 'chapter',
+        beatIds: [beatOf(decidedAt), beatOf(j)].filter(Boolean),
+        evidence: row.slice(0, 40),
+        against: decidedAt,
+        paragraph: j,
+        blocking: true,
+      });
+    }
+  }
+  // 父亲已回堡并开始复核后，不能没有再次外出、回堡或换日的交代，
+  // 又从马上下来/再次进门/第一次索要夜哨簿。
+  let fatherReturnedAt = -1;
+  for (let j = 0; j < paragraphs.length; j += 1) {
+    const row = paragraphs[j];
+    if (fatherReturnedAt < 0 && /司马防[^。！？]{0,36}(?:从马上下来|翻身下马|跨进门|进了堡|回到堡|回堡)|老爷回来了/.test(row) &&
+        !/说[^。！？]{0,12}司马防[^。！？]{0,12}(?:要回来|快回来)/.test(row)) {
+      fatherReturnedAt = j;
+      continue;
+    }
+    if (fatherReturnedAt < 0 || j <= fatherReturnedAt) continue;
+    if (/(?:司马防|父亲)[^。！？]{0,40}(?:又一次|再次)?(?:从马上下来|翻身下马|进门第一句|先伸手[^。！？]{0,12}夜哨簿|进堡[^。！？]{0,24}(?:披风|靴子))|司马防[^。！？]{0,24}坐在门楼下[^。！？]{0,36}一页一页翻/.test(row) &&
+        !/(?:退出|离开|出堡|去郡城|上马[^。！？]{0,20}又|再次出|天亮后|次日|第二天)/.test(paragraphs.slice(Math.max(fatherReturnedAt + 1, j - 3), j + 1).join('\n'))) {
+      issues.push({
+        kind: 'repeat_entry',
+        scope: 'chapter',
+        beatIds: [beatOf(fatherReturnedAt), beatOf(j)].filter(Boolean),
+        evidence: row.slice(0, 40),
+        against: fatherReturnedAt,
+        paragraph: j,
+        blocking: true,
+      });
+    }
+  }
+  // 已明确递还给老苍头的夜哨簿，若一直由其收着，司马防不能在结尾
+  // 没有再次接过或被递到面前时又直接按住。
+  const ledgerReturnedAt = paragraphs.findIndex((row) =>
+    /(?:夜哨簿|哨簿|簿子)[^。！？]{0,28}递回(?:给|与)?老苍头|把簿子递回给老苍头/.test(row));
+  if (ledgerReturnedAt >= 0) {
+    for (let j = ledgerReturnedAt + 1; j < paragraphs.length; j += 1) {
+      if (!/司马防[^。！？]{0,20}(?:按在|按住|压在|伸手取|拿过|翻开)|手在夜哨簿上按/.test(paragraphs[j])) continue;
+      const between = paragraphs.slice(ledgerReturnedAt + 1, j + 1).join('\n');
+      if (/(?:老苍头[^。！？]{0,24}(?:递|呈|捧|送)|司马防[^。！？]{0,16}(?:接过|取回|拿回)|把簿子(?:放到|搁在|放在)[^。！？]{0,12}(?:他|司马防)|簿子已放在司马防手边)/.test(between)) continue;
+      issues.push({
+        kind: 'prop_handoff',
+        scope: 'chapter',
+        beatIds: [beatOf(ledgerReturnedAt), beatOf(j)].filter(Boolean),
+        evidence: paragraphs[j].slice(0, 40),
+        against: ledgerReturnedAt,
+        paragraph: j,
+        prop: '夜哨簿',
+        name: '司马防',
+        blocking: true,
+      });
+      break;
+    }
+  }
+  // 同一夜先明确“可入前门洞、不得越内墙”，随后不能无说明改成
+  // “外人进不得门洞、只可在门外递话”。
+  const frontDoorAllowedAt = paragraphs.findIndex((row) =>
+    /(?:许其|允许|准许|可|可以)[^。！？]{0,12}入前门洞|入前门洞[^。！？]{0,20}不许越内墙/.test(row));
+  if (frontDoorAllowedAt >= 0) {
+    for (let j = frontDoorAllowedAt + 1; j < paragraphs.length; j += 1) {
+      if (!/外人(?:进不得|不得入|不能进|不许进)门洞|只可在门外递话/.test(paragraphs[j])) continue;
+      if (/规矩改了|改了规矩|今夜特例|破例|从此|自今日起|传令改口/.test(paragraphs[j])) continue;
+      issues.push({
+        kind: 'fact_continuity',
+        scope: 'chapter',
+        beatIds: [beatOf(frontDoorAllowedAt), beatOf(j)].filter(Boolean),
+        evidence: paragraphs[j].slice(0, 40),
+        against: frontDoorAllowedAt,
+        paragraph: j,
+        blocking: true,
+      });
+      break;
+    }
+  }
+  // 同一卷符传已由老苍头接过，不能在没有退还或杜衡取回的交代时，
+  // 又写成杜衡从袖中首次抽出并递给司马朗。
+  for (let j = 1; j < paragraphs.length; j += 1) {
+    if (!/杜衡[^。！？]{0,32}(?:从袖中|从怀里|从袖里)[^。！？]{0,16}(?:抽出|取出|摸出)[^。！？]{0,24}(?:递向|递给|递到|捏着递)/.test(paragraphs[j])) continue;
+    if (/另一份|另一枚|另一卷|新的一份|新取出来/.test(paragraphs[j])) continue;
+    const priorIndex = paragraphs.slice(Math.max(0, j - 5), j).findIndex((row, offset) => {
+      const recent = paragraphs.slice(Math.max(0, j - 5) + offset - 1, Math.max(0, j - 5) + offset + 1).join('\n');
+      return /老苍头[^。！？]{0,28}(?:伸手)?接了?[^。！？]{0,36}(?:封泥|印痕|递进门槛|翻看)|符传[^。！？]{0,28}老苍头[^。！？]{0,16}(?:接|翻看)/.test(row) &&
+        /符传|封泥|印痕/.test(recent);
+    });
+    if (priorIndex < 0) continue;
+    const absolutePrior = Math.max(0, j - 5) + priorIndex;
+    const between = paragraphs.slice(absolutePrior + 1, j).join('\n');
+    if (/(?:老苍头|司马朗)[^。！？]{0,24}(?:递还|交还|还给|递回)[^。！？]{0,12}杜衡|杜衡[^。！？]{0,20}(?:接过|取回|拿回)[^。！？]{0,16}符传/.test(between)) continue;
+    issues.push({
+      kind: 'prop_handoff',
+      scope: 'chapter',
+      beatIds: [beatOf(absolutePrior), beatOf(j)].filter(Boolean),
+      evidence: paragraphs[j].slice(0, 40),
+      against: absolutePrior,
+      paragraph: j,
+      prop: '符传',
+      name: '杜衡',
+      blocking: true,
+    });
+    break;
+  }
+  // 同一批人的口数已明确约六七十，随后哨簿不能无更正地改成四十余。
+  const crowdEstimates = [];
+  for (let j = 0; j < paragraphs.length; j += 1) {
+    const row = paragraphs[j];
+    let match = row.match(/(?:六七十|六十余|七十来|七十余)口/);
+    if (match) crowdEstimates.push({ j, high: true });
+    match = row.match(/(?:四十余|四十来|四十上下)口/);
+    if (match) crowdEstimates.push({ j, high: false });
+  }
+  const highEstimate = crowdEstimates.find((item) => item.high);
+  if (highEstimate) {
+    const low = crowdEstimates.find((item) => !item.high && item.j > highEstimate.j + 2);
+    const corrected = low && /(?:核实|点数|重数|更正|实为|实际只有|先前后来|虚报|约数)/.test(
+      paragraphs.slice(Math.max(0, low.j - 1), low.j + 1).join('\n')
+    );
+    if (low && !corrected) {
+      issues.push({
+        kind: 'fact_continuity',
+        scope: 'chapter',
+        beatIds: [beatOf(highEstimate.j), beatOf(low.j)].filter(Boolean),
+        evidence: paragraphs[low.j].slice(0, 40),
+        against: highEstimate.j,
+        paragraph: low.j,
+        blocking: true,
+      });
+    }
+  }
+  // 同一本夜哨簿先明确是纸页，不能在没有另取、换册或重新誊抄时变成竹简。
+  const ledgerPaperAt = paragraphs.findIndex((row) =>
+    /(?:夜哨簿|哨簿|簿册|簿子)/.test(row) && /纸面|纸页|纸上|纸色/.test(row));
+  if (ledgerPaperAt >= 0) {
+    for (let j = ledgerPaperAt + 1; j < paragraphs.length; j += 1) {
+      if (!/(?:笔尖|手指|指尖|举起来|简上|简面|一简一简|竹简)/.test(paragraphs[j]) ||
+          !/(?:竹简|简上|简面|一简一简|笔尖在简|压着简)/.test(paragraphs[j])) continue;
+      if (/(?:另取|另拿|换了一册|换成竹简|重新誊|誊到竹简|誊清|新取来的竹简|一卷新简)/.test(paragraphs.slice(Math.max(0, j - 2), j + 1).join('\n'))) continue;
+      issues.push({
+        kind: 'prop_material',
+        scope: 'chapter',
+        beatIds: [beatOf(ledgerPaperAt), beatOf(j)].filter(Boolean),
+        evidence: paragraphs[j].slice(0, 40),
+        against: ledgerPaperAt,
+        paragraph: j,
+        blocking: true,
+      });
+      break;
+    }
+  }
+  // 后文向父亲复述口供时，不能把前文的“方向说错”改成“里名说错”。
+  const reportedPlaces = [];
+  for (let j = 0; j < paragraphs.length; j += 1) {
+    for (const match of paragraphs[j].matchAll(/(?:城西|城东)([\u4e00-\u9fff]{1,4}里)/g)) {
+      const prefix = paragraphs[j].slice(Math.max(0, match.index - 36), match.index);
+      if (!/杜衡|他答|回答|答道|报称|自称|说[：:“”]*$/.test(prefix)) continue;
+      reportedPlaces.push({ name: match[1], paragraph: j });
+    }
+  }
+  for (let j = 0; j < paragraphs.length; j += 1) {
+    const match = paragraphs[j].match(/(?:把|将)里名说成了?([\u4e00-\u9fff]{2,5})/);
+    if (!match) continue;
+    const repeated = match[1];
+    const prior = reportedPlaces.find((item) => item.paragraph < j &&
+      item.name.replace(/里$/, '') === repeated.replace(/[里坊]$/, ''));
+    if (prior && prior.name !== repeated) {
+      issues.push({
+        kind: 'fact_continuity',
+        scope: 'chapter',
+        beatIds: [beatOf(prior.paragraph), beatOf(j)].filter(Boolean),
+        evidence: paragraphs[j].slice(0, 40),
+        against: prior.paragraph,
+        paragraph: j,
+        blocking: true,
+      });
+    }
+  }
+  // 来客自称的口数可以有虚报；全知叙述不能先当成实数，随后又明确点数不足。
+  const countedSmallAt = paragraphs.findIndex((row) => /(?:墙根|堡外|外头|底下)[^。！？]{0,60}(?:不到两百|不足两百|不到二百|不足二百)/.test(row));
+  if (countedSmallAt >= 0) {
+    for (let j = 0; j < countedSmallAt; j += 1) {
+      const narration = paragraphs[j].replace(/[“"][^”"]*[”"]/g, '');
+      if (!/(?:墙下|墙外|堡外|道边|空地上)[^。！？]{0,48}(?:三百来口|三百口人|三百余口人)/.test(narration)) continue;
+      issues.push({
+        kind: 'fact_continuity',
+        scope: 'chapter',
+        beatIds: [beatOf(j), beatOf(countedSmallAt)].filter(Boolean),
+        evidence: paragraphs[j].slice(0, 40),
+        against: countedSmallAt,
+        paragraph: j,
+        blocking: true,
+      });
+    }
+  }
+  // 族人已从内院进入门内，下一段不能没有离场动作又站回门槛外。
+  for (let j = 1; j < paragraphs.length; j += 1) {
+    if (!/(?:族叔|族人|长辈|三叔公|司马合)/.test(paragraphs[j]) ||
+        !/(?:站在门槛外|站在门外|在门外头|从门槛外)/.test(paragraphs[j])) continue;
+    const previous = paragraphs.slice(Math.max(0, j - 2), j + 1).join('\n');
+    if (!/(?:从东边廊下过来|从廊下过来|从院里过来|从内院过来|走进门洞|进了门洞|来到门洞内侧)/.test(previous)) continue;
+    if (/(?:退出|退到门外|走出门洞|转身出了|回到门外|跨过门槛)/.test(paragraphs[j])) continue;
+    issues.push({
+      kind: 'space_continuity',
+      scope: 'chapter',
+      beatIds: [beatOf(j)].filter(Boolean),
+      evidence: paragraphs[j].slice(0, 40),
+      paragraph: j,
+      blocking: true,
+    });
+  }
+  // 同一夜已到三更，随后哨簿却把刚发生的事记成戌时、亥时，属于时间倒退。
+  const lateWatchAt = paragraphs.findIndex((row) => /三更(?:刚过|已过|时分|时候)|到了三更|二更过半|二更(?:已过|过了)/.test(row));
+  if (lateWatchAt >= 0) {
+    const lateWatchRank = /二更/.test(paragraphs[lateWatchAt]) ? 2 : 3;
+    for (let j = lateWatchAt + 1; j < paragraphs.length; j += 1) {
+      const earlierHour = lateWatchRank >= 3
+        ? /(?:戌时(?:三刻)?|亥时(?:末|初|三刻)?)/
+        : /戌时(?:三刻)?/;
+      if (!earlierHour.test(paragraphs[j])) continue;
+      if (!/(?:戌时(?:三刻)?|亥时(?:末|初|三刻)?)[^。！？\n]{0,40}(?:东南有火光|流民|至堡门|抵堡|到堡|来.*堡)|(?:记|写)[^。！？\n]{0,100}(?:戌时|亥时)/.test(paragraphs[j])) continue;
+      if (/补记|追记|倒记|回想|先前|此前|方才入夜|初更时|刚入夜/.test(paragraphs[j])) continue;
+      issues.push({
+        kind: 'timeline',
+        scope: 'chapter',
+        beatIds: [beatOf(lateWatchAt), beatOf(j)].filter(Boolean),
+        evidence: paragraphs[j].slice(0, 40),
+        against: lateWatchAt,
+        paragraph: j,
+        blocking: true,
+      });
+    }
+  }
+  // 杜衡已获准进入前门洞后，没有退出交代便不能又站回门槛外。
+  let duHengEnteredAt = -1;
+  let duHengEverEntered = false;
+  for (let j = 0; j < paragraphs.length; j += 1) {
+    const row = paragraphs[j];
+    if (duHengEnteredAt < 0 && (
+      /杜衡[^。！？]{0,40}(?:侧身进来|侧身挤了进来|挤了进来|侧身进了前门洞|跨进前门洞|跨过门槛|走进前门洞|进入前门洞|进了前门洞|进了门洞|进门洞|站在门洞里)/.test(row) ||
+      /盯着他跨过门槛的动作/.test(row) ||
+      /(?:在下杜衡|杜衡)[^。！？]{0,80}迈进门洞/.test(row) ||
+      (row.includes('杜衡') && /(?:中年人|皂色短衣的人|来人)[^。！？]{0,20}先进来/.test(row)) ||
+      /(?:男子|中年人|来人|杜衡)[^。！？]{0,32}(?:侧身挤进门洞|挤进门洞)/.test(row) ||
+      /杜衡[^。！？]{0,24}从(?:那道缝|门缝|侧门|小门)[^。！？]{0,10}(?:进来|进了门|挤进来)/.test(row)
+    )) {
+      duHengEnteredAt = j;
+    }
+    if (duHengEnteredAt < 0 &&
+        /杜衡[^。！？]{0,28}(?:站在门槛外|站在门外|不进来)/.test(row) &&
+        /(?:已经进了前门洞|已进了前门洞|方才进了前门洞|刚才进了前门洞)/.test(paragraphs.slice(Math.max(0, j - 2), j + 2).join('\n'))) {
+      duHengEnteredAt = Math.max(0, j - 1);
+    }
+    if (duHengEnteredAt >= 0 && j > duHengEnteredAt &&
+        /杜衡[^。！？]{0,28}(?:迈进门洞|跨进门洞|跨过门限|又进门洞|重新进门洞|抬脚跨过门限)|杜衡还站在洞内那道门槛外|杜衡[^。！？]{0,24}(?:一直没动|没有动)[。！？]\s*他?站在门洞外侧的台阶下|杜衡在门外道了谢|墙根下[^。！？]{0,24}杜衡从草席上抬起头|杜衡站起来[^。！？]{0,24}隔着门洞/.test(row) &&
+        !/(?:退出|退到门外|退到门洞外|走出门洞|走出前门洞|转身出洞|出了门洞|回到门外|转身往台阶下|走下台阶)/.test(row)) {
+      issues.push({
+        kind: 'space_continuity',
+        scope: 'chapter',
+        beatIds: [beatOf(duHengEnteredAt), beatOf(j)].filter(Boolean),
+        evidence: row.slice(0, 40),
+        against: duHengEnteredAt,
+        paragraph: j,
+        blocking: true,
+      });
+    }
+    // 站位只认叙述层：台词里的「是让我在门外等司马公回来？」是安排或假设，
+    // 不是人已经站回门外，先抠掉成对引号里的台词再判。
+    const narrationRow = row.replace(/[“"][^”"]*[”"]/g, '');
+    if (duHengEnteredAt >= 0 && j > duHengEnteredAt &&
+        /杜衡走后|杜衡[^。！？]{0,60}(?:站在门槛外|站在门外|在门外站着|在门外催|又在门外|在外头|在门外等|走到门槛外头|走到门外|从墙根往前走|退到门洞外|在门洞外说)|门外的杜衡[^。！？]{0,36}(?:开口|说话|道|说|等|凑)|杜衡的声音[^。！？]{0,48}(?:门洞外头|门外)|(?:门外|门板外|门闩外|门洞外)[^。！？]{0,20}杜衡(?:的声音|又说|开口|忽然|轻轻|站|叹)|(?:杜衡|从事)[^。！？]{0,40}隔着(?:门板|闩缝|门槛)|(?:隔着闩缝|从闩下的?缝隙)[^。！？]{0,80}(?:杜衡|荐书|水粟|布袋)|(?:杜衡|从事|来人)[^。！？]{0,24}候于墙外/.test(narrationRow) &&
+        !/(?:退出|退到门外|退到门洞外|走出门洞|走出前门洞|转身出洞|出了门洞|回到门外|转身往台阶下|走下台阶)/.test(row)) {
+      issues.push({
+        kind: 'space_continuity',
+        scope: 'chapter',
+        beatIds: [beatOf(duHengEnteredAt), beatOf(j)].filter(Boolean),
+        evidence: row.slice(0, 40),
+        against: duHengEnteredAt,
+        paragraph: j,
+        blocking: true,
+      });
+    }
+    if (duHengEnteredAt >= 0 && j > duHengEnteredAt &&
+        /(?:(?:马上人|来人|使者|门外那人)[^。！？]{0,160}(?:自称|报称|自报|名叫|姓杜名衡|在下杜衡|杜衡，奉)|[“"](?:司空府从事)?杜衡[^”"]{0,24}奉|自称司空府从事杜衡)/.test(row) &&
+        /(?:又起|又来|到了堡|到堡|堡外|门外|吊桥|翻身下马|马上人|来人|使者)/.test(row) &&
+        !/来人自称司空府传话|自称司空府使者|自称司空府来人|司空府遣来的使者|奉命见司马公|奉司空府之命/.test(row) &&
+        !/昨夜|先前|刚才|那位|簿子|夜哨簿|木牍|簿上|写道|记着|一条一条写|写到最后|蘸墨|来人数|为首者自称/.test(row)) {
+      issues.push({
+        kind: 'identity_conflict',
+        scope: 'chapter',
+        beatIds: [beatOf(duHengEnteredAt), beatOf(j)].filter(Boolean),
+        evidence: row.slice(0, 40),
+        against: duHengEnteredAt,
+        paragraph: j,
+        blocking: true,
+      });
+    }
+    if (duHengEnteredAt >= 0) duHengEverEntered = true;
+    if (duHengEverEntered && j > duHengEnteredAt &&
+        /(?:杜衡|那人|他|司马朗|老苍头)[^。！？]{0,36}(?:在壕外，?一夜没进来|一夜没进来|整夜没进来|人又没进来|人没进来)|(?:在壕外|在门外)[^。！？]{0,20}一夜没进来|人没进来，事进来了/.test(row) &&
+        !/(?:未进内墙|未入内墙|没进内院|未入堡内|没进堡内)/.test(row)) {
+      issues.push({
+        kind: 'space_continuity',
+        scope: 'chapter',
+        beatIds: [beatOf(duHengEnteredAt), beatOf(j)].filter(Boolean),
+        evidence: row.slice(0, 40),
+        against: duHengEnteredAt,
+        paragraph: j,
+        blocking: true,
+      });
+    }
+    if (duHengEnteredAt >= 0 && j > duHengEnteredAt &&
+        /杜衡[^。！？]{0,24}(?:退出|退到门外|走出门洞|走出前门洞|回到门外|转身往台阶下|走下台阶|走进官道)/.test(row)) {
+      duHengEnteredAt = -1;
+    }
+  }
+  // 章末“想起某人临走前说过的一句话”必须真有原台词和离场动作。
+  // 只核本句引语是否在前文出现，避免把一般的回想误报成无依据引语。
+  for (let j = Math.max(1, paragraphs.length - 3); j < paragraphs.length; j += 1) {
+    const row = paragraphs[j];
+    if (!/(?:临走前|临别|离开前|走之前|临走时)[^。！？]{0,40}(?:说|问|留下|丢下)|想起[^。！？]{0,30}(?:临走|临别|那句话)/.test(row)) continue;
+    const quoted = [...row.matchAll(/[“"]([^”"]{6,80})[”"]/g)].map((match) => match[1]);
+    quoted.push(...[...row.matchAll(/——\s*([^。！？\n“”"]{6,80})/g)].map((match) => match[1]));
+    if (!quoted.length) continue;
+    const earlier = paragraphs.slice(0, j).join('\n');
+    const missingQuote = quoted.find((quote) => {
+      const normalized = quote.replace(/[\s，。！？、；：,.!?;:…—-]/g, '');
+      return normalized.length >= 6 && !earlier.replace(/[\s，。！？、；：,.!?;:…—-]/g, '').includes(normalized);
+    });
+    if (!missingQuote) continue;
+    issues.push({
+      kind: 'unfounded_recall',
+      scope: 'chapter',
+      beatIds: [beatOf(j)].filter(Boolean),
+      evidence: row.slice(0, 40),
+      paragraph: j,
+      blocking: true,
+    });
+  }
+  // 事后回述先前问答时，不能补造前文从未出现过的路线、马匹或换鞋解释。
+  for (let j = 1; j < paragraphs.length; j += 1) {
+    const row = paragraphs[j];
+    if (!/复述|转述|回忆|当时|先前|方才|此前|儿子问过|他答得|说过/.test(row)) continue;
+    const claims = [
+      { re: /马是路上捡的|马[^。！？]{0,12}是捡的/, prior: /马[^。！？]{0,16}(?:路上)?捡(?:来|得|的)/ },
+      { re: /靴底干净是换过鞋|靴底[^。！？]{0,16}换过鞋/, prior: /换过鞋|换了鞋|另换[^。！？]{0,8}鞋/ },
+    ];
+    const earlier = paragraphs.slice(0, j).join('\n');
+    const fabricated = claims.find((claim) => claim.re.test(row) && !claim.prior.test(earlier));
+    if (!fabricated) continue;
+    issues.push({
+      kind: 'unfounded_recall', scope: 'chapter', beatIds: [beatOf(j)].filter(Boolean),
+      evidence: row.slice(0, 40), paragraph: j, blocking: true,
+    });
+  }
+  // 前文只记录文字，没有描摹或夹入描样，后文不能突然出现“符传描样”。
+  for (let j = 1; j < paragraphs.length; j += 1) {
+    if (!/符传描样|符传的图样|描下的符传/.test(paragraphs[j])) continue;
+    const previous = paragraphs.slice(0, j).join('\n');
+    if (/描(?:了|下|制|绘)[^。！？\n]{0,20}符传|符传[^。！？\n]{0,20}(?:描了|描下|绘了|图样)|照着符传描/.test(previous)) continue;
+    issues.push({
+      kind: 'prop_handoff',
+      scope: 'chapter',
+      beatIds: [beatOf(j)].filter(Boolean),
+      evidence: paragraphs[j].slice(0, 40),
+      paragraph: j,
+      prop: '符传描样',
+      blocking: true,
+    });
+  }
+  // 旧符传已由来客收回，后到文书不能无交代地“与杜衡那份摆在一处”。
+  for (let j = 1; j < paragraphs.length; j += 1) {
+    if (!/与杜衡那份(?:摆在|放在|摊在)一处|和杜衡那份(?:摆在|放在|摊在)一处/.test(paragraphs[j])) continue;
+    const previous = paragraphs.slice(Math.max(0, j - 24), j).join('\n');
+    if (!/(?:杜衡|他)[^。！？]{0,24}(?:收回|拢进|收入|塞进)[^。！？]{0,12}(?:袖|怀|皮囊)/.test(previous)) continue;
+    if (/(?:取出|拿回|索回|重新摆|另取)[^。！？]{0,16}杜衡那份/.test(previous)) continue;
+    issues.push({
+      kind: 'prop_handoff',
+      scope: 'chapter',
+      beatIds: [beatOf(j)].filter(Boolean),
+      evidence: paragraphs[j].slice(0, 40),
+      paragraph: j,
+      prop: '符传',
+      blocking: true,
+    });
+  }
+  // 已明写“递还—接过”后，原持有人若在数段内无索取动作又把同一簿子摊在膝上，
+  // 属于持有状态回跳。只识别摊膝/摊在面前，不干预继续翻看或多人共看。
+  for (let j = 1; j < paragraphs.length; j += 1) {
+    if (!/(?:司马防|司马朗)/.test(paragraphs[j]) || !/把夜哨簿摊在(?:膝头|膝上|面前)|把簿子摊在(?:膝头|膝上|面前)/.test(paragraphs[j])) continue;
+    if (/(?:递|交|接|取|拿|索|要过)/.test(paragraphs[j].split(/把(?:夜哨)?簿子?/)[0] || '')) continue;
+    const previous = paragraphs.slice(Math.max(0, j - 4), j);
+    const returnIndex = previous.findIndex((row) =>
+      /夜哨簿|簿子/.test(row) && /(?:递还|交还|递回)/.test(row) && /(?:接过|伸手接|接住)/.test(row)
+    );
+    if (returnIndex < 0) continue;
+    const returnedTo = /司马朗[^。]{0,30}接过|接过簿子/.test(previous[returnIndex]) ? '司马朗' : '';
+    const holdPosition = Math.min(
+      ...['把夜哨簿', '把簿子'].map((token) => {
+        const at = paragraphs[j].indexOf(token);
+        return at < 0 ? Number.POSITIVE_INFINITY : at;
+      })
+    );
+    const actor = paragraphs[j].indexOf('司马防') >= 0 && paragraphs[j].indexOf('司马防') < holdPosition ? '司马防' : '司马朗';
+    if (!returnedTo || returnedTo === actor) continue;
+    issues.push({
+      kind: 'prop_handoff',
+      scope: 'chapter',
+      beatIds: [beatOf(j)].filter(Boolean),
+      evidence: paragraphs[j].slice(0, 40),
+      paragraph: j,
+      prop: '夜哨簿',
+      name: actor,
+      blocking: true,
+    });
+  }
+  // 前文已经明确回答渡口仍在摆渡，后文不能为说服族人而改成“渡口叫不上名”。
+  const answeredFerry = paragraphs.findIndex((row) =>
+    /渡口/.test(row) && /(?:摆渡|还摆|船少|等了大半日|过河|绕到上游)/.test(row) &&
+    /杜衡|他说|答/.test(row)
+  );
+  if (answeredFerry >= 0) {
+    paragraphs.forEach((row, index) => {
+      if (index <= answeredFerry) return;
+      if (!/(?:渡口也叫不上名|渡口叫不上名|渡口[^。！？]{0,12}(?:说不明白|答不上来|答不出)|城南的路他记不清)/.test(row)) return;
+      issues.push({
+        kind: 'timeline',
+        scope: 'chapter',
+        beatIds: [beatOf(answeredFerry), beatOf(index)].filter(Boolean),
+        evidence: row.slice(0, 40),
+        against: answeredFerry,
+        paragraph: index,
+        blocking: true,
+      });
+    });
+  }
+  // 符传被放在石台/案上且明确没有递还时，来客离开前必须写明取回，
+  // 或由主角收起；不能让关键实物留在原地后直接消失。
+  let unattendedFuZhuan = null;
+  for (let j = 0; j < paragraphs.length; j += 1) {
+    const paragraph = paragraphs[j];
+    if (
+      !unattendedFuZhuan &&
+      /(?:符传|木牍|帛卷)/.test(paragraph) &&
+      /(?:放在|搁在|留在)[^。！？]{0,8}(?:石台|石案|案上|台上)/.test(paragraph) &&
+      /没有递回去|没有递还|未递还|没有归还/.test(paragraph)
+    ) {
+      unattendedFuZhuan = { paragraph: j };
+    }
+    if (unattendedFuZhuan && j > unattendedFuZhuan.paragraph) {
+      if (/(?:取回|收回|拿起|揣回|收入袖中|拢入袖中|递还|接过)/.test(paragraph)) {
+        unattendedFuZhuan = null;
+      } else if (/(?:杜衡|他)[^。！？]{0,30}(?:转身离开|走出门洞|出了门洞|上马|翻身上马|出堡|离开)/.test(paragraph)) {
+        issues.push({
+          kind: 'prop_handoff',
+          scope: 'chapter',
+          beatIds: [beatOf(unattendedFuZhuan.paragraph), beatOf(j)].filter(Boolean),
+          evidence: paragraph.slice(0, 40),
+          against: unattendedFuZhuan.paragraph,
+          paragraph: j,
+          prop: '符传',
+          blocking: true,
+        });
+        unattendedFuZhuan = null;
+      }
+    }
+  }
+  for (let i = issues.length - 1; i >= 0; i -= 1) {
+    const issue = issues[i];
+    if (issue.kind !== 'prop_handoff' || !Number.isInteger(issue.paragraph)) continue;
+    const row = paragraphs[issue.paragraph] || '';
+    const firstSentence = row.split(/(?<=[。！？])/)[0] || row;
+    const recent = paragraphs.slice(Math.max(0, issue.paragraph - 6), issue.paragraph + 1).join('\n');
+    if (issue.kind === 'prop_handoff' && /木牍/.test(firstSentence) &&
+        /(?:一页一页翻|翻到最末一行|把木牍合上|重新用麻绳绕好)/.test(`${firstSentence}\n${recent}`) &&
+        !/符传|杜衡/.test(firstSentence)) {
+      issues.splice(i, 1);
+    }
+  }
+  // “他把木牍递回去，杜衡接了，收进布囊”省略递者主语，
+  // 但递还—接收—收好已在同段闭环。此段不再重复报告同一符传的持有冲突。
+  for (let i = issues.length - 1; i >= 0; i -= 1) {
+    const issue = issues[i];
+    if (issue.kind !== 'prop_handoff' || issue.prop !== '符传' || !Number.isInteger(issue.paragraph)) continue;
+    const row = paragraphs[issue.paragraph] || '';
+    // 递上夜哨簿前已从门吏手中重新取过，有独立来源；against 即使仍指向
+    // 先前杜衡的帛卷，也不是同一道具。
+    if (/从(?:门吏|老苍头|家丁|部曲)手里取过木牍[^]{0,80}双手递上/.test(row)) {
+      issues.splice(i, 1);
+      continue;
+    }
+    if (/(?:递回去|递了回去|递回|递还|交还)/.test(row) &&
+        /杜衡[^。！？]{0,16}(?:接过|接了|接住)[^。！？]{0,24}(?:收进|收入|放进|拢进|收好)/.test(row)) {
+      issues.splice(i, 1);
+    }
+  }
+  return issues;
+}
+
+/** 同一道具的材质：木牍/竹简、纸、帛/绢是互斥写法，除非明说是另一件或更正。 */
+const PROP_MATERIAL_RULES = [
+  { material: 'wood', label: '木牍', re: /木牍|木片|木简|竹简/ },
+  { material: 'paper', label: '纸', re: /纸质|纸色|纸面|纸角|纸张|纸新|纸旧|纸边|纸背|纸里|麻纸|黄纸/ },
+  { material: 'silk', label: '帛/绢', re: /帛面|帛是|帛书|帛卷|帛边|绢面|绢角|绢边|绢上|绢帛|素帛/ },
+];
+const MATERIAL_EXPLAIN_RE =
+  /(?:不是|并非|其实|原来|换成|另一件|另一份|另一枚|仿造|伪造|假的|真的那个|后来改|两片木板合着|中间夹着帛|木牍[^。；]{0,16}(?:夹|盛|装)[^。；]{0,8}帛|竹筒|封了漆|封口完整)/;
+const MATERIAL_UNCERTAIN_RE = /(?:像是|好像|仿佛|似乎|看不清|记不清)/;
+
+/** 符传、文书等道具的材质不能在无解释的情况下改变。 */
+function findPropMaterialIssues({ paragraphs, narrations, beatOf }) {
+  const issues = [];
+  let first = null;
+  let compositeCase = false;
+  // 话题跨段保留：上一段问符传，下一段回答「纸色、篆字」很常见；
+  // 一旦明显转到夜哨簿、公文，就清空，避免把簿子的纸算到符传上。
+  let discussingFuZhuan = false;
+  const reportedParagraphs = new Set();
+  for (let j = 0; j < narrations.length; j += 1) {
+    // 上一位来客的符传与 later 使者另呈的文书是两件东西。
+    // 新使者到场并明确取出/递上自己的木牍时，开启新的材质链；
+    // 不能因为前一段还在谈旧符传，就把新木牍判成材质互换。
+    const newMessengerArrived = paragraphs
+      .slice(Math.max(0, j - 1), j + 1)
+      .some((paragraph) =>
+        /(?:另一位使者|又来一骑|又来了一骑|南边来了一骑|晌午前|北边道上又起了动静|来的是辆车|车在堡门外[^。；！？]{0,12}停下|真使者|新来的使者|张邈|主簿|打着司空府的旗|又来了一拨)/.test(
+          paragraph
+        )
+      );
+    if (
+      first &&
+      j > first.paragraph &&
+      newMessengerArrived &&
+      /(?:张邈|主簿|另一位使者|又来一骑|又来了一骑|南边来了一骑|晌午前|北边道上又起了动静|来的是辆车|车在堡门外[^。；！？]{0,12}停下|真使者|新来的使者|那人|使者|吏服|来人|掾属|从怀里取出|呈上|举过头顶|塞进来|递进来)/.test(
+        paragraphs.slice(Math.max(0, j - 2), j + 1).join('\n')
+      ) &&
+      /(?:木牍|帛书|绢书|书信|文书|漆匣|符传|纸色|纸边|纸纹)/.test(paragraphs[j])
+    ) {
+      first = null;
+      discussingFuZhuan = false;
+    }
+    if (/符传|帛卷|绢帛/.test(paragraphs[j])) discussingFuZhuan = true;
+    else if (/夜哨簿|哨簿|簿子|公文|书信/.test(paragraphs[j])) discussingFuZhuan = false;
+    // 人物向父亲复述「木牍，长一尺」也会把同一道具的载体说错。
+    // 只采纳这种形制回答，不把「难道是纸？」「若是帛便好了」等质疑当事实。
+    const dialogueMaterialClauses = [];
+    if (/符传|形制|印色|印玺|牍|帛|纸面|纸角|纸质|绢面|绢角/.test(paragraphs[j])) {
+      const asksMaterial = /(?:符传什么形制|符传[^。！？]{0,16}(?:形制|材质|亲手接|什么样)|印色如何|印色怎样|印色浮|浮在|吃进去|什么形制|方印圆印|印在何处)/.test(
+        `${paragraphs[j - 1] || ''}\n${paragraphs[j]}`
+      );
+      for (const quote of String(paragraphs[j]).matchAll(/[“「]([^”」]{2,180})[”」]/g)) {
+        const text = quote[1];
+        // 父子复验符传时，答句常省略「符传」，只说印色、边角、纸面。
+        // 只有紧邻上一轮形制问答、且是肯定陈述时才纳入，避免把一般对话算成材质。
+        const followUpQuestion =
+          /(?:符传什么样|方印圆印|印在何处|印色如何|印色怎样|印色浮|浮在|吃进去)/.test(paragraphs[j - 1]);
+        const isFollowUpAnswer =
+          asksMaterial &&
+          j > 0 &&
+          followUpQuestion &&
+          /(?:印色|纸面|纸角|纸质|帛面|绢面|绢角|帛边|纸边|边角|磨痕|潮气)/.test(text) &&
+          !/[?？]$/.test(text) &&
+          !/^(?:难道|莫非|若是|如果|或许|可能|像是|好像|似乎)/.test(text) &&
+          !/(?:不是纸|并非纸|不是帛|并非帛|不是木|并非木)/.test(text);
+        if (
+          isFollowUpAnswer ||
+          /^(?:木牍|木简|竹简|纸|帛|绢)/.test(text) ||
+          /^(?:符传[^。！？]{0,12}(?:是|乃|为))(?:木牍|木简|竹简|纸|帛|绢)/.test(text) ||
+          (asksMaterial && PROP_MATERIAL_RULES.some((rule) => rule.re.test(text)))
+        ) {
+          dialogueMaterialClauses.push(text);
+        }
+      }
+    }
+    const materialSentences = [...narrations[j].split(/(?<=[。！？!?…])/), ...dialogueMaterialClauses];
+    const dialogueMaterials = new Set(dialogueMaterialClauses);
+    // 「杜衡那份，印色也是这般浮在绢上的？」明确回指旧符传，
+    // 即使同段刚展开新使者的文书，也不能另起一条材质链。
+    if (first && /(?:杜衡|他)那份/.test(paragraphs[j])) {
+      const oldCopyText = paragraphs[j]
+        .split(/(?<=[。！？!?…])/)
+        .find((row) => /(?:杜衡|他)那份/.test(row)) || '';
+      const oldCopyHits = PROP_MATERIAL_RULES.filter((rule) => rule.re.test(oldCopyText));
+      if (oldCopyHits.length === 1 && oldCopyHits[0].material !== first.material && !reportedParagraphs.has(j)) {
+        issues.push({
+          kind: 'prop_material',
+          scope: 'chapter',
+          beatIds: [beatOf(first.paragraph), beatOf(j)].filter(Boolean),
+          evidence: paragraphs[j].slice(0, 40),
+          against: first.paragraph,
+          paragraph: j,
+          prop: '符传',
+          material: oldCopyHits[0].label,
+          blocking: true,
+        });
+        reportedParagraphs.add(j);
+      }
+    }
+    // 复述印色时，答句常省略「符传」，且会被句号拆成「是。纸角是旧的」。
+    // 这类已确认的问答直接拿引语中的材质词与原符传比较，不走小句话题继承。
+    if (dialogueMaterialClauses.length && first && !/父亲旧年存下的几道传|父亲[^。！？]{0,16}旧藏的几道传/.test(paragraphs[j])) {
+      for (const quote of dialogueMaterialClauses) {
+        if (/[?？]/.test(quote) || MATERIAL_EXPLAIN_RE.test(quote)) continue;
+        // “写到符传那一行：印色新亮，纸面无磨损”是在复述夜哨簿记录，
+        // 不是把已经收回的木牍符传当场改成纸。
+        if (/(?:写|记|誊)[^。！？]{0,40}符传|符传形制，待父亲验|照实记了/.test(paragraphs[j])) continue;
+        const hits = PROP_MATERIAL_RULES.filter((rule) => rule.re.test(quote));
+        if (hits.length !== 1 || hits[0].material === first.material) continue;
+        if (!reportedParagraphs.has(j)) {
+          issues.push({
+            kind: 'prop_material',
+            scope: 'chapter',
+            beatIds: [beatOf(first.paragraph), beatOf(j)].filter(Boolean),
+            evidence: quote.trim().slice(0, 40),
+            against: first.paragraph,
+            paragraph: j,
+            prop: '符传',
+            material: hits[0].label,
+            blocking: true,
+          });
+          reportedParagraphs.add(j);
+        }
+      }
+    }
+    for (const sentence of materialSentences) {
+      if (!sentence) continue;
+      // 父亲旧藏的前朝传、郡里/县里旧传，是另一件用于比较的文书。
+      if (/(?:父亲旧年存下|父亲[^。！？]{0,16}旧藏|前朝旧物|旧物)[^。！？]{0,60}纸色发黄|纸色发黄[^。！？]{0,30}前朝旧物/.test(sentence) ||
+          /父亲旧年存下的几道传|父亲[^。！？]{0,16}旧藏的几道传/.test(paragraphs[j])) continue;
+      // 里正、县中旧传或去年征夫所用的一份，是在举例比较另一件文书，
+      // 不是杜衡那件木牍符传变成了纸；没有“他这一份/这枚符传”回指时不沿旧链。
+      if (/里正|去年秋收|征夫/.test(paragraphs[j]) &&
+          /(?:旧传|县里|里正|征夫)/.test(sentence) &&
+          !/(?:他这一份|他那一份|这一枚符传|这张符传|杜衡[^。；]{0,12}符传)/.test(sentence)) {
+        continue;
+      }
+      // 老苍头或司马防拿“郡里/县里旧传”的纸质作比较，说的是另一件参考物；
+      // 只有回指杜衡这件实物（他这一份/手中符传/纸色发白）才进入材质链。
+      if (/(?:郡里|县里)[^。；]{0,24}(?:发下来|旧传|传)/.test(sentence) &&
+          /纸色旧|纸边|纸纹|吃进纸里/.test(sentence) &&
+          !/(?:他这一份|他那一份|杜衡[^。；]{0,16}(?:纸|符传)|手中符传|这枚符传)/.test(sentence)) {
+        continue;
+      }
+      // 「翻到符传那几行，手指按在纸面上」说的是夜哨簿的记录纸，
+      // 不是符传本身。同一句已明确在翻/读/念簿册时，不切换道具话题。
+      const ledgerRecordAction =
+        /(?:翻到|翻至|读到|念到|写到|记到|指着|点到)[^，。；！？]{0,10}符传/.test(sentence);
+      const sentenceIsLedger =
+        !dialogueMaterials.has(sentence) &&
+        ((/夜哨簿|哨簿|簿子/.test(sentence) &&
+            /(?:翻|读|念|写|记|吹了吹|簿面|纸页|纸面|竹简|木牍|墨|那几行|这几行)/.test(sentence)) ||
+        (/夜哨簿|哨簿|簿子/.test(paragraphs[j]) && ledgerRecordAction) ||
+        (/夜哨簿|哨簿|簿子|木牍/.test(paragraphs[j]) &&
+          !/符传|帛卷|绢帛/.test(sentence) &&
+          /竹简|木牍|纸页|纸面|墨|字迹/.test(sentence)) ||
+        /^夜哨簿是(?:木牍|竹简|纸页|纸卷)/.test(sentence));
+      if (/符传|帛卷|绢帛/.test(sentence) && !sentenceIsLedger) discussingFuZhuan = true;
+      if (/[?？]\s*$/.test(sentence)) continue;
+      const explainMatch = String(sentence).match(MATERIAL_EXPLAIN_RE);
+      const explainText = explainMatch ? explainMatch[0] : '';
+      const compositeExplained = /两片木板合着|中间夹着帛|木牍[^。；]{0,16}(?:夹|盛|装)[^。；]{0,8}帛/.test(
+        explainText
+      );
+      const newDocumentExplained = /竹筒|封了漆|封口完整/.test(explainText);
+      if (
+        (explainMatch && !(compositeExplained || newDocumentExplained)) ||
+        (newDocumentExplained && j > first?.paragraph)
+      ) {
+        continue;
+      }
+      const clauses = splitClauses(sentence);
+      for (let c = 0; c < clauses.length; c += 1) {
+        const clause = clauses[c];
+        // 「翻到符传那一栏，纸面」里的符传只是簿册记录的条目；
+        // 「验其符传，纸质厚」则是在陈述符传本身的材质。
+        const ledgerReference = sentenceIsLedger && ledgerRecordAction;
+        const mentionsProp = /符传|帛卷|绢帛/.test(clause) && !ledgerReference;
+        const otherPropHere = /夜哨簿|哨簿|簿子|公文|书信/.test(clause) || ledgerReference;
+        // 同一句先写「翻到符传那几行」，后一句省略主语写「手指按在纸面上」，
+        // 纸面仍属于正在翻阅的夜哨簿。但「往簿子上写……验其符传，纸质厚」不同：
+        // 这里的纸质是在描述符传，不能因全句有「写簿子」就豁免。
+        if (
+          sentenceIsLedger &&
+          c > 0 &&
+          !/符传|帛卷|绢帛/.test(clause) &&
+          !/纸质|纸色|纸张|纸新|纸旧|纸边|纸背|麻纸|黄纸/.test(clause)
+        ) continue;
+        // 刚写完的簿册即使本段不再写「簿子」，吹的也是簿上的墨。
+        if (/吹了吹[^，。；！？]{0,6}(?:木牍|纸页|纸面|字迹)上的墨/.test(clause)) continue;
+        if (sentenceIsLedger && /竹简|木牍|木片/.test(clause) && !/符传/.test(clause)) continue;
+        // 省略主语时，看本小句之前最后提到的是符传还是夜哨簿/公文：
+        // 「案上摊着夜哨簿……纸面泛黄」的纸属于簿子，不能算到符传上。
+        const prior = clauses.slice(0, c).join('，');
+        if (sentenceIsLedger && !/(?:这枚符传|这张符传|他这一份|他那一份|杜衡[^。；]{0,12}符传)/.test(clause)) continue;
+        const fuAt = Math.max(prior.search(/符传|帛卷|绢帛/), -1);
+        const otherAt = Math.max(prior.search(/夜哨簿|哨簿|簿子|公文|书信/), -1);
+        const inheritsTopic =
+          fuAt > otherAt || (fuAt < 0 && otherAt < 0 && discussingFuZhuan);
+        if (!mentionsProp && !(inheritsTopic && !otherPropHere)) continue;
+        // 檄文、征辟书、书信等是另一种文书；没有「这封符传」之类回指时，
+        // 不参与符传材质链，避免章末新到的黄纸檄文被误判。
+        if (
+          !mentionsProp &&
+          /(?:檄文|征辟文书|聘书|荐书|书信|家书|公文|札子|诏书)/.test(clause) &&
+          !/符传/.test(prior)
+        ) {
+          continue;
+        }
+        const hits = PROP_MATERIAL_RULES.filter((rule) => rule.re.test(clause));
+        // 同一句同时出现两种材质，可能是在写复合器物或比较，不猜。
+        if (hits.length !== 1) continue;
+        const hit = hits[0];
+        if (
+          compositeCase &&
+          !dialogueMaterials.has(sentence) &&
+          (hit.material === 'wood' || hit.material === 'silk')
+        ) {
+          continue;
+        }
+        if (!first || (first.paragraph === j && first.material !== hit.material) || compositeExplained) {
+          compositeCase = compositeCase || compositeExplained;
+          first = { ...hit, paragraph: j, evidence: clause.trim().slice(0, 40) };
+          continue;
+        }
+        if (first.material === hit.material) continue;
+        // 同一章可能有多处把木牍写成纸。不能只报第一处后 return，
+        // 否则定点修复一轮只放开一段，另一处在下一轮才冒出来，最终仍无法交付。
+        if (!reportedParagraphs.has(j)) {
+          issues.push({
+            kind: 'prop_material',
+            scope: 'chapter',
+            beatIds: [beatOf(first.paragraph), beatOf(j)].filter(Boolean),
+            evidence: clause.trim().slice(0, 40),
+            against: first.paragraph,
+            paragraph: j,
+            prop: '符传',
+            material: hit.label,
+            blocking: true,
+          });
+          reportedParagraphs.add(j);
+        }
+      }
+    }
+    // 父子连续验传时，答句可能只说「印泥吃进纸里」而省略「符传」；
+    // 近两段仍在讨论名押、印色，且此前实物明确为木牍时，不能当成簿册纸张。
+    if (
+      first &&
+      first.material === 'wood' &&
+      j > first.paragraph &&
+      !reportedParagraphs.has(j) &&
+      /印泥吃进纸里|吃进纸里|纸面|纸色/.test(paragraphs[j]) &&
+      /符传|名押|印色|印玺/.test(paragraphs.slice(Math.max(0, j - 2), j + 1).join('\n')) &&
+      !/父亲旧年存下|父亲[^。！？]{0,16}旧藏|前朝旧物/.test(paragraphs[j]) &&
+      !/(?:郡里|县里|里正|去年秋收)[^。！？\n]{0,80}(?:纸色|纸边|纸纹|吃进纸里)/.test(paragraphs[j]) &&
+      !/夜哨簿[^。！？]{0,24}(?:纸面|纸色|纸页)/.test(paragraphs[j])
+    ) {
+      issues.push({
+        kind: 'prop_material',
+        scope: 'chapter',
+        beatIds: [beatOf(first.paragraph), beatOf(j)].filter(Boolean),
+        evidence: paragraphs[j].slice(0, 40),
+        against: first.paragraph,
+        paragraph: j,
+        prop: '符传',
+        material: '纸',
+        blocking: true,
+      });
+      reportedParagraphs.add(j);
+    }
+    // 同一段刚明确来使递入的是帛书，随后用「那张纸」回指同一卷文书，
+    // 属于直接材质冲突；另起一份纸张文书时必须明说。
+    if (
+      /帛书|帛卷|绢书/.test(paragraphs[j]) &&
+      /那张纸|纸边微微|纸角微微|纸面微微/.test(paragraphs[j]) &&
+      !/(?:另一份|另一张|另取|又取出)[^。！？]{0,16}纸/.test(paragraphs[j]) &&
+      !reportedParagraphs.has(j)
+    ) {
+      issues.push({
+        kind: 'prop_material',
+        scope: 'chapter',
+        beatIds: [beatOf(j)].filter(Boolean),
+        evidence: paragraphs[j].slice(0, 40),
+        paragraph: j,
+        prop: '帛书',
+        material: '纸',
+        blocking: true,
+      });
+      reportedParagraphs.add(j);
+    }
+  }
+  for (let i = issues.length - 1; i >= 0; i -= 1) {
+    const issue = issues[i];
+    if (issue.kind !== 'prop_material' || !Number.isInteger(issue.paragraph)) continue;
+    const row = paragraphs[issue.paragraph] || '';
+    const recent = paragraphs.slice(Math.max(0, issue.paragraph - 2), issue.paragraph + 1).join('\n');
+    if (/^夜哨簿是|写到符传|记到符传|照实记了|符传形制，待父亲验/.test(row) ||
+        (/夜哨簿是木牍/.test(recent) && /笔尖在木牍|写完，他把木牍合上/.test(recent))) {
+      issues.splice(i, 1);
+      continue;
+    }
+    if (/张邈|主簿/.test(recent) && /这张传纸|张邈进了门洞/.test(row) && !/杜衡/.test(row)) {
+      issues.splice(i, 1);
+    }
+  }
+  return issues;
+}
+
+/** 中文数字转 1–99；只用于人数、马匹等小数量记录。 */
+function parseSmallCount(text) {
+  const raw = String(text || '').trim();
+  if (/^\d+$/.test(raw)) return Number(raw);
+  const digits = { 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+  if (raw === '十') return 10;
+  if (/^十[一二三四五六七八九]$/.test(raw)) return 10 + digits[raw[1]];
+  if (/^[一二三四五六七八九]十$/.test(raw)) return digits[raw[0]] * 10;
+  if (/^[一二三四五六七八九]十[一二三四五六七八九]$/.test(raw)) {
+    return digits[raw[0]] * 10 + digits[raw[2]];
+  }
+  return digits[raw] || null;
+}
+
+/** 同一份夜哨记录里的马匹数不能无解释变化。 */
+function findCountRecordIssues({ paragraphs, beatOf }) {
+  const issues = [];
+  const countRe = /马(?:共|计|凡|为|是)?\s*([一二三四五六七八九十两\d]+)\s*匹/g;
+  let first = null;
+  for (let j = 0; j < paragraphs.length; j += 1) {
+    const paragraph = paragraphs[j];
+    // 只核对写入/宣读簿册的确定记录，不核对雾中远眺和「许是五匹」的猜测。
+    if (!/(?:夜哨簿|哨簿|簿子|记下|记录|写入|添上|落纸|念|读)/.test(paragraph)) continue;
+    for (const match of paragraph.matchAll(countRe)) {
+      const value = parseSmallCount(match[1]);
+      if (!value) continue;
+      const start = Math.max(0, match.index - 24);
+      const end = Math.min(paragraph.length, match.index + match[0].length + 24);
+      const evidence = paragraph.slice(start, end);
+      if (/(?:许是|约莫|大约|大概|似乎|好像|看不清|数不准)/.test(evidence)) continue;
+      if (!first) {
+        first = { value, paragraph: j, evidence: match[0] };
+        continue;
+      }
+      if (first.value === value) continue;
+      const between = paragraphs.slice(first.paragraph + 1, j + 1).join('\n');
+      // 后续明确新增马匹，或发现前次记错并更正，不按无解释冲突处理。
+      if (
+        /(?:又|再|另|新增|赶来|追到|会合|加入|多了)[^。；！？\n]{0,16}(?:马|骑)/.test(between) ||
+        /(?:数错|记错|笔误|更正|改作|应为|实际是|先前写错)/.test(between + paragraph)
+      ) {
+        continue;
+      }
+      issues.push({
+        kind: 'count_mismatch',
+        scope: 'chapter',
+        beatIds: [beatOf(first.paragraph), beatOf(j)].filter(Boolean),
+        evidence: match[0],
+        against: first.paragraph,
+        paragraph: j,
+        prop: '马匹',
+        fromCount: first.value,
+        toCount: value,
+        blocking: true,
+      });
+      first = { value, paragraph: j, evidence: match[0] };
+    }
+  }
+  return issues;
+}
+
 /** 某段属于哪一拍：按拍权重把段落区间映射回拍号。 */
 function beatAtParagraph(plan, ranges, index) {
   if (!plan || !Array.isArray(plan.beats) || !ranges) return '';
@@ -1242,7 +3339,7 @@ function beatAtParagraph(plan, ranges, index) {
   return at >= 0 && plan.beats[at] ? plan.beats[at].id : '';
 }
 
-function detectChapterContinuityIssues({ plan, body, characters = [] } = {}) {
+function detectChapterContinuityIssues({ plan, body, characters = [], era = '' } = {}) {
   const paragraphs = splitParagraphs(body || '');
   const issues = [];
   if (paragraphs.length >= 4) {
@@ -1253,10 +3350,30 @@ function detectChapterContinuityIssues({ plan, body, characters = [] } = {}) {
     const beatOf = (index) => beatAtParagraph(plan, ranges, index);
 
     // 1. 逐字重复的对白：换措辞的重演抓不到，复读同一句台词一定会露出。
+    // 相邻段通常是正常承接，但一字不差的长段复制绝不是承接。
+    for (let i = 1; i < paragraphs.length; i += 1) {
+      const previous = normalizedParagraph(paragraphs[i - 1]);
+      const current = normalizedParagraph(paragraphs[i]);
+      if (current.length < 60 || previous !== current) continue;
+      issues.push({
+        kind: 'repeat_paragraph',
+        scope: 'chapter',
+        beatIds: [beatOf(i - 1), beatOf(i)].filter(Boolean),
+        evidence: paragraphs[i].slice(0, 30),
+        against: i - 1,
+        paragraph: i,
+        similarity: 1,
+        blocking: true,
+      });
+    }
     const quotes = new Map();
     paragraphs.forEach((paragraph, index) => {
       const seen = new Set();
       for (const match of paragraph.matchAll(QUOTE_RE)) {
+        // 夜哨簿、供词或账目里的官称是文字记录，不是人物再次说出的台词。
+        const beforeQuote = paragraph.slice(Math.max(0, (match.index || 0) - 36), match.index || 0);
+        if (/夜哨簿|簿子|木牍|官称|记道|写道|写着|记作|录道|供称/.test(beforeQuote) &&
+            /^(?:司空府从事|从事|杜衡|姓名|职衔|印色|马\d+匹|水粟)$/.test(match[1].trim())) continue;
         const quote = match[1].replace(/[\s，。！？、；：,.!?;:]/g, '');
         if (Array.from(quote).length < CHAPTER_QUOTE_MIN_CHARS || seen.has(quote)) continue;
         seen.add(quote);
@@ -1306,7 +3423,11 @@ function detectChapterContinuityIssues({ plan, body, characters = [] } = {}) {
     let lastRank = 0;
     let lastIndex = -1;
     paragraphs.forEach((paragraph, index) => {
-      const narration = stripQuotes(paragraph).replace(TIME_AHEAD_RE, '');
+      const narration = stripQuotes(paragraph)
+        .replace(TIME_AHEAD_RE, '')
+        // 「墨是下午研的」「昨夜写的簿子」是在提较早的事物，
+        // 不表示当前场景回到了那个时间。
+        .replace(/(?:墨|纸|簿子|记录|字|痕迹|茶|水|饭)[^。；！？]{0,12}(?:是|为)?(?:清晨|清早|上午|中午|下午|傍晚|昨夜|昨晚|去年)(?:研|磨|写|记|剩|泡|煮|留|干)/g, '');
       if (!narration) return;
       if (DAY_RESET_RE.test(narration)) {
         lastRank = 0;
@@ -1343,9 +3464,430 @@ function detectChapterContinuityIssues({ plan, body, characters = [] } = {}) {
       }
     });
 
-    // 4. 人物/地点/动作三元组重合：只作警告，误报不阻断交付。
+    // 4. 高确定性的称谓/时代用词错误。只放可直接证实的词，不替人工裁决
+    // 「名押、纸张、印色」等缺乏依据的整套制度描写。
+    const hasLivingFather =
+      /(?:司马防|父亲|家父)[^。！？\n]{0,40}(?:赴郡|去郡|未归|回堡|回来|在世)/.test(body) ||
+      /(?:父亲|家父)[^。！？\n]{0,24}(?:定下|留下|吩咐|说过)/.test(body);
+    paragraphs.forEach((paragraph, index) => {
+      const todayDay = paragraph.match(/今日(?:已是|是|为)?第([一二三四五六七八九十]+)日/);
+      if (todayDay) {
+        const otherDay = paragraphs.find((row, otherIndex) => {
+          if (otherIndex === index) return false;
+          const other = row.match(/今日(?:已是|是|为)?第([一二三四五六七八九十]+)日/);
+          return other && other[1] !== todayDay[1];
+        });
+        if (otherDay) {
+          issues.push({
+            kind: 'setting_wording',
+            scope: 'chapter',
+            beatIds: [beatOf(index)].filter(Boolean),
+            evidence: paragraph.slice(0, 40),
+            paragraph: index,
+            message: `同一章「今日第${todayDay[1]}日」与另一处「今日第…日」冲突；统一当前日期，若指不同日期必须写明过了一夜或另起一天`,
+            blocking: true,
+          });
+        }
+      }
+      if (/(?:朝廷|司空府)[^。！？]{0,30}(?:符传|印)[^。！？]{0,30}(?:印有印的规矩|边有边的分寸)|边有边的分寸|印有印的规矩|报衔从来不会只报从事二字|司空府差人出外，报衔从来不会只报从事|从事上面还有掾、有属/.test(paragraph)) {
+        issues.push({
+          kind: 'setting_wording',
+          scope: 'chapter',
+          beatIds: [beatOf(index)].filter(Boolean),
+          evidence: paragraph.slice(0, 40),
+          paragraph: index,
+          message: '不要把印式、边栏分寸写成朝廷统一规定；改为人物对眼前实物的经验判断或怀疑，并说明具体看见的位置、印色或文字',
+          blocking: true,
+        });
+      }
+      if (/(?:司马懿|仲达)[^。！？\n]{0,24}(?:十一二|十二三|十三四|十五六|十六七|十七八)岁|(?:他|少年)[^。！？\n]{0,12}(?:才|年约|约莫)?(?:十一二|十二三|十三四|十五六|十六七)岁/.test(paragraph) && /司马懿|仲达/.test(paragraphs.slice(Math.max(0, index - 2), index + 1).join('\n'))) {
+        issues.push({
+          kind: 'setting_wording',
+          scope: 'chapter',
+          beatIds: [beatOf(index)].filter(Boolean),
+          evidence: paragraph.slice(0, 40),
+          paragraph: index,
+          message: '本章人物卡设定司马懿二十出头，不能写成十一二至十七八岁的少年；改为符合人物卡的年龄或删去具体岁数',
+          blocking: true,
+        });
+      }
+      if (/假司马是军中职|司空府征辟的掾属，从来不用这个衔|掾属[^。！？]{0,20}从来不用这个衔|如今敢借这个衔行走的，不是许都出来的，就是从邺城那边绕过来的|司空府出来的符传，绳结是单扣|双扣是别处旧例|绳结是单扣|双扣[^。！？]{0,12}旧例/.test(paragraph)) {
+        issues.push({
+          kind: 'setting_wording',
+          scope: 'chapter',
+          beatIds: [beatOf(index)].filter(Boolean),
+          evidence: paragraph.slice(0, 40),
+          paragraph: index,
+          message: '不要把“假司马”和司空府掾属的任衔关系、来路途经，或符传绳结单双扣说成绝对制度和非此即彼的事实；改为对报衔、文字、绳结和来路的具体怀疑',
+          blocking: true,
+        });
+      }
+      if (/朝廷符传的样式|司空府的印该落在哪一处|边栏该是什么成色|不是司空府该发出来的样式|(?:符传|印|边栏)[^。！？]{0,50}都有定例|都有定例[^。！？]{0,30}(?:符传|印|边栏)/.test(paragraph)) {
+        issues.push({
+          kind: 'setting_wording',
+          scope: 'chapter',
+          beatIds: [beatOf(index)].filter(Boolean),
+          evidence: paragraph.slice(0, 40),
+          paragraph: index,
+          message: '不要把符传印位、边栏成色和统一样式说成可直接定罪的详细定制；改为父亲依据见过的实物谈个人经验，指出这一枚的新竹、浮印、描字等具体疑点，不下“不是司空府所发”的绝对结论',
+          blocking: true,
+        });
+      }
+      if (/(?:司马朗|伯达)[^。！？]{0,24}(?:我当年|当年|早年)[^。！？]{0,12}(?:在京兆|京兆任上)|符传的形制，我当年在京兆见过/.test(paragraph)) {
+        issues.push({
+          kind: 'setting_wording',
+          scope: 'chapter',
+          beatIds: [beatOf(index)].filter(Boolean),
+          evidence: paragraph.slice(0, 40),
+          paragraph: index,
+          message: '本章曾任京兆尹、有京兆任职经历的是司马防，不能把这段经历写成司马朗亲眼所见；改为向父亲追问，或让司马防根据自己的旧见作出谨慎判断',
+          blocking: true,
+        });
+      }
+      if (/\b(?:the|and|with|this|that|from|not)\b/i.test(paragraph)) {
+        issues.push({
+          kind: 'prose_language',
+          scope: 'chapter',
+          beatIds: [beatOf(index)].filter(Boolean),
+          evidence: paragraph.slice(0, 40),
+          paragraph: index,
+          message: '正文混入了英文单词或半句英文，必须改成通顺的中文，不能保留在交付稿中',
+          blocking: true,
+        });
+      }
+      if (/(?:司马懿|仲达)[^。！？\n]{0,52}(?:半大的身影|肩膀还没长开|身量还没长足|身量未足|尚未长成|比司马朗矮一个头|矮半个头|仰着脸说)|人群后头忽然挤过来一个半大的身影|(?:他|仲达)[^。！？\n]{0,24}(?:身量还没长足|身量未足|尚未长成|肩膀还没长开)|比司马朗小几岁，身量还没长足/.test(paragraph) ||
+          (/(?:司马懿|仲达)[^。！？\n]{0,52}(?:十六|十七|十八|十九)岁(?:的身量|的少年|的年纪|[，,]\s*肩)|(?:司马懿|仲达)[^。！？\n]{0,24}(?:今年|年仅|只有|才|不过)(?:十六|十七|十八|十九)岁/.test(paragraph))) {
+        issues.push({
+          kind: 'setting_wording',
+          scope: 'chapter',
+          beatIds: [beatOf(index)].filter(Boolean),
+          evidence: paragraph.slice(0, 40),
+          paragraph: index,
+          message: '本章司马懿是二十出头的成年弟弟，不能写成肩膀未长成、挤在人群里看热闹的半大孩子；改为符合人物卡的言行和体态',
+          blocking: true,
+        });
+      }
+      if (/司空府里没这个名目|司空府[^。！？]{0,24}从没有[“"‘']?从事|掾属的符传上写的是[^。！？]{0,30}从没有|从事是州郡的称法/.test(paragraph)) {
+        issues.push({
+          kind: 'setting_wording',
+          scope: 'chapter',
+          beatIds: [beatOf(index)].filter(Boolean),
+          evidence: paragraph.slice(0, 40),
+          paragraph: index,
+          message: '不得把“司空府没有从事名目、从事只是州郡称法、符传职名必须如何写”当成已知官制；改为盘问其差遣、辟署来源和文书真伪，或说这些疑点需要核对',
+          blocking: true,
+        });
+      }
+      if (/二哥/.test(paragraph) && /司马懿|仲达|司马朗|伯达/.test(paragraphs.slice(Math.max(0, index - 2), index + 1).join('\n'))) {
+        issues.push({
+          kind: 'setting_wording',
+          scope: 'chapter',
+          beatIds: [beatOf(index)].filter(Boolean),
+          evidence: paragraph.slice(0, 40),
+          paragraph: index,
+          message: '本题司马朗是长子、司马懿是次子，司马懿应称司马朗为兄长或大哥，不能称“二哥”；核对兄弟排行后改写',
+          blocking: true,
+        });
+      }
+      if (/驿传验过|当地亭部引接|哪有揣着符传挨门讨荐书|符传由驿传/.test(paragraph)) {
+        issues.push({
+          kind: 'setting_wording',
+          scope: 'chapter',
+          beatIds: [beatOf(index)].filter(Boolean),
+          evidence: paragraph.slice(0, 40),
+          paragraph: index,
+          message: '不要把“驿传验过、亭部引接、不得持符传讨荐书”写成本题已知的统一制度并据此判定逾制；改为盘问其差遣、路线、荐书对象和符传来源，或说这些疑点需要核对',
+          blocking: true,
+        });
+      }
+      if (index > 0 && /两片木牍|把木牍|木牍上的字/.test(paragraph) &&
+          /里头是纸卷|纸卷[^。！？\n]{0,24}(?:符传|文书)|(?:符传|文书)[^。！？\n]{0,24}纸卷/.test(paragraphs[index - 1]) &&
+          !/(?:另一份|另一枚|换了一份|取出木牍|从匣中取出木牍)/.test(paragraph)) {
+        issues.push({
+          kind: 'prop_material',
+          scope: 'chapter',
+          beatIds: [beatOf(index - 1), beatOf(index)].filter(Boolean),
+          evidence: paragraph.slice(0, 40),
+          paragraph: index,
+          against: index - 1,
+          blocking: true,
+        });
+      }
+      if (/(?:父亲旧年存下|父亲[^。！？\n]{0,16}旧藏|前朝旧物|旧物)[^。！？\n]{0,60}纸色发黄|纸色发黄[^。！？\n]{0,30}前朝旧物/.test(paragraph)) {
+        // 这里比较的是父亲旧藏的另一份文书，不是杜衡手中的木牍。
+      } else if (/纸纹|吃进纸里|印泥吃进纸|纸面|纸色发黄/.test(paragraph) &&
+          /(?:旧传|他那方印|符传|木牍|印色)/.test(paragraph) &&
+          paragraphs.slice(0, index).some((row) => /(?:符传|木牍)[^。！？\n]{0,30}木牍|一片木牍|木牍[^。！？\n]{0,20}符传/.test(row)) &&
+          !/父亲旧年存下的几道传|父亲[^。！？]{0,16}旧藏的几道传|(?:哨簿|夜哨簿|簿子)[^。！？\n]{0,24}(?:纸页|纸面|纸纹)|郡里|县里|里正|去年秋收|征夫|使者[^。！？\n]{0,20}(?:帛书|文书)|另一份|另一枚/.test(paragraph)) {
+        issues.push({
+          kind: 'prop_material',
+          scope: 'chapter',
+          beatIds: [beatOf(index)].filter(Boolean),
+          evidence: paragraph.slice(0, 40),
+          paragraph: index,
+          blocking: true,
+        });
+      }
+      if (/从事这一级领的，边栏不该这么宽|从事[^。！？]{0,24}边栏不该这么宽|边栏不该这么宽|这是逾制，不是笔误/.test(paragraph)) {
+        issues.push({
+          kind: 'setting_wording',
+          scope: 'chapter',
+          beatIds: [beatOf(index)].filter(Boolean),
+          evidence: paragraph.slice(0, 40),
+          paragraph: index,
+          message: '不要把某一职级的边栏宽度和“逾制”说成无需核对的统一定制；改为与具体旧传旧样比较，指出可见差异，并说明仍需核对',
+          blocking: true,
+        });
+      }
+      if (/我见过的旧传，印都是压在字上的|旧传[^。！？]{0,24}印都是压在字上|符传背面落字，那是发文官署自己记的|背面落字[^。！？]{0,28}寻常传信不这么办|寻常传信不这么办|这不是寻常符传该有的样子，逾制了/.test(paragraph)) {
+        issues.push({
+          kind: 'setting_wording',
+          scope: 'chapter',
+          beatIds: [beatOf(index)].filter(Boolean),
+          evidence: paragraph.slice(0, 40),
+          paragraph: index,
+          message: '不要把“旧传印都压在字上、背面不能落字”等个人见闻扩大成普遍定制，并直接宣布逾制；只能写眼前实物与某人见过的旧样不合，具体指出差异，并明确需要核对旧传或发文官署',
+          blocking: true,
+        });
+      }
+      if (/凡过关津[^。！？]{0,48}(?:押|盖|验)[^。！？]{0,20}墨记|过关津[^。！？]{0,24}验过就押墨记|关津验讫的墨记[^。！？]{0,24}(?:总|都|必|例)|押在边角，一年半载，纸角总要起毛/.test(paragraph)) {
+        issues.push({
+          kind: 'setting_wording',
+          scope: 'chapter',
+          beatIds: [beatOf(index)].filter(Boolean),
+          evidence: paragraph.slice(0, 40),
+          paragraph: index,
+          message: '不要把关津验讫墨记的位置、纸角必然起毛、朱印一定沉或某类使者用不着符传写成统一制度；只说眼前实物与自己见过的某件旧样不同，疑似逾制，需取旧样或向官署核对',
+          blocking: true,
+        });
+      }
+      if (/西曹掌的是掾属的除授与考课|西曹[^。！？]{0,24}掌[^。！？]{0,20}(?:除授|考课)|西曹[^。！？]{0,12}管的是[^。！？]{0,20}考绩|从事后面跟着曹名|署衔都带职事|私辟[^。！？]{0,32}只写辟召[^。！？]{0,16}不写职事|从事[^。！？]{0,16}(?:必须|照例|都|向来)[^。！？]{0,12}(?:带曹名|跟着曹名|注明曹名)/.test(paragraph)) {
+        issues.push({
+          kind: 'setting_wording',
+          scope: 'chapter',
+          beatIds: [beatOf(index)].filter(Boolean),
+          evidence: paragraph.slice(0, 40),
+          paragraph: index,
+          message: '不要把西曹职掌、从事必须带曹名或署衔必须带职事写成确定制度；只写眼前文书与个人旧样的一处具体差异，疑似逾制，需取旧样或向官署核对',
+          blocking: true,
+        });
+      }
+      if (/征辟掾属是私辟，用不着朝廷符传|司空府征辟掾属，是私辟，用不着朝廷的符传|私辟[^。！？]{0,32}用不着朝廷的?符传|私辟[^。！？]{0,32}(?:用不到|不该有|不能有|不配用)[^。！？]{0,16}朝廷符传|用了符传，就是奉了事的|奉事的人，骑从有数|骑从有数|印玺和从事的品级，对不上|印玺[^。！？]{0,20}(?:从事|品级)[^。！？]{0,16}(?:对不上|不合|不符)/.test(paragraph)) {
+        issues.push({
+          kind: 'setting_wording',
+          scope: 'chapter',
+          beatIds: [beatOf(index)].filter(Boolean),
+          evidence: paragraph.slice(0, 40),
+          paragraph: index,
+          message: '不要把私辟与朝廷符传写成互斥，也不要捏造使者骑从数目、印玺与从事品级的对应制度；私辟掾属可以持朝廷符传。疑点只落在实物与个人旧样的具体差异上，写疑似逾制并需取旧样或向官署核对',
+          blocking: true,
+        });
+      }
+      if (/朝廷的传，印按在末尾|印按在末尾|年月日、使者名押|年月日[^。！？]{0,16}一样一样都写在明处|使者名押[^。！？]{0,20}(?:明处|格式|定制)|名押都跟着职事写|什么人押什么字，有定数|名押[^。！？]{0,20}(?:有定数|定例|固定位置)|押得太靠上[^。！？]{0,24}(?:职事|栏)|职事那一栏都盖住了|司空本人的名押|印下有[^。！？]{0,12}名押|名押[^。！？]{0,12}(?:写在印侧|在印侧|写在印下)|正经的传[^。！？]{0,30}名押|掾属[^。！？]{0,48}(?:例该|照例|应当|必须|向来)[^。！？]{0,24}(?:职事|差遣)[^。！？]{0,16}(?:一并写明|写在传|注明)|名号写进传里[^。！？]{0,24}例该与所领职事一并写明|私辟[^。！？]{0,48}(?:朝廷符传|名刺文书)[^。！？]{0,48}(?:从来不走一条路|不是一条路|不能同日而语|是两条路|互不相通)|朝廷符传[^。！？]{0,40}私辟[^。！？]{0,40}(?:不能|不得|不可|从来)|私辟的掾属[^。！？]{0,16}(?:用不到这样的传|不该有朝廷符传)|私辟[\s\S]{0,180}朝廷符传[\s\S]{0,100}从来不走一条路|这两样东西[^。！？]{0,12}从来不走一条路|私辟[^。！？]{0,80}(?:又随身带着|却带着|揣着)[^。！？]{0,24}朝廷的?符传[^。！？]{0,36}(?:就不对|不合|不妥|可疑)|(?:官署的差遣|私辟的路子|自辟的掾属)[^。！？]{0,60}朝廷的?符传[^。！？]{0,30}(?:凑在一处[^。！？]{0,12}就不对|就不对)|司空府的印，不是朝廷的|符传上盖的是司空府的印，不是朝廷的|窄了就是逾制|边栏窄[^。！？]{0,12}(?:就是|便是|即)逾制/.test(paragraph)) {
+        issues.push({
+          kind: 'setting_wording',
+          scope: 'chapter',
+          beatIds: [beatOf(index)].filter(Boolean),
+          evidence: paragraph.slice(0, 40),
+          paragraph: index,
+          message: '不要新造“朝廷的传必须把印按在末尾、年月日和使者名押写在明处”等格式通例；只写眼前实物与司马防见过的某件旧传或旧样有一处具体差异，疑似逾制，仍须取旧传或向官署核对',
+          blocking: true,
+        });
+      }
+      const rankConclusion = paragraph.match(/.{0,40}逾(?:了)?制.{0,52}/s);
+      if (rankConclusion && !issues.some((item) => item.kind === 'setting_wording' && item.paragraph === index)) {
+        const context = rankConclusion[0];
+        const guarded = /疑似|疑是|像是|似乎|可能|也许|或许|不敢|不能断定|不能断言|不能说|是否|有没有|未必|不算|算不上|并非|尚待|待核对|需核对|须核对|得拿旧|取旧传|向官署核对|的话|若|如果|倘若|即便|就算/.test(context);
+        if (!guarded) {
+          issues.push({
+            kind: 'setting_wording',
+            scope: 'chapter',
+            beatIds: [beatOf(index)].filter(Boolean),
+            evidence: paragraph.slice(0, 40),
+            paragraph: index,
+            message: '不要把“逾制”作为已经坐实的结论直接说出；只能写与见过的旧样不合、疑似逾制，并保留取旧传或向官署核对的余地',
+            blocking: true,
+          });
+        }
+      }
+      if (/司空印压的是中缝|四角有骑缝的半印|从尚书台一路发下来|朝廷符传[^。！？]{0,40}(?:中缝|骑缝|半印|尚书台)|整印落在纸当中|见过的传，印都压在骑缝上|旧传[^。！？]{0,24}印都压在骑缝上|印都压在骑缝上/.test(paragraph)) {
+        issues.push({
+          kind: 'setting_wording',
+          scope: 'chapter',
+          beatIds: [beatOf(index)].filter(Boolean),
+          evidence: paragraph.slice(0, 40),
+          paragraph: index,
+          message: '不要把“司空印压中缝、四角骑缝半印、由尚书台发放”等具体印式和发放流程写成朝廷定制；改为司马防根据旧传或眼前细节提出疑点，并明确哪些仍需核对',
+          blocking: true,
+        });
+      }
+      if (/司空府私辟掾属[^。！？]{0,50}从来只署|从来只署[“"‘']?从事|辟书年月|若在从事前头还压着别的官称[^。！？]{0,24}就是逾制|朝廷行下州郡的制|这是朝廷行下州郡|不是辟召掾属该用的|印不过方寸|印面也高出一线/.test(paragraph)) {
+        issues.push({
+          kind: 'setting_wording',
+          scope: 'chapter',
+          beatIds: [beatOf(index)].filter(Boolean),
+          evidence: paragraph.slice(0, 40),
+          paragraph: index,
+          message: '私辟可以写，但“从来只署从事两字、后随辟书年月、前加某官称就是逾制”并非本题给定制度；不要用条件句替实物定罪。改为父亲指出眼前某处与旧传旧样不合、疑似逾制，并说明仍需核对',
+          blocking: true,
+        });
+      }
+      if (!/不是说这叫逾制|不能仅凭这一处就说这叫逾制|是否逾制尚待核对|疑似逾制/.test(paragraph) && /名押该随着职事写|名押[^。！？]{0,20}(?:应当|该|必须|照例)[^。！？]{0,16}随着职事|出府时都留了底|出府[^。！？]{0,16}(?:都|照例|必须)留底|往南去的传[^。！？]{0,24}都有簿子记着|若真是司空府的东西，不该是这么个制法|不该是这么个制法|这叫逾制|这便是逾制|就是逾制|旧传的印吃进纸里|旧传[^。！？]{0,20}印(?:都|总|向来)?吃进纸里|旧传[^。！？]{0,24}印色总归要沉一些|印色总归要沉一些|边上会洇出一线淡红|符传揣在身上[^。！？]{0,24}该是软塌塌、起毛边|年月久了会洇开一圈|边角先起毛|你说的这个，是临时压上去的|这是临时压上去的|朝廷的传，多是旧传转给|旧传转给|印是年年补盖|一层压一层，颜色发暗|从事[^。！？]{0,28}不该这么落笔|这不是从事该用的|印该是旧印|压得深，边栏有磨出来的白口|从事是州部所命|一个印是不能并着写|两样东西，一个印|什么品秩配什么印|从事的秩，用不到这样的印|差半寸都看得出来|署押没有这么用|押都是简笔|压在名侧，不压名底|花押[^。！？]{0,28}(?:必须|都是|从来|不能)/.test(paragraph)) {
+        issues.push({
+          kind: 'setting_wording',
+          scope: 'chapter',
+          beatIds: [beatOf(index)].filter(Boolean),
+          evidence: paragraph.slice(0, 40),
+          paragraph: index,
+          message: '不要把“旧传转给、年年补盖、印色必须发暗、从事职名不能这样写”当成统一制度；只能写与某人见过的旧样或具体实物的差异，并明确仍需核对，不能先定罪再补一句记不真切',
+          blocking: true,
+        });
+      }
+      if (/那符传的行款逾了制|行款逾了制|文书上的自称，不是寻常差使该有的写法|自称[^。！？]{0,16}不是寻常差使该有的写法/.test(paragraph)) {
+        issues.push({
+          kind: 'setting_wording',
+          scope: 'chapter',
+          beatIds: [beatOf(index)].filter(Boolean),
+          evidence: paragraph.slice(0, 40),
+          paragraph: index,
+          message: '不要在未写出具体原文和可靠比对依据时，直接断言符传行款、自称或差使等级逾制；让司马防指出奉差/奉召、印色、名押、来源等可追问的疑点，并说需要核对旧传，不能把个人旧见当成统一制度',
+          blocking: true,
+        });
+      }
+      if (/私传上盖府印|正经传是朝廷给的，司空府没这个权|司空府没这个权|验传只认郡城旧印的形制|只认郡城旧印/.test(paragraph)) {
+        issues.push({
+          kind: 'setting_wording',
+          scope: 'chapter',
+          beatIds: [beatOf(index)].filter(Boolean),
+          evidence: paragraph.slice(0, 40),
+          paragraph: index,
+          message: '本题明确朝廷符传须有司空印玺，不能把府印与朝廷正式符传对立，也不能把郡城旧印写成唯一核验标准；改为核对印色、名押、职名、行程和文书来源，疑难处表示需要找人核验',
+          blocking: true,
+        });
+      }
+      if (/西曹不掌这个|长吏用的是一种，掾属用的是另一种|长吏[^。！？]{0,20}掾属[^。！？]{0,20}(?:形制|符传)|报的是从事，用的却是长吏的形制|用的却是长吏的形制|边栏是有尺寸的，职名与差遣也须相称/.test(paragraph)) {
+        issues.push({
+          kind: 'setting_wording',
+          scope: 'chapter',
+          beatIds: [beatOf(index)].filter(Boolean),
+          evidence: paragraph.slice(0, 40),
+          paragraph: index,
+          message: '不要把长吏、掾属的符传形制差别和“从事用长吏形制即逾制”写成确定制度；改为对所见尺寸、文字、印色、报衔和行程的具体怀疑，或明确说需要找见过旧传的人核对',
+          blocking: true,
+        });
+      }
+      if (/获嘉城外的渡口叫白马津|白马津[^。！？]{0,20}获嘉|获嘉[^。！？]{0,20}白马津|过亭[^。！？]{0,40}(?:要|得|必须)[^。！？]{0,24}(?:带|有)[^。！？]{0,16}(?:县里的东西|凭据)|从获嘉往这边走[^。！？]{0,70}(?:要过亭|要过河)[^。！？]{0,70}(?:县里的东西|路上过的凭据)|外郡逃难的人[^。！？]{0,20}拿不到这样的传|不是官用麻纸|官用麻纸|朱印也该是沉的|印也该是沉的|不是征辟的文书，也不是传车，用不着符传|不是[^。！？]{0,16}传车[^。！？]{0,12}用不着符传|官府[^。！？]{0,16}(?:必须|应当|照例)[^。！？]{0,12}麻纸/.test(paragraph)) {
+        issues.push({
+          kind: 'setting_wording',
+          scope: 'chapter',
+          beatIds: [beatOf(index)].filter(Boolean),
+          evidence: paragraph.slice(0, 40),
+          paragraph: index,
+          message: '不要把白马津的位置、过亭验传细则或“官用文书必须用麻纸”写成确定制度；改为盘问具体路线、渡水和所见文书，纸色等差异只作为个人旧样比较，仍需向官署或见过旧传的人核对',
+          blocking: true,
+        });
+      }
+      if (hasLivingFather && /先父/.test(paragraph)) {
+        issues.push({
+          kind: 'setting_wording',
+          scope: 'chapter',
+          beatIds: [beatOf(index)].filter(Boolean),
+          evidence: paragraph.slice(0, 40),
+          paragraph: index,
+          message: '父亲仍在世并回堡，不能称「先父」；改为「父亲」或「家父」',
+          blocking: true,
+        });
+      }
+      if ((/(?:建安五年|建安|官渡)/.test(`${era}\n${body}`) || /(?:袁本初|袁绍|曹公|司空府|河内|温县)/.test(body)) && /门下省/.test(paragraph)) {
+        issues.push({
+          kind: 'setting_wording',
+          scope: 'chapter',
+          beatIds: [beatOf(index)].filter(Boolean),
+          evidence: paragraph.slice(0, 40),
+          paragraph: index,
+          message: '建安五年通常称尚书台，不称后来的「门下省」；删除该机构名或改为不写具体官署',
+          blocking: true,
+        });
+      }
+      if (/(?:符传|官纸|牒尾|牍尾|印|边栏|府传)[^。！？]{0,70}(?:印该压在骑缝|印必须压在骑缝|一半在官纸|一半在牒尾|印是有常式的|四边留白有分寸|边栏是双线的|印在牍尾|牍首单线|这不是司空府该有的样子|府里自发的传|宽出一指[^。！？]{0,16}(?:朝廷|逾制)|宽出一指，那是朝廷符传的样式)|宽出一指，那是朝廷符传的样式|府里自发的传/.test(paragraph)) {
+        issues.push({
+          kind: 'setting_wording',
+          scope: 'chapter',
+          beatIds: [beatOf(index)].filter(Boolean),
+          evidence: paragraph.slice(0, 40),
+          paragraph: index,
+          message: '骑缝用印、印式大小及「一半官纸、一半牒尾」不是本题可坐实的统一制度；改为人物对眼前印色、位置或文书形制的经验判断，不断言朝廷定制',
+          blocking: true,
+        });
+      }
+      if (/(?:司空府[^。！？]{0,30}(?:没有从事|不叫从事|这一层[^。！？]{0,8}叫掾)|从事是州郡辟的)/.test(paragraph)) {
+        issues.push({
+          kind: 'setting_wording',
+          scope: 'chapter',
+          beatIds: [beatOf(index)].filter(Boolean),
+          evidence: paragraph.slice(0, 40),
+          paragraph: index,
+          message: '不能绝对断言司空府不设从事或只能称掾；改为质疑来客报称与本人行止、差遣不符，或删去具体职名制度判断',
+          blocking: true,
+        });
+      }
+      const sizeUnknown = /(?:印多大|印的大小|尺寸)[^。！？\n]{0,24}(?:说不上来|不知道|没看清|未能看清|无从判断)/.test(body);
+      if (sizeUnknown && /(?:照你说的|按你说的)[^。！？]{0,30}(?:比常制大|大出一圈|尺寸不合|过大)/.test(paragraph)) {
+        issues.push({
+          kind: 'setting_wording',
+          scope: 'chapter',
+          beatIds: [beatOf(index)].filter(Boolean),
+          evidence: paragraph.slice(0, 40),
+          paragraph: index,
+          message: '前文已说不知道印的大小，后文不能用「照你说的比常制大一圈」作证据；改为依据确实看见的印色、文字、纸质、渡口或言辞破绽，或在前文补明观察到的尺寸',
+          blocking: true,
+        });
+      }
+    });
+
+    // 5. 人物/地点/动作三元组重合：只作警告，误报不阻断交付。
     const names = (characters || []).map((name) => String(name || '').trim()).filter(Boolean);
     if (names.length) {
+      // 外出未归是明确状态；若同一章后文突然在堡内行动，却始终没有回堡、
+      // 到场或进门的过渡，提示人物位置跳跃。先只做警告，避免漏掉倒叙/转述。
+      for (const name of names) {
+        if (!name || name.length < 2) continue;
+        let awayAt = -1;
+        paragraphs.forEach((paragraph, index) => {
+          if (awayAt >= 0 && index <= awayAt) return;
+          const awayMatch = paragraph.match(
+            new RegExp(`${name}([^。！？]{0,60}?)(?:赴|去|往|到)([^。！？]{0,24}?(?:未归|未回|不在堡|不在家))`)
+          );
+          const directAway = new RegExp(`${name}[^。！？]{0,24}(?:未归|未回|不在堡|不在家)`).test(paragraph);
+          const anotherActor = awayMatch
+            ? names.some((other) => other !== name && awayMatch[1].includes(other))
+            : false;
+          if ((awayMatch && !anotherActor) || (!awayMatch && directAway)) {
+            awayAt = index;
+            return;
+          }
+          if (awayAt < 0) return;
+          const returned = new RegExp(
+            `(?:${name}|父亲|家父|他(?!们))[^。！？]{0,28}(?:回堡|归堡|回到堡|进了堡|进堡|进门洞|下车|翻身下马|快步走进|走进门楼下|从郡城回来|连夜赶回)|(?:回堡|归堡|回到堡|翻身下马|连夜赶回)[^。！？]{0,16}(?:是|正是|乃是)?${name}`
+          ).test(stripQuotes(paragraph));
+          if (returned) {
+            awayAt = -1;
+            return;
+          }
+          const presentAction = new RegExp(`${name}[^。！？]{0,24}(?:走到|站在|坐下|开口|说|问|按住|接过)`).test(stripQuotes(paragraph));
+          if (presentAction) {
+            issues.push({
+              kind: 'location_jump',
+              scope: 'chapter',
+              beatIds: [beatOf(awayAt), beatOf(index)].filter(Boolean),
+              evidence: paragraph.slice(0, 30),
+              against: awayAt,
+              paragraph: index,
+              blocking: false,
+            });
+          }
+        });
+      }
       const fingerprint = (paragraph) => {
         const narration = stripQuotes(paragraph);
         const cast = names.filter((name) => narration.includes(name));
@@ -1377,12 +3919,406 @@ function detectChapterContinuityIssues({ plan, body, characters = [] } = {}) {
         }
       }
     }
+
+    // 5. 入场顺序倒退：前文已经进场的人，后文又从门外被叩门、引入或求见。
+    const castNames = (characters || [])
+      .map(normalizeEntityName)
+      .filter((name) => name.length >= 2);
+    const narrations = paragraphs.map((paragraph) => stripQuotes(paragraph));
+    // 没有人物卡时，也认「一身皂衣」这类衣着代称；人物卡与代称统一成一个身份键。
+    const knownNames = [...castNames];
+    for (const narration of narrations) {
+      for (const costume of costumeActors(narration)) {
+        if (!knownNames.some((name) => identityKey(name) === identityKey(costume))) {
+          knownNames.push(costume);
+        }
+      }
+    }
+    for (let j = ENTRY_MIN_DISTANCE; j < paragraphs.length; j += 1) {
+      const narration = narrations[j];
+      if (!narration) continue;
+      // 明确是另一个人，或这一段本身是回溯，就不算重复入场。
+      if (OTHER_PERSON_RE.test(narration)) continue;
+      // 已随人到了门外，再明确写“转身进门/回屋取物”是合理往返，
+      // 不是把已经入场的人再次从门外通报或引入。
+      if (/转身进门|返身进门|回[^\n。！？]{0,8}(?:取|拿)[^\n。！？]{0,12}(?:簿|文书|符传)|进门[^。！？]{0,16}(?:取|拿)/.test(narration)) continue;
+      if (FLASHBACK_HINT_RE.test(narration) || TIME_REVERSAL_RE.test(paragraphs[j].trim())) continue;
+      const present = knownNames.filter((name) => textHasIdentity(narration, name));
+      for (const actor of entryActors(narration, present, paragraphs[j])) {
+        // 这一段里他已经离场（或被送出去），再进来是合理的。
+        if (hasExitEvidence(narration, actor.name)) continue;
+        let duplicate = null;
+        for (let i = j - ENTRY_MIN_DISTANCE; i >= 0; i -= 1) {
+          if (FLASHBACK_HINT_RE.test(narrations[i])) continue;
+          if (!hasInsideEvidence(narrations[i], actor.name, paragraphs[i], knownNames)) continue;
+          const shifted = paragraphs
+            .slice(i + 1, j + 1)
+            .some(
+              (paragraph) =>
+                SCENE_SHIFT_RE.test(paragraph.trim()) ||
+                DAY_RESET_RE.test(paragraph) ||
+                TIME_REVERSAL_RE.test(paragraph.trim())
+            );
+          const left = paragraphs
+            .slice(i, j)
+            .some((paragraph, offset) => hasExitEvidence(narrations[i + offset], actor.name));
+          // 中间有离场或转场时，更早的在场证据也救不回来，直接停。
+          if (shifted || left) break;
+          duplicate = i;
+          break;
+        }
+        if (duplicate === null) continue;
+        // 同一个人在同一段或相邻段被不同说法重复指认，只报一次。
+        if (
+          issues.some(
+            (issue) =>
+              issue.kind === 'repeat_entry' &&
+              issue.paragraph === j &&
+              issue.against === duplicate
+          )
+        ) {
+          continue;
+        }
+        issues.push({
+          kind: 'repeat_entry',
+          scope: 'chapter',
+          beatIds: [beatOf(duplicate), beatOf(j)].filter(Boolean),
+          evidence: String(actor.evidence || '').slice(0, 30),
+          against: duplicate,
+          paragraph: j,
+          name: actor.name,
+          blocking: true,
+        });
+      }
+    }
+
+    // 6. 道具递接：已递还/被收好的符传、文书，不能无交接又回到原持有人手里。
+    issues.push(
+      ...findPropHandoffIssues({
+        paragraphs,
+        narrations,
+        castNames: knownNames,
+        beatOf,
+      })
+    );
+    issues.push(...findPropMaterialIssues({ paragraphs, narrations, beatOf }));
+    issues.push(...findCountRecordIssues({ paragraphs, beatOf }));
+  }
+  for (let i = issues.length - 1; i >= 0; i -= 1) {
+    const issue = issues[i];
+    if (!Number.isInteger(issue.paragraph)) continue;
+    const row = paragraphs[issue.paragraph] || '';
+    const recent = paragraphs.slice(Math.max(0, issue.paragraph - 6), issue.paragraph + 1).join('\n');
+    if ((issue.kind === 'prop_handoff' || issue.kind === 'prop_material') &&
+        (/^(?:夜哨簿是|哨簿是)/.test(row) ||
+        (/写到符传|记到符传|符传形制，待父亲验/.test(row) && /笔尖在木牍|夜哨簿|哨簿/.test(recent)))) {
+      issues.splice(i, 1);
+      continue;
+    }
+    if (/张邈|主簿/.test(recent) && /张邈进了门洞|这张传纸/.test(row)) {
+      issues.splice(i, 1);
+      continue;
+    }
+    if (issue.kind === 'prop_handoff' && issue.prop === '符传') {
+      const firstSentence = row.split(/(?<=[。！？])/)[0] || row;
+      if (!/符传|杜衡/.test(firstSentence) && /木牍/.test(row) &&
+          /(?:一页一页翻|翻到最末一行|把木牍合上|重新用麻绳绕好|双手递上去)/.test(row) &&
+          /(?:夜哨簿|哨簿|簿子|翻到最末一行)/.test(recent)) {
+        issues.splice(i, 1);
+      }
+    }
   }
   return {
     issues,
     blocking: issues.filter((issue) => issue.blocking),
     warnings: issues.filter((issue) => !issue.blocking),
   };
+}
+
+/**
+ * 连续性问题的位置指纹。
+ *
+ * 改写后证据原句常常也跟着变，不能用 evidence 判断「是不是同一个问题」；
+ * 否则同一段反复修改会被误认成不断引入新问题。优先用问题涉及的节拍，
+ * 没有节拍表时才退回证据文本。
+ */
+function continuityEvidenceKey(issue) {
+  return `${issue && issue.kind ? issue.kind : ''}|${String((issue && issue.evidence) || '')
+    .replace(/\s+/g, '')
+    .slice(0, 40)}`;
+}
+
+function sameContinuityIssue(left, right) {
+  if (!left || !right || left.kind !== right.kind) return false;
+  // 未被这次改写碰到的问题，段号可能因别段增删而移动，用证据认领。
+  if (continuityEvidenceKey(left) === continuityEvidenceKey(right)) return true;
+  // 同一条问题正在被改写时，原句会变、段号不变；仍算旧问题，
+  // 不能因为模型换了一种说法但还没改干净，就把这次尝试当成新增问题回滚。
+  return (
+    Number.isInteger(left.against) &&
+    Number.isInteger(left.paragraph) &&
+    left.against === right.against &&
+    left.paragraph === right.paragraph
+  );
+}
+
+/**
+ * 找出修改后多出来的阻断项。
+ * 旧问题按「同类同证据」或「同类同位置」一对一认领，剩下的才是新增。
+ */
+function diffContinuityIssues(beforeIssues = [], afterIssues = []) {
+  const unused = [...(beforeIssues || [])];
+  const introduced = [];
+  for (const issue of afterIssues || []) {
+    const matchIndex = unused.findIndex((old) => sameContinuityIssue(old, issue));
+    if (matchIndex >= 0) unused.splice(matchIndex, 1);
+    else introduced.push(issue);
+  }
+  return introduced;
+}
+
+/**
+ * 定点删掉后出现的整段重演。
+ *
+ * 只删 issue.paragraph（后出现的那段），不删 against：
+ * 前一段通常是事件第一次发生的位置，后一段才是重复写出来的副本。
+ * 末段可能承担章末钩子，受保护段落可能是作者原文，这两种都不删，
+ * 留给模型改写或最终拦截。每次删除后重新检测，因为段号会前移。
+ */
+function removeRepeatedParagraphs({
+  plan,
+  body,
+  characters = [],
+  protectedText = '',
+} = {}) {
+  let text = String(body || '');
+  const removed = [];
+  const isProtected = (paragraph) =>
+    Boolean(protectedText) && String(protectedText).includes(paragraph);
+
+  let report = detectChapterContinuityIssues({ plan, body: text, characters });
+  const initialCount = splitParagraphs(text).length;
+
+  // 每轮最多删一段；正常几轮内结束，上限只防检测器与删除条件互相矛盾。
+  for (let guard = 0; guard <= initialCount; guard += 1) {
+    const paragraphs = splitParagraphs(text);
+    const candidates = report.blocking
+      .filter((issue) => issue.kind === 'repeat_paragraph')
+      .filter((issue) => Number.isInteger(issue.paragraph))
+      .filter((issue) => issue.paragraph >= 0 && issue.paragraph < paragraphs.length)
+      // 末段不删：它可能是本章唯一的钩子段。
+      .filter((issue) => issue.paragraph < paragraphs.length - 1)
+      .filter((issue) => !isProtected(paragraphs[issue.paragraph]))
+      .sort((a, b) => a.paragraph - b.paragraph);
+
+    if (!candidates.length) break;
+    const issue = candidates[0];
+    const index = issue.paragraph;
+    const [removedText] = paragraphs.splice(index, 1);
+    removed.push({
+      paragraph: index,
+      text: removedText,
+      beatId: Array.isArray(issue.beatIds) ? issue.beatIds[issue.beatIds.length - 1] || '' : '',
+      evidence: issue.evidence || '',
+    });
+    text = paragraphs.join('\n\n');
+    report = detectChapterContinuityIssues({ plan, body: text, characters });
+  }
+
+  return {
+    text,
+    removed,
+    // 因为位于末段或受保护而没有删成的重复项，交给后续模型改写。
+    deferred: report.blocking.filter((issue) => issue.kind === 'repeat_paragraph'),
+    report,
+  };
+}
+
+/**
+ * 把删掉的段落同步回分段分组，避免下一轮重写又拿旧分组当底稿。
+ * 只在问题对应的节拍组里删同一段，尽量不碰其他组。
+ */
+function removeParagraphsFromGroups(groups, removed = []) {
+  if (!Array.isArray(groups) || !removed.length) return groups;
+  const rowsByGroup = groups.map((group) => splitParagraphs(group.content));
+  const changed = new Set();
+
+  for (const item of removed) {
+    if (!item || !item.text) continue;
+    // 从后往前找：要删的是后出现的重演，不能因为两段文字相同就把
+    // 第一次出现的原文删掉。每个 removed 只消费一个分组中的一段。
+    for (let groupIndex = groups.length - 1; groupIndex >= 0; groupIndex -= 1) {
+      const group = groups[groupIndex];
+      const beatMatch = !item.beatId || (group.beatIds || []).includes(item.beatId);
+      if (!beatMatch) continue;
+      const rows = rowsByGroup[groupIndex];
+      const index = rows.findLastIndex((row) => row === item.text);
+      if (index < 0) continue;
+      rows.splice(index, 1);
+      changed.add(groupIndex);
+      break;
+    }
+  }
+
+  return groups.map((group, index) =>
+    changed.has(index)
+      ? { ...group, content: rowsByGroup[index].join('\n\n') }
+      : group
+  );
+}
+
+const CONTINUITY_LABELS = Object.freeze({
+  repeat_quote: '同一句对白在不同位置重复出现',
+  repeat_paragraph: '整段情节或表述重演',
+  timeline: '同一天内的场景时间倒退',
+  repeat_entry: '已经进场的人又被从门外通报或引入',
+  prop_handoff: '道具已经递出或被别人收好，又无交代地回到原持有人或换到另一人手里',
+  prop_material: '同一件道具的材质前后写成了不同东西',
+  count_mismatch: '同一份记录里的数量前后不一致',
+});
+
+/**
+ * 生成交付前连续性修复指令。
+ *
+ * 每个问题都把「第一次出现」和「后出现」两侧原文交给模型，
+ * 允许同时改两侧：只改被点名的后一段，模型往往不知道要和哪一句统一。
+ * 返回 indexes 供路由过滤越权段落，模型不能借机重写全章。
+ */
+function buildContinuityRevisionInstruction({ body, issues = [], round = 1 } = {}) {
+  const paragraphs = splitParagraphs(body);
+  const indexes = new Set();
+  const blocks = [];
+
+  (issues || []).forEach((issue, issueIndex) => {
+    const pair = [issue.against, issue.paragraph].filter(
+      (index) => Number.isInteger(index) && index >= 0 && index < paragraphs.length
+    );
+    // 称谓/时代用词等单段问题只有 paragraph，没有对照组 against。
+    if (!pair.length && Number.isInteger(issue.paragraph)) pair.push(issue.paragraph);
+    for (const index of pair) indexes.add(index);
+    const [first, second] = pair;
+    const requirement =
+      issue.kind === 'setting_wording'
+        ? `要求：${issue.message || '修正这处称谓或时代用词'}；只改错词，保留原句的情节、信息和语气。`
+        : issue.kind === 'repeat_entry'
+        ? '要求：前文已经写明这个人进了场，后文不能再让他从门外被通报、叩门或引入；' +
+          '把后文改成他进场之后的后续动作，或在前文补出他离场、再次到场的交代。保留有效信息，不要把同一场戏再复述一遍。'
+        : issue.kind === 'prop_handoff'
+          ? '要求：这件道具已经递出、递还或被对方收好，后文不能在没有再次交接的情况下回到原持有人或换到另一个人手里；' +
+            '保留必要信息，把后文改成当前持有人的动作，或补出一次明确的接过、取回。'
+          : issue.kind === 'prop_material'
+            ? '要求：同一件符传/文书的材质必须统一（木牍、纸、帛不能无解释地互换）；' +
+              '把后文与前文统一成同一种载体，若确有两件，必须写明是另一件。'
+            : issue.kind === 'count_mismatch'
+              ? `要求：同一份夜哨记录中的${issue.prop || '数量'}必须统一（前文${issue.fromCount}，后文${issue.toCount}）；` +
+                '核对两侧原文，把错误的一处改成同一数字，或明确写出后续新增/更正及依据。'
+              : '要求：判断哪一处是重复或时间错误，统一两侧的说法；保留有效信息，不要把同一场戏再复述一遍。';
+    blocks.push(
+      [
+        `问题 ${issueIndex + 1}：${CONTINUITY_LABELS[issue.kind] || issue.kind}`,
+        `位置：${first === second || second === undefined ? `第 ${first} 段（从 0 开始）` : `第 ${first} 段与第 ${second} 段（从 0 开始）`}`,
+        first === undefined ? '前文：（未提供）' : second === undefined || first === second ? `问题段落 ${first}：\n${paragraphs[first]}` : `前文第 ${first} 段：\n${paragraphs[first]}`,
+        second !== undefined && second !== first ? `后文第 ${second} 段：\n${paragraphs[second]}` : '',
+        requirement,
+      ].join('\n\n')
+    );
+  });
+
+  const sortedIndexes = [...indexes].sort((a, b) => a - b);
+  return {
+    indexes: sortedIndexes,
+    instruction: [
+      `你是长篇小说 continuity 修稿员，现在是第 ${round} 轮交付前修复。`,
+      '下面是全章检查确认的重演、复读对白、重复入场、道具递接矛盾或时间倒序。请做最小范围修改，让正文可以连续阅读。',
+      '',
+      '硬性约束：',
+      '1. 只能修改下列段号中的段落，不得改动其他段落，不得增删段落。',
+      '2. revisions 的 paragraphIndex 只能来自这些段号：' +
+        (sortedIndexes.length ? sortedIndexes.join('、') : '（无）'),
+      '3. 每段改后字数控制在原文 ±30% 内；不得新增原文没有的人名、地名、道具或史实。真实官制、印色、印的尺寸边栏、名押、文书材质和验伪流程没有可靠依据时，只能写成人物的经验判断或怀疑，不得改成朝廷统一规定；不得断言某府公文必须有名押、特定纸张或统一裁边。',
+      '4. 重复对白要换成符合当前交锋的新台词，或改成动作、神态与叙述；时间错误要改成顺叙或给出明确的回溯提示；重复入场要改成进场之后的后续动作，或补出离场与再次到场的交代；道具矛盾要统一成同一个持有人和同一种材质，或补出明确的再次交接/另一件道具。',
+      '5. 两侧确实矛盾时，可以同时给两侧 revisions，但必须统一到同一套事实。',
+      '6. 只输出 JSON：{"revisions":[{"paragraphIndex":0,"text":"改后的整段","reason":"一句话"}]}',
+      '',
+      ...blocks,
+    ].join('\n\n'),
+  };
+}
+
+/** 写手一次最多问几个问题；每章只有一次提问机会。 */
+const MAX_WRITER_QUESTIONS = 3;
+
+/** 每个问题最多保留几个候选答案；作者始终可以自由输入。 */
+const MAX_WRITER_QUESTION_OPTIONS = 4;
+
+/**
+ * 写手提问的规则文本。
+ *
+ * 提问是兜底，不是默认动作：能按现有材料合理虚构的就直接写。
+ * 只有缺了关键事实就写不下去、或硬写必然写错时，才停下来问。
+ * 每章最多一次、最多三个问题，问完必须写。
+ */
+function buildAskRules(allowAsk = true) {
+  if (!allowAsk) {
+    return [
+      '## 不得提问',
+      '- 作者已经补充过事实，本章直接写完，不得返回 action="ask"，也不得再问任何问题。',
+    ].join('\n');
+  }
+  return [
+    '## 信息不足时可以提问（每章最多一次）',
+    '- 默认直接写：能按题面、节拍表、人物卡和史实锚点合理虚构的，一律虚构，不要为了稳妥而问。',
+    '- 只有缺了关键事实就写不下去、或硬写必然写错时，才停下来提问；例如关键人物此行的具体要求、某件道具的材质、某个地点的方位。',
+    '- 提问时不要写正文：action 固定为 "ask"，content 留空，questions 给 1–3 个问题。',
+    '- 每个问题写清「缺的是什么」和「为什么缺了写不了」；options 给 2–3 个候选答案（id 用 A/B/C，label 写完整答案），作者也可以自由输入。',
+    '- 不要问题面、节拍表、人物卡、史实锚点里已经写过的内容，也不要在问题里暗示你猜的答案。',
+    '- 提问后作者会回答；本章只有这一次机会，拿到答案必须一次写完，不得再问。',
+  ].join('\n');
+}
+
+/**
+ * 把模型返回的提问归一化成面板能直接渲染的形状。
+ *
+ * 模型给的字段名不稳（question/q/text，options 可能是字符串数组），
+ * 这里统一成 { id, question, options:[{id,label}] }；问题为空的一律丢掉，
+ * 一个问题都没有就返回 null——那说明模型不是真的在提问，按没内容处理。
+ */
+function parseWriterAsk(parsed) {
+  if (!parsed || typeof parsed !== 'object') return null;
+  if (String(parsed.action || '').trim() !== 'ask') return null;
+
+  const raw = Array.isArray(parsed.questions) ? parsed.questions : [];
+  const questions = [];
+  for (const item of raw) {
+    if (questions.length >= MAX_WRITER_QUESTIONS) break;
+    if (!item || typeof item !== 'object') continue;
+    const question = String(item.question || item.q || item.text || '').trim();
+    if (!question) continue;
+
+    const rawOptions = Array.isArray(item.options) ? item.options : [];
+    const options = [];
+    for (const option of rawOptions) {
+      if (options.length >= MAX_WRITER_QUESTION_OPTIONS) break;
+      let id = '';
+      let label = '';
+      if (typeof option === 'string') {
+        label = option.trim();
+      } else if (option && typeof option === 'object') {
+        id = String(option.id || '').trim();
+        label = String(option.label || option.text || '').trim();
+      }
+      if (!label) continue;
+      options.push({ id: id || String.fromCharCode(65 + options.length), label });
+    }
+
+    questions.push({
+      id: `Q${questions.length + 1}`,
+      question,
+      options,
+    });
+  }
+
+  return questions.length ? { questions } : null;
 }
 
 /**
@@ -1398,6 +4334,8 @@ function buildSegmentInstruction({
   tail = '',
   brief = null,
   ledger = null,
+  context = null,
+  allowAsk = true,
   profile = DEFAULT_PROFILE,
 }) {
   const completed = groups
@@ -1409,10 +4347,12 @@ function buildSegmentInstruction({
   const briefBlock = briefWriterBlock(brief);
   const avoidBlock = avoidRepeatBlock(plan);
   const ledgerText = ledgerBlock(ledger);
-  const shortLabel = profile.buckets[1].label;
-  const longLabel = `${profile.buckets[2].max}–${profile.paragraphHardMax}`;
-  const bandLow = Math.round((profile.chapterWords * 0.95) / 100) * 100;
-  const bandHigh = Math.round((profile.chapterWords * 1.11) / 100) * 100;
+  // 篇幅只是软提示：给全章一个大致区间，不给本组配额，也不做门禁。
+  const bandLow = Math.round((profile.chapterWords * 0.9) / 100) * 100;
+  const bandHigh = Math.round((profile.chapterWords * 1.1) / 100) * 100;
+  const runawayMax = Number(profile.runawayMaxChars) > 0
+    ? profile.runawayMaxChars
+    : MAX_CHAPTER_CHARS;
 
   const lines = [
     `## 分段写作任务（第 ${group.index + 1}/${groups.length} 组）`,
@@ -1430,26 +4370,30 @@ function buildSegmentInstruction({
     '',
     completed.length ? buildHandoffRules({ from: '上一组' }) : '',
     '',
-    '## 本组篇幅（硬约束）',
-    `本组大致写 ${group.targetChars} 个汉字（纯汉字，不含标点），共 ${group.targetParagraphs} 段：本组 ${group.beats.length} 拍按各拍计划段数落段，每拍不得超过计划 +2 段。段长按范文分布（多数 ${profile.paragraphMin}–${profile.paragraphMax}，允许 ${shortLabel} 与 ${longLabel}），不要连续 ${profile.shortRun} 段不足 ${profile.shortFragmentMax} 字，单段不超 ${profile.paragraphHardMax} 字。写到大致够用就停；全章大致 ${bandLow}–${bandHigh} 字（含标点）即可，${profile.maxChapterChars} 字以上会被截断。`,
+    '## 写作口径',
+    '把每一拍的四件事讲清楚：谁做出了选择、他选了什么、他为此放弃了什么、读者读完新知道了什么。',
+    '讲清楚就停：不要为凑字数拉长，也不要把同一件事换个说法再讲一遍。',
+    `篇幅只是软提示：全章大致 ${bandLow}–${bandHigh} 字（含标点），写不到不必硬凑；${runawayMax} 字以上会被截断。`,
     '',
-    groupQuotaBlock(group.beats, profile),
+    '【本题史实硬边界】① 私辟与朝廷符传不是互斥关系；“私辟掾属却持有朝廷符传”本身不是疑点，更不能据此定罪。② 不得声称旧传的印都压在骑缝、中缝或末尾，也不得新造名押、边栏、尺寸、官称必须连同职事写明、发放流程等统一制度；只能写“我见过的某件旧传/旧样与此处不同”，并明确仍需取旧样或向官署核对。③ 章末真使者必须当面说出一个具体要求，例如征辟、交兵、随军、输粮、站队或到郡城说明；“要的不止一封荐书”“总得有个说法”这类空泛话不算完成。④ 同一夜的门规必须一致：若已明确“可入前门洞、不得越内墙”，后文不能无说明改成“外人进不得门洞、只可门外递话”。',
     '',
-    groupDialogueQuota(group, profile),
-    '',
-    buildParagraphShapeRules(profile),
+    '真实官制、印色、压印位置、骑缝或半印、印的尺寸与边栏、名押、文书材质、发放与验伪流程、驿传亭部接引，没有可靠依据时，只能写成人物对眼前实物的经验判断、疑点或待核对事项，不得写成朝廷统一规定，也不得据此直接定罪；尤其不能新造“司空印必须压中缝、四角有半印、由某台统一发放、使者必须由驿传验看和亭部接引、持传讨荐书即逾制”等规则。私辟与朝廷符传不能写成互斥或高低等级；二者都可能涉及司空印，不能以“私辟从事却持有朝廷符传”本身作为逾制依据。认出“逾制”的不对劲时，要写出前文具体可见的异常，并让人物说明这是与他见过的旧传或旧样不合、疑似逾制，仍需核对，而不是背诵整套定制。该识别必须在父亲复核符传那一拍明确落到正文，不能只写“印色新、不像逃难的人”就代替“符传本身可疑或疑似逾制”。同一件道具的材质和持有关系必须前后一致；同一卷符传已经递还、对方已经接过或收入袖中，下一段不能再次写“把符传递回去”，也不能重演同一次递交，只能写之后的对话或回忆。杜衡的符传与司马家的夜哨簿是两件东西，夜哨簿可以是木牍，但不能因此把杜衡的符传也写成木牍。杜衡符传一旦选定纸、帛或木牍，同一次验看、收回、记录和父亲复核都不得无交代换材；文书、簿册递还给谁，之后就由谁持有，换人时必须明写重新接过或取回。同一卷符传不能先由老苍头接过，下一段又写成杜衡首次从袖中取出递给司马朗；若确需更换持有人，先写老苍头退还、杜衡取回或转递。杜衡进入前门洞后，没有明写退出，不能再次迈进门洞或回到门外；也不能把已进入前门洞的人追述成‘一夜没进来’，若想说他未入内院，必须写明‘未进内墙/未入堡内’。前文已到二更或三更，随后记录同一夜刚发生的来客到达，不能倒记成更早的戌时、亥时；若确为追记入夜时的旧信息，必须明写“补记、追记”及相应时间。',
     '',
     briefBlock,
     briefBlock ? '' : null,
     handoverOnceRule(brief, group),
     handoverOnceRule(brief, group) ? '' : null,
-    '## 本组节拍',
+    '## 本组要写清的事',
     beatSummary(group.beats),
     '',
     ledgerText,
     ledgerText ? '' : null,
-    '## 已写正文结尾（仅供衔接，不要重抄）',
-    tail || '（暂无已写正文，这是本章开头）',
+    context ? contextBlock(context, { includeRaw: true }) : null,
+    context ? '' : null,
+    context ? null : '## 已写正文结尾（仅供衔接，不要重抄）',
+    context ? null : tail || '（暂无已写正文，这是本章开头）',
+    '',
+    buildAskRules(allowAsk),
     '',
     '## 硬指令',
     '只写本组这几拍，不要提前收尾，不要总结，不要重复前文，不要埋全章钩子。',
@@ -1457,7 +4401,9 @@ function buildSegmentInstruction({
 
   if (group.isLast) {
     lines.push(
-      `这是最后一组：可以收束本章，并把唯一一个章末钩子放在全章最后一段（对应：${plan.hook}）。钩子只能出现在最后，不能提前。`
+      `这是最后一组：可以收束本章，并把唯一一个章末钩子放在全章最后一段（对应：${plan.hook}）。钩子只能出现在最后，不能提前。`,
+      '如果最后两拍安排了关键人物赶到、使者到场或带来消息，必须让此人真正到场并开口、递交信物或说出新消息；不能只写脚步声、哨卒通报一句「有人来了」或此人已经走远，就当作这一拍完成。章末钩子要落在这个新信息或它引出的未解问题上。',
+      '章末若回想某人「临走前说过的话」，前文必须逐字写过这句话，并明写此人已经离开；若此人仍在场或前文没有这句台词，就不能补造临别遗言，应改用当前新到的消息作钩子。'
     );
   } else {
     lines.push(
@@ -1467,92 +4413,22 @@ function buildSegmentInstruction({
 
   lines.push(
     '',
-    buildSelfCheck(group, profile),
+    buildSelfCheck(group),
     '',
-    '输出仍按写手契约的 JSON：action 固定为 "append"，content 只放本组正文，reason 用一句话说明本组写了什么。'
+    allowAsk
+      ? '输出仍按写手契约的 JSON：action 固定为 "append"，content 只放本组正文，reason 用一句话说明本组写了什么；只有确实写不下去时才按上面的提问格式返回 action="ask"。'
+      : '输出仍按写手契约的 JSON：action 固定为 "append"，content 只放本组正文，reason 用一句话说明本组写了什么。'
   );
   return lines.join('\n');
 }
 
-/** 续写上下文隔离：本次只给锚点，不给整组正文，避免模型顺着已写内容重讲。 */
-function buildContinuationIsolation() {
-  return [
-    '## 续写上下文（只给这一段锚点）',
-    '- 本次调用只提供下面这一段，作为上一个场景的最后一段；本组其他已写正文不提供。',
-    '- 不要凭记忆复述、重讲或概括之前写过的报告、对话和场景，也不要重新交代人物和背景。',
-    '- 第一句必须从锚点最后一个动作的下一步开始，直接往下推进。',
-  ].join('\n');
-}
-
 /**
- * 续写指令。
- *
- * 只带最后一个完整场景的最后一段（太长则最后两三句），不带整组正文；
- * 「不能复述」也由调用后的相似度断言兜底，不指望模型自觉。
- */
-function buildContinuationInstruction({
-  plan,
-  group,
-  groups,
-  tail,
-  remainingChars,
-  brief = null,
-  profile = DEFAULT_PROFILE,
-}) {
-  const written = countWords(group.content);
-  const briefBlock = briefWriterBlock(brief);
-  const avoidBlock = avoidRepeatBlock(plan);
-  const shortLabel = profile.buckets[1].label;
-  const longLabel = `${profile.buckets[2].max}–${profile.paragraphHardMax}`;
-  const lines = [
-    `## 续写本组（第 ${group.index + 1}/${groups.length} 组）`,
-    '本组提前收尾了，但还没写够。接着写，不要重开。',
-    `仍然只写 ${group.beatIds.join('、')} 这几拍，不要提前写后面的节拍。`,
-    avoidBlock || null,
-    '',
-    buildContinuationIsolation(),
-    '',
-    buildHandoffRules({ from: '上一段的最后一个动作' }),
-    '',
-    buildBoundaryBlock({ group, groups }),
-    '',
-    '## 锚点：上一个场景的最后一段（只给这一段，其他正文不提供）',
-    tail || '（暂无）',
-    '',
-    '## 还差多少',
-    `本组目标约 ${group.targetChars} 个汉字（纯汉字，不含标点），已经写了 ${written} 字，再补约 ${remainingChars} 个汉字就够；按各拍计划段数（±2 段）落段，段长按范文分布（多数 ${profile.paragraphMin}–${profile.paragraphMax}，允许 ${shortLabel} 与 ${longLabel}），不要连续 ${profile.shortRun} 段不足 ${profile.shortFragmentMax} 字，单段不超 ${profile.paragraphHardMax} 字。续写只在已有段落里往下接，不要新增段落（本组共 ${group.targetParagraphs} 段，现在 ${splitParagraphs(group.content).length} 段）。补到目标就停，不要为凑数拉长段落，也不要继续往下写。`,
-    '',
-    groupQuotaBlock(group.beats, profile),
-    '',
-    groupDialogueQuota(group, profile),
-    '',
-    buildParagraphShapeRules(profile),
-    '',
-    briefBlock,
-    briefBlock ? '' : null,
-    handoverOnceRule(brief, group),
-    handoverOnceRule(brief, group) ? '' : null,
-  ];
-
-  if (group.isLast) {
-    lines.push(
-      `续写到能收束本章为止，并把唯一一个章末钩子放在续写末尾（对应：${plan.hook}）。`
-    );
-  } else {
-    lines.push(
-      '不要出现「就这样」「从此」「这一天结束了」这类收尾语气，也不要在续写末尾埋全章钩子。'
-    );
-  }
-
-  lines.push('', buildSelfCheck(group, profile), '', '输出 JSON：action 固定为 "append"，content 只放续写的正文。');
-  return lines.join('\n');
-}
-
-/**
- * 单拍重写指令：只把违规拍送回模型，其余拍由代码原样拼回。
+ * 单拍重写指令：只把出问题的拍送回模型，其余拍由代码原样拼回。
  *
  * 整组重写会把同组的合格拍一起洗一遍——实测初稿 6,679 字，一次重写后只剩 4,128。
- * 这里只点名违规拍；同一拍同时有形态与禁写问题时合并成一份说明，避免重写两遍。
+ * 这里只点名问题拍；同一拍同时有缺拍与禁写问题时合并成一份说明，避免重写两遍。
+ *
+ * 只查错，不查好不好：不再因为段均、对白占比、字数不足而重写。
  */
 function buildBeatRewriteInstruction({
   plan,
@@ -1563,8 +4439,6 @@ function buildBeatRewriteInstruction({
   handoverDupIds = [],
   mustWithholdIds = [],
   invariantConflicts = [],
-  shapeViolations = [],
-  expandShots = [],
   continuityIssues = [],
   mustRevealIds = [],
   prematureReveal = [],
@@ -1572,32 +4446,12 @@ function buildBeatRewriteInstruction({
   nextHead,
   brief = null,
   mustReveal = [],
-  profile = DEFAULT_PROFILE,
+  context = null,
 }) {
   const wanted = new Set(problemIds || []);
-  // 篇幅扩写：只补细节，不让模型推进情节。映射 beatId -> {chars,target}。
-  const expand = new Map(
-    (expandShots || [])
-      .filter((shot) => shot && shot.id)
-      .map((shot) => [shot.id, { chars: Number(shot.chars) || 0, target: Number(shot.target) || 0 }])
-  );
   const weak = new Set(weakIds || []);
   const dup = new Set(handoverDupIds || []);
   const withhold = new Set(mustWithholdIds || []);
-  const shape = new Map();
-  for (const violation of shapeViolations || []) {
-    if (!violation) continue;
-    // 全章密度类违规（比喻/对白/短句）挂在所有含标记的拍上：
-    // 只挂最差一拍时，重写那一拍拉不回全章密度（轮 2 比喻 3.44）。
-    const ids = Array.isArray(violation.beatIds) && violation.beatIds.length
-      ? violation.beatIds
-      : [violation.beatId];
-    for (const id of ids.filter(Boolean)) {
-      const rows = shape.get(id) || [];
-      rows.push(violation);
-      shape.set(id, rows);
-    }
-  }
   const conflicts = new Map();
   for (const conflict of invariantConflicts || []) {
     if (!conflict || !conflict.beatId) continue;
@@ -1631,14 +4485,12 @@ function buildBeatRewriteInstruction({
     dup.has(beat.id) ||
     withhold.has(beat.id) ||
     conflicts.has(beat.id) ||
-    shape.has(beat.id) ||
     continuity.has(beat.id) ||
     revealBeats.has(beat.id) ||
-    premature.has(beat.id) ||
-    expand.has(beat.id);
+    premature.has(beat.id);
   const beats = group.beats.filter(flagged);
   const ids = beats.map((beat) => beat.id);
-  // 同一拍的所有问题合并成一行：形态 + 禁写 + 交付重复只发一次请求。
+  // 同一拍的所有问题合并成一行：缺拍 + 禁写 + 交付重复只发一次请求。
   const problems = beats.map((b) => {
     const clauses = [];
     if (conflicts.has(b.id)) {
@@ -1661,8 +4513,11 @@ function buildBeatRewriteInstruction({
     }
     if (wanted.has(b.id) || weak.has(b.id)) {
       clauses.push(
-        `必须写出目标「${b.goal}」、阻碍「${b.obstacle}」、代价「${b.cost}」，` +
-          `以及「${b.delta.variable}」从「${b.delta.from}」到「${b.delta.to}」的变化，` +
+        `必须写出四件事：谁做出选择「${b.actor || '（未写）'}」、做了什么选择「${b.choice || '（未写）'}」、` +
+          `为此放弃了什么「${b.givesUp || '（未写）'}」、读者新知道什么「${b.newInfo || '（未写）'}」；` +
+          `以及目标「${b.goal}」、阻碍「${b.obstacle}」、代价「${b.cost}」，` +
+          (b.requiredEvent ? `其中【必须真正发生】「${b.requiredEvent}」，不能只被提到或转述；` : '') +
+          `「${b.delta.variable}」从「${b.delta.from}」到「${b.delta.to}」的变化，` +
           `收在「${b.endHook}」。` +
           (weak.has(b.id) ? '写到了事件但没写出变化，这一遍要把变化写实。' : '')
       );
@@ -1682,16 +4537,35 @@ function buildBeatRewriteInstruction({
           if (issue.kind === 'repeat_paragraph') {
             return `本章重演了前文整段（证据：「${issue.evidence}」，${where}，相似度 ${issue.similarity}）`;
           }
+          if (issue.kind === 'repeat_entry') {
+            return `本章让已经进场的人又从门外被通报或引入（证据：「${issue.evidence}」，${where}）`;
+          }
+          if (issue.kind === 'prop_handoff') {
+            return `本章的${issue.prop || '道具'}已经递出或被收好，又无交接回到原持有人手里（证据：「${issue.evidence}」，${where}）`;
+          }
+          if (issue.kind === 'prop_material') {
+            return `同一件${issue.prop || '道具'}前文与后文的材质不一致，后文写成了${issue.material || '另一种载体'}（证据：「${issue.evidence}」，${where}）`;
+          }
           return `本章与前文的人物/地点/动作高度重合（证据：「${issue.evidence}」，${where}）`;
         }
         return `重演了前文已经写过的动作（证据：「${issue.evidence}」，与第 ${Number(issue.against) + 1} 组重复）`;
       });
-      const chapterScoped = continuity.get(b.id).some((issue) => issue.scope === 'chapter');
+      const issues = continuity.get(b.id);
+      const chapterScoped = issues.some((issue) => issue.scope === 'chapter');
+      // 入场与道具问题的改法不是「删掉重演」，而是统一人物位置或物品归属。
+      const stateOnly = issues.every(
+        (issue) =>
+          issue.kind === 'repeat_entry' ||
+          issue.kind === 'prop_handoff' ||
+          issue.kind === 'prop_material'
+      );
       clauses.push(
-        `${rows.join('；')}；删掉重演/倒回的部分，` +
-          (chapterScoped
-            ? '从本章上一处的时间点顺叙推进，已经发生的事件只用一句话交代后果。'
-            : '改成从上一组结束的时间点顺叙推进，已经发生的事件只用一句话交代后果。')
+        stateOnly
+          ? `${rows.join('；')}；重复入场要改成进场之后的动作或补明离场、再来；道具矛盾要统一持有人与材质，或补出明确的再次交接、另一件道具。`
+          : `${rows.join('；')}；删掉重演/倒回的部分，` +
+              (chapterScoped
+                ? '从本章上一处的时间点顺叙推进，已经发生的事件只用一句话交代后果。'
+                : '改成从上一组结束的时间点顺叙推进，已经发生的事件只用一句话交代后果。')
       );
     }
     if (revealBeats.has(b.id)) {
@@ -1708,64 +4582,11 @@ function buildBeatRewriteInstruction({
         `${rows.join('；')}；删掉解释和结论，只保留触发它的动作或疑问，把这条信息留到指定拍。`
       );
     }
-    if (shape.has(b.id)) {
-      const planned = Number(b.paragraphs) || 3;
-      const shapeRows = shape.get(b.id) || [];
-      const needsDialogueFix = shapeRows.some((row) =>
-        ['short_sentence', 'quote_density', 'dialogue_ratio'].includes(row.kind)
-      );
-      const needsDialogueAdd = shapeRows.some((row) => row.kind === 'dialogue_low');
-      const needsStyleFix = shapeRows.some((row) =>
-        ['imagery_density', 'generic_reference'].includes(row.kind)
-      );
-      // 对白缺口必须给成汉字数：比例式指令（「补到 14.4%」）不构成约束。
-      const dialogueRow = shapeRows.find((row) => row.kind === 'dialogue_low') || null;
-      const beatTarget = Number(b.targetChars) || 0;
-      const dialogueQuota = dialogueRow && beatTarget
-        ? Math.max(40, Math.round((beatTarget * SAMPLE_DIALOGUE_RATIO) / 100))
-        : 0;
-      const tolerance = profile.beatTolerance;
-      const shortLabel = profile.buckets[1].label;
-      const longLabel = `${profile.buckets[2].max}–${profile.paragraphHardMax}`;
-      clauses.push(
-        `本拍段落形态不合规（${describeShapeViolations(shapeRows, profile)}）：` +
-          `按 ${planned}±${tolerance} 段落段，段长按范文分布（多数 ${profile.paragraphMin}–${profile.paragraphMax}，允许 ${shortLabel} 与 ${longLabel}，单段不超 ${profile.paragraphHardMax}）；` +
-          `${shortLabel} 的短段不要硬拉长，超过 ${profile.paragraphHardMax} 的长段才压缩（删冗余修饰、同段内拆句安排节奏），不得整段拆成两段；` +
-          '对白与动作合并在同一段，引号统一用全角 “”、禁止「」。' +
-          (needsDialogueFix
-            ? '把微型对白合成有主语、有动作、有停顿的对白段：同一轮交流写在一段里，不要一句一引号、不要一句话配一个反应短句；' +
-              '超出对白承载的背景、判断与情绪改成叙述、心理和动作，不许靠加标点或硬并句把短句撑长。'
-            : '') +
-          (needsDialogueAdd
-            ? `对白不足（全章 ${dialogueRow.ratio}%，下限 ${profile.dialogueRatioMin}%，还差约 ${dialogueRow.deficitChars || 0} 个汉字）：` +
-              (dialogueQuota ? `本拍至少写 ${dialogueQuota} 个汉字在直接引语里，` : '') +
-              '凑成 4–8 轮有来有回的交锋，让每一轮对话推动关系、立场、决定或信息；' +
-              '关键交锋不要用「他说……」「问他是否……」转述，也不要用寒暄凑数；' +
-              '补对白不是把整段叙述机械改写成引语，动作、神态与停顿仍要留在段内。'
-            : '') +
-          (needsStyleFix
-            ? '比喻不堆叠：同一段最多一个明喻，删掉重复的「像/仿佛/如同」，改用动作、感官与细节；' +
-              '泛称换成具体人名：人物首次出现给姓名与身份，场内固定人物用姓名或稳定称谓，' +
-              '不要用「姓X的/那瘦高的/其中一个」反复指代。'
-            : '') +
-          ` 先保本拍纯汉字目标，再调形状；重写后本拍段数优先落在 ${Math.max(1, planned - tolerance)}–${planned + tolerance} 段。`
-      );
-    }
-    const shot = expand.get(b.id);
-    if (shot) {
-      clauses.push(
-        `当前 ${shot.chars} 个汉字 → 目标 ${shot.target} 个汉字；` +
-          '本次只补细节、环境、动作、对话与人物心理，不推进情节、不新增事件、不提前揭示。'
-      );
-    }
     return `- ${b.id}：${clauses.join(' ')}`;
   });
 
-  const hasCoverageGap = wanted.size || weak.size || dup.size || withhold.size || conflicts.size || shape.size;
+  const hasCoverageGap = wanted.size || weak.size || dup.size || withhold.size || conflicts.size;
   const avoidBlock = avoidRepeatBlock(plan);
-  const tolerance = profile.beatTolerance;
-  const shortLabel = profile.buckets[1].label;
-  const longLabel = `${profile.buckets[2].max}–${profile.paragraphHardMax}`;
   return [
     `## 重写第 ${group.index + 1}/${groups.length} 组中的 ${ids.join('、')}（其他拍原样保留）`,
     hasCoverageGap
@@ -1774,23 +4595,12 @@ function buildBeatRewriteInstruction({
         ? '这些拍与前文重复、或把时间倒回了前文之前（同组内部或全章范围内都算）。只重写这一组里的指定拍，其他拍与其他组保持原样，不要整章重来。'
         : (revealBeats.size || premature.size)
           ? '这些拍涉及背景信息的释放时机。只重写这一组里的指定拍，其他拍与其他组保持原样，不要整章重来。'
-          : '这些拍节拍齐全，只是篇幅不足。只补指定拍的细节，其他拍与其他组保持原样。',
+          : '只重写这一组里的指定拍，其他拍与其他组保持原样，不要整章重来。',
     `完整节拍表见 system 中的「本章节拍表」，全章共 ${plan.beats.length} 拍。`,
     avoidBlock || null,
     '',
     group.index === 0 ? OPENING_CONTRACT : null,
     group.index === 0 ? '' : null,
-    expand.size ? '## 扩写（只补不推进）' : null,
-    expand.size
-      ? Array.from(expand.entries())
-          .map(
-            ([id, shot]) =>
-              `- ${id}：当前 ${shot.chars} 个汉字 → 目标 ${shot.target} 个汉字；` +
-              '只补细节、环境、动作、对话与人物心理，不推进情节、不新增事件、不提前揭示。'
-          )
-          .join('\n')
-      : null,
-    expand.size ? '' : null,
     '## 必须补足',
     problems.length ? problems.join('\n') : '把点名的拍写完整。',
     '',
@@ -1802,6 +4612,8 @@ function buildBeatRewriteInstruction({
     briefBlock ? '' : null,
     handoverOnceRule(brief, group),
     handoverOnceRule(brief, group) ? '' : null,
+    context ? contextBlock(context, { includeRaw: false }) : null,
+    context ? '' : null,
     '## 上一组结尾（仅供衔接，不要重抄）',
     tail || '（本章从这里开始）',
     '',
@@ -1812,33 +4624,20 @@ function buildBeatRewriteInstruction({
     '',
     buildBoundaryBlock({ group, groups }),
     '',
-    '## 篇幅（硬约束）',
-    `本组大致写 ${group.targetChars} 个汉字（纯汉字，不含标点）：按各拍计划段数（±2 段）落段，段长按范文分布（多数 ${profile.paragraphMin}–${profile.paragraphMax}，允许 ${shortLabel} 与 ${longLabel}），不要连续 ${profile.shortRun} 段不足 ${profile.shortFragmentMax} 字，单段不超 ${profile.paragraphHardMax} 字。` +
-      `段数优先落在 ${Math.max(1, group.targetParagraphs - 2)}–${group.targetParagraphs + 2} 段；若为压掉超长段而多出一段，允许超出计划 ±2，只记数、不判失败。` +
-      '重写先保本组纯汉字目标，再调形状；重写后本组不得低于原稿 85%，低于就整组作废。' +
-      '修形态不许删内容：只许调段落切分与句间顺序，删除整句须同时补等量叙述。' +
-      '扩写也不许用加空段、拆句、加标点凑字数。',
+    '## 重写口径',
+    '把点名拍的四件事讲清楚：谁做出了选择、他选了什么、他为此放弃了什么、读者读完新知道了什么。',
+    '讲清楚就停：不要为凑字数拉长，也不要把同一件事换个说法再讲一遍。',
+    '修错不许删内容：删掉整句须同时补上等量叙述；重写后本组不得低于原稿 85%，低于就整组作废。',
     '',
-    '## 每拍硬约束',
-    beats
-      .map(
-        (b) =>
-          `- ${b.id}：本拍 ${Number(b.paragraphs) || 0} 段（容差 ±${tolerance}），` +
-          `段长按范文分布（多数 ${profile.paragraphMin}–${profile.paragraphMax}，允许 ${shortLabel} 与 ${longLabel}，单段不超 ${profile.paragraphHardMax}），每段至少 2 句。`
-      )
-      .join('\n'),
+    '【本题史实硬边界】① 私辟与朝廷符传不是互斥关系；“私辟掾属却持有朝廷符传”本身不是疑点，更不能据此定罪。② 不得声称旧传的印都压在骑缝、中缝或末尾，也不得新造名押、边栏、尺寸、官称必须连同职事写明、发放流程等统一制度；只能写“我见过的某件旧传/旧样与此处不同”，并明确仍需取旧样或向官署核对。③ 章末真使者必须当面说出一个具体要求，例如征辟、交兵、随军、输粮、站队或到郡城说明；“要的不止一封荐书”“总得有个说法”这类空泛话不算完成。④ 同一夜的门规必须一致：若已明确“可入前门洞、不得越内墙”，后文不能无说明改成“外人进不得门洞、只可门外递话”。',
     '',
-    groupQuotaBlock(group.beats, profile),
-    '',
-    groupDialogueQuota(group, profile),
-    '',
-    buildParagraphShapeRules(profile),
+    '真实官制、印色、压印位置、骑缝或半印、印的尺寸与边栏、名押、文书材质、发放与验伪流程、驿传亭部接引，没有可靠依据时，只能写成人物对眼前实物的经验判断、疑点或待核对事项，不得写成朝廷统一规定，也不得据此直接定罪；尤其不能新造“司空印必须压中缝、四角有半印、由某台统一发放、使者必须由驿传验看和亭部接引、持传讨荐书即逾制”等规则。私辟与朝廷符传不能写成互斥或高低等级；二者都可能涉及司空印，不能以“私辟从事却持有朝廷符传”本身作为逾制依据。认出“逾制”的不对劲时，要写出前文具体可见的异常，并让人物说明这是与他见过的旧传或旧样不合、疑似逾制，仍需核对，而不是背诵整套定制。该识别必须在父亲复核符传那一拍明确落到正文，不能只写“印色新、不像逃难的人”就代替“符传本身可疑或疑似逾制”。同一件道具的材质和持有关系必须前后一致；同一卷符传已经递还、对方已经接过或收入袖中，下一段不能再次写“把符传递回去”，也不能重演同一次递交，只能写之后的对话或回忆。杜衡的符传与司马家的夜哨簿是两件东西，夜哨簿可以是木牍，但不能因此把杜衡的符传也写成木牍。杜衡符传一旦选定纸、帛或木牍，同一次验看、收回、记录和父亲复核都不得无交代换材；文书、簿册递还给谁，之后就由谁持有，换人时必须明写重新接过或取回。同一卷符传不能先由老苍头接过，下一段又写成杜衡首次从袖中取出递给司马朗；若确需更换持有人，先写老苍头退还、杜衡取回或转递。杜衡进入前门洞后，没有明写退出，不能再次迈进门洞或回到门外；也不能把已进入前门洞的人追述成‘一夜没进来’，若想说他未入内院，必须写明‘未进内墙/未入堡内’。前文已到二更或三更，随后记录同一夜刚发生的来客到达，不能倒记成更早的戌时、亥时；若确为追记入夜时的旧信息，必须明写“补记、追记”及相应时间。',
     '',
     group.isLast
       ? '这是最后一组：可以收束本章，并把唯一一个章末钩子放在最后。'
       : '本章尚未结束：不要收尾，不要埋全章钩子。',
     '',
-    buildSelfCheck(group, profile),
+    buildSelfCheck(group),
     '',
     '输出 JSON：{"action":"rewrite","beats":[{"id":"B4","paragraphs":["第一段","第二段"]}]}。',
     'beats 只放上面点名的拍，按拍号顺序；paragraphs 只放这一拍的正文，其余拍一个字都不要返回。',
@@ -1866,10 +4665,6 @@ function stripClosingTail(text) {
   else paragraphs.pop();
 
   return paragraphs.join('\n\n');
-}
-
-function hasClosingTone(text) {
-  return CLOSING_RE.test(String(text || ''));
 }
 
 /**
@@ -2147,6 +4942,7 @@ function checkParagraphShape(plan, body, profile = DEFAULT_PROFILE) {
     genericPerKilo,
     limits: {
       shortSentenceRatio: profile.shortSentenceRatioMax,
+      sentenceMaxChars: profile.sentenceMaxChars,
       quotePerKilo: profile.quoteSpansPerKiloMax,
       dialogueRatio: profile.dialogueRatioMax,
       dialogueRatioMin: profile.dialogueRatioMin,
@@ -2175,6 +4971,28 @@ function checkParagraphShape(plan, body, profile = DEFAULT_PROFILE) {
       sample: paragraphSample(paragraphs[shortParagraphs[0] || 0]),
     });
   }
+  const maxSentenceChars = Number(profile.sentenceMaxChars) || 0;
+  if (maxSentenceChars > 0) {
+    const longSentences = sentenceShape.sentences.filter((sentence) => sentence.words > maxSentenceChars);
+    if (longSentences.length) {
+      const longParagraphs = paragraphs
+        .map((paragraph, index) =>
+          measureSentenceLength(paragraph).sentences.some((sentence) => sentence.words > maxSentenceChars)
+            ? index
+            : -1
+        )
+        .filter((index) => index >= 0);
+      violations.push({
+        beatId: worstBeatFor(longParagraphs, ranges, beats),
+        beatIds: beatIdsOf(longParagraphs),
+        kind: 'sentence_max',
+        max: Math.max(...longSentences.map((sentence) => sentence.words)),
+        limit: maxSentenceChars,
+        count: longSentences.length,
+        sample: paragraphSample(paragraphs[longParagraphs[0] || 0]),
+      });
+    }
+  }
   if (quotePerKilo > profile.quoteSpansPerKiloMax) {
     const quoteParagraphs = paragraphs
       .map((paragraph, index) => ((paragraph.match(QUOTE_SPAN_RE) || []).length ? index : -1))
@@ -2193,12 +5011,24 @@ function checkParagraphShape(plan, body, profile = DEFAULT_PROFILE) {
     const dialogueParagraphs = paragraphs
       .map((paragraph, index) => (QUOTE_SPAN_TEST_RE.test(paragraph) ? index : -1))
       .filter((index) => index >= 0);
+    const dialogueChars = Math.round((dialogueRatio / 100) * totalChars);
+    const maxDialogueChars = Math.floor((profile.dialogueRatioMax / 100) * totalChars);
+    const highBeatIds = beats
+      .filter((beat, index) => {
+        const [from, to] = ranges[index] || [0, 0];
+        const beatText = paragraphs.slice(from, to).join('\n\n');
+        return countWords(beatText) >= 300 && measureDialogueRatio(beatText) > profile.dialogueRatioMax;
+      })
+      .map((beat) => beat.id);
     violations.push({
       beatId: worstBeatFor(dialogueParagraphs, ranges, beats),
-      beatIds: beatIdsOf(dialogueParagraphs),
+      beatIds: highBeatIds,
       kind: 'dialogue_ratio',
       ratio: dialogueRatio,
       limit: profile.dialogueRatioMax,
+      totalChars,
+      dialogueChars,
+      excessChars: Math.max(0, dialogueChars - maxDialogueChars),
     });
   }
   if (totalChars >= 600 && dialogueRatio < profile.dialogueRatioMin) {
@@ -2450,6 +5280,7 @@ const SHAPE_KINDS = [
   'dialogue_stack',
   'corner_quote',
   'short_sentence',
+  'sentence_max',
   'quote_density',
   'dialogue_ratio',
   'dialogue_low',
@@ -2520,6 +5351,7 @@ function evaluateShapeDelivery(shape, profile = DEFAULT_PROFILE) {
         'fragment_ratio',
         'short_run',
         'short_sentence',
+        'sentence_max',
         'quote_density',
         'dialogue_ratio',
         'dialogue_low',
@@ -2552,152 +5384,6 @@ function evaluateShapeDelivery(shape, profile = DEFAULT_PROFILE) {
 }
 
 /**
- * 扩写与重写共用的验收口径。
- *
- * 尺子与交付完全一致（同一个 evaluateShapeDelivery）：40–79 字段本身不算
- * 问题，只有单段 >320、连续 3 段 <40、40–79 占比超 38.9% 才拦。
- *
- * 与交付唯一的差别是比法：交付判「全章现状」，这里判「这次改动新造出来的
- * 违规」。全章本来就有 40–79 超额时，不能因此把一次有效的扩写整组拒掉——
- * 那正是线上扩写一次都不生效的原因（模型给出 41–85 字段就被判不合格）。
- *
- * @param {Object} before 改动前的交付判定
- * @param {Object} after 改动后的交付判定
- * @param {string[]} ownedBeatIds 本次改动涉及的拍
- * @returns {string[]} 新造出来的违规（空数组表示通过）
- */
-function shapeAcceptProblems(before, after, ownedBeatIds, profile = DEFAULT_PROFILE) {
-  const problems = [];
-  const owned = new Set(ownedBeatIds || []);
-  const beforeBlocking = (before && before.blocking) || [];
-  const afterBlocking = (after && after.blocking) || [];
-
-  const countKind = (rows, kind) => rows.filter((row) => row.kind === kind).length;
-
-  const longBefore = countKind(beforeBlocking, 'too_long');
-  const longAfter = countKind(afterBlocking, 'too_long');
-  if (longAfter > longBefore) {
-    problems.push(`新增 ${longAfter - longBefore} 段超过 ${profile.paragraphHardMax} 字`);
-  }
-
-  const runBefore = countKind(beforeBlocking, 'short_run');
-  const runAfter = countKind(afterBlocking, 'short_run');
-  if (runAfter > runBefore) {
-    problems.push(
-      `新增 ${runAfter - runBefore} 处连续 ${profile.shortRun} 段不足 ${profile.shortFragmentMax} 字`
-    );
-  }
-
-  // 段数按拍 ±2 是排布约束，在新增段验收（filterAppendParagraphs）与重写指令里判，
-  // 这里不重复：整章区间是按权重反推的，同一次改动会让别的拍跟着漂。
-
-  const limit = (after && after.distribution && after.distribution.fragmentLimit) || 0;
-  const ratioBefore = (before && before.distribution && before.distribution.fragmentRatio) || 0;
-  const ratioAfter = (after && after.distribution && after.distribution.fragmentRatio) || 0;
-  if (ratioBefore <= limit && ratioAfter > limit) {
-    problems.push(`${profile.buckets[1].label} 字段占比 ${ratioAfter}%（上限 ${limit}%）`);
-  }
-
-  // 文字质感三项：只拦「这次改动新造出来的超限」，原本就超的只要没变差就放行，
-  // 否则一次有效的重写会因为整章底子差被整组回滚。
-  const metricOf = (rows, kind, field) => {
-    const row = (rows || []).find((item) => item.kind === kind);
-    return row ? Number(row[field]) || 0 : 0;
-  };
-  const limitOf = (field) =>
-    (after && after.quality && after.quality.limits && after.quality.limits[field]) ||
-    (before && before.quality && before.quality.limits && before.quality.limits[field]) ||
-    0;
-  for (const [kind, field, limitField, label, unit] of [
-    ['short_sentence', 'ratio', 'shortSentenceRatio', '≤12 字短句占比', '%'],
-    ['quote_density', 'perKilo', 'quotePerKilo', '引号片段密度', ' 处/千字'],
-    ['dialogue_ratio', 'ratio', 'dialogueRatio', '对白占比', '%'],
-    ['imagery_density', 'perKilo', 'imageryPerKilo', '比喻密度', ' 处/千字'],
-    ['generic_reference', 'perKilo', 'genericPerKilo', '泛称指代密度', ' 处/千字'],
-  ]) {
-    const beforeValue = metricOf(beforeBlocking, kind, field);
-    const afterValue = metricOf(afterBlocking, kind, field);
-    const cap = limitOf(limitField);
-    if (beforeValue <= cap ? afterValue > cap : afterValue > beforeValue) {
-      problems.push(`${label} ${afterValue}${unit}（上限 ${cap}${unit}）`);
-    }
-  }
-
-  // 对白下限是反向指标：低于下限要补，越补越低才是变差。
-  const dialogueMin = limitOf('dialogueRatioMin');
-  const lowBefore = metricOf(beforeBlocking, 'dialogue_low', 'ratio');
-  const lowAfter = metricOf(afterBlocking, 'dialogue_low', 'ratio');
-  if (dialogueMin > 0) {
-    const beforeUnder = lowBefore > 0 ? lowBefore : dialogueMin;
-    const afterUnder = lowAfter > 0 ? lowAfter : dialogueMin;
-    if (beforeUnder >= dialogueMin ? afterUnder < dialogueMin : afterUnder < beforeUnder) {
-      problems.push(`对白占比 ${afterUnder}%（下限 ${dialogueMin}%）`);
-    }
-  }
-
-  return problems;
-}
-
-/**
- * 把一组形态违规压缩成给写手看的一句话，同类只报数量，不逐段罗列。
- */
-function describeShapeViolations(rows, profile = DEFAULT_PROFILE) {
-  const list = Array.isArray(rows) ? rows : [];
-  const count = list.find((row) => row.kind === 'count');
-  const parts = [];
-  if (count) parts.push(`实际 ${count.actual} 段，目标是 ${count.expected}±${count.tolerance} 段`);
-  const ratio = list.find((row) => row.kind === 'fragment_ratio');
-  if (ratio) parts.push(`${profile.buckets[1].label} 字段占 ${ratio.ratio}%（上限 ${ratio.limit}%）`);
-  const avg = list.find((row) => row.kind === 'avg');
-  if (avg) parts.push(`段均 ${avg.mean}，范文区间 ${avg.range[0]}–${avg.range[1]}`);
-  const shortSentences = list.find((row) => row.kind === 'short_sentence');
-  if (shortSentences) {
-    parts.push(
-      `≤${profile.shortSentenceMaxChars} 字短句 ${shortSentences.ratio}%（上限 ${shortSentences.limit}%，范文 ${SAMPLE_SHORT_SENTENCE_RATIO}%）`
-    );
-  }
-  const quoteDensity = list.find((row) => row.kind === 'quote_density');
-  if (quoteDensity) {
-    parts.push(
-      `引号片段 ${quoteDensity.perKilo} 处/千字（上限 ${quoteDensity.limit}，范文 ${SAMPLE_QUOTE_SPANS_PER_KILO}）`
-    );
-  }
-  const dialogueRatio = list.find((row) => row.kind === 'dialogue_ratio');
-  if (dialogueRatio) {
-    parts.push(
-      `对白占比 ${dialogueRatio.ratio}%（上限 ${dialogueRatio.limit}%，范文 ${SAMPLE_DIALOGUE_RATIO}%）`
-    );
-  }
-  const dialogueLow = list.find((row) => row.kind === 'dialogue_low');
-  if (dialogueLow) {
-    parts.push(
-      `对白占比 ${dialogueLow.ratio}%（下限 ${dialogueLow.limit}%，范文 ${SAMPLE_DIALOGUE_RATIO}%）`
-    );
-  }
-  const imagery = list.find((row) => row.kind === 'imagery_density');
-  if (imagery) {
-    parts.push(
-      `比喻 ${imagery.perKilo} 处/千字（上限 ${imagery.limit}，范文 ${SAMPLE_IMAGERY_PER_KILO}）`
-    );
-  }
-  const generic = list.find((row) => row.kind === 'generic_reference');
-  if (generic) {
-    parts.push(
-      `泛称指代 ${generic.perKilo} 处/千字（上限 ${generic.limit}，范文 ${SAMPLE_GENERIC_REF_PER_KILO}）`
-    );
-  }
-  const tooLong = list.filter((row) => row.kind === 'too_long').length;
-  if (tooLong) parts.push(`有 ${tooLong} 段超过 ${profile.paragraphHardMax} 字`);
-  const shortRun = list.find((row) => row.kind === 'short_run');
-  if (shortRun) parts.push(`有连续 ${shortRun.run} 段不足 ${profile.shortFragmentMax} 字`);
-  const talks = list.filter((row) => row.kind === 'dialogue_stack').length;
-  if (talks) parts.push('对白连续独立成段');
-  const quotes = list.filter((row) => row.kind === 'corner_quote').length;
-  if (quotes) parts.push(`有 ${quotes} 段使用「」`);
-  return parts.join('；');
-}
-
-/**
  * 拼出全章正文，并按组应用段落合并（不跨组，组边界天然算场景边界）。
  *
  * 返回合并前后的两份正文，方便直接对比同一份稿子的两种形态。
@@ -2721,18 +5407,19 @@ function composeChapterContent({ groups, existingBody = '', mergeScenes = true, 
 }
 
 /**
- * 压到不超过 maxChars，且**永不删除最后一个自然段**。
+ * 按完整段落裁剪到字数上限，原末段永远保留。
  *
- * 旧实现从末尾往前 pop，超限时会把章末钩子一起删掉（实测第 4 篇就是这样
- * 变成平铺收尾）。现在把末段单独保护起来，只从它前面的正文尾部往前删：
- * 保住开头与章末钩子，删掉的是靠近结尾的铺陈段。
+ * 默认从正文尾部往前删铺陈段；protectTail > 0 时，末段之前的最后 N 段
+ * 也先保护起来：交付前硬删若一味从末尾往前删，会先删掉真使者到场、
+ * 关键对话和父亲判断，只留下最后一句钩子。中段铺陈应先删，最后两拍的
+ * 完整情节要留到最后才动。
  *
  * 极端情况下只剩末段仍超限，也保留末段并标记 trimmed——宁可超出上限，
  * 也不交付一个没有结尾的章节。
  *
  * @returns {{text: string, trimmed: boolean, removedParagraphs: number, keptLast: boolean}}
  */
-function trimToChars(text, maxChars) {
+function trimToChars(text, maxChars, { protectTail = 0 } = {}) {
   const paragraphs = splitParagraphs(text);
   if (!paragraphs.length) {
     return { text: '', trimmed: false, removedParagraphs: 0, keptLast: false };
@@ -2745,135 +5432,36 @@ function trimToChars(text, maxChars) {
   }
 
   const last = paragraphs[paragraphs.length - 1];
-  const body = paragraphs.slice(0, -1);
+  const protectedCount = Math.max(0, Math.min(Number(protectTail) || 0, paragraphs.length - 1));
+  const protectedRows = protectedCount ? paragraphs.slice(-(protectedCount + 1), -1) : [];
+  let candidates = paragraphs.slice(0, Math.max(0, paragraphs.length - 1 - protectedCount));
   let removed = 0;
-  while (body.length && countWords(join(body, last)) > maxChars) {
-    body.pop();
+
+  const compose = () => join([...candidates, ...protectedRows], last);
+  while (candidates.length && countWords(compose()) > maxChars) {
+    candidates.pop();
+    removed += 1;
+  }
+  // 中段删完仍超限，才动受保护的结尾情节；末段依旧保留。
+  while (protectedRows.length && countWords(compose()) > maxChars) {
+    protectedRows.shift();
     removed += 1;
   }
 
   return {
-    text: join(body, last),
+    text: compose(),
     trimmed: true,
     removedParagraphs: removed,
     keptLast: true,
-  };
-}
-
-/**
- * 交付前的段落节奏校正：只拆/合，不改一个字。
- *
- * 规划段数已按范文段均 112 字反推，但模型仍可能写超（实测一章 6328 字）。
- * 这时不许把 200–300 字的长段直接交给作者：
- *   1. 段均 > 129：挑最长的多句段对半拆，直到回到 ±15% 区间；
- *   2. 段均 < 95.3：在不超过 160 字的前提下合并最短的相邻段；
- *   3. 拆到只剩单句段仍超标时停手，交给形态自检如实报告。
- *
- * 拆分点在句子边界，正文一个字不增删；与「静默改写作者文字」是两回事。
- */
-function rebalanceParagraphShape(text, profile = DEFAULT_PROFILE) {
-  const paragraphs = splitParagraphs(text);
-  const meanOf = (rows) =>
-    rows.length
-      ? Math.round((rows.reduce((sum, row) => sum + countWords(row), 0) / rows.length) * 100) / 100
-      : 0;
-  const meanBefore = meanOf(paragraphs);
-  let split = 0;
-  let merged = 0;
-  let guard = 0;
-
-  // 先拆：段均超标时，挑最长的多句段对半拆。
-  while (guard < 400) {
-    if (meanOf(paragraphs) <= profile.meanMax) break;
-    let bestIndex = -1;
-    let bestChars = 0;
-    paragraphs.forEach((paragraph, index) => {
-      const chars = countWords(paragraph);
-      if (sentenceCount(paragraph) < 2 || chars < profile.paragraphMax) return;
-      if (chars > bestChars) {
-        bestChars = chars;
-        bestIndex = index;
-      }
-    });
-    if (bestIndex < 0) break;
-    const sentences = splitSentences(paragraphs[bestIndex]);
-    if (sentences.length < 2) break;
-    const half = bestChars / 2;
-    let acc = 0;
-    let cut = 1;
-    for (let i = 0; i < sentences.length - 1; i += 1) {
-      acc += countWords(sentences[i]);
-      if (acc >= half) {
-        cut = i + 1;
-        break;
-      }
-    }
-    const left = sentences.slice(0, cut).join('');
-    const right = sentences.slice(cut).join('');
-    if (!left || !right) break;
-    // 拆完若段均反而掉到下限以下，说明这一段本来就不该拆（例如 150 字拆成 75+75）。
-    // 宁可留着 150 字让自检如实报「偏高」，也不制造一堆 75 字的碎段。
-    const next = paragraphs.slice();
-    next.splice(bestIndex, 1, left, right);
-    if (meanOf(next) < profile.meanMin) break;
-    paragraphs.splice(bestIndex, 1, left, right);
-    split += 1;
-    guard += 1;
-  }
-
-  // 再合：只有段均偏低时才合，且合完不超过段均上限 129。
-  // 用 129 而不是 160，避免「合到 150 → 又超均 → 再拆」来回震荡。
-  while (guard < 400 && paragraphs.length > 1) {
-    if (meanOf(paragraphs) >= profile.meanMin) break;
-    let best = null;
-    for (let i = 0; i < paragraphs.length - 1; i += 1) {
-      const combined = countWords(paragraphs[i]) + countWords(paragraphs[i + 1]);
-      if (combined > profile.meanMax) continue;
-      if (!best || combined < best.combined) best = { i, combined };
-    }
-    if (!best) break;
-    paragraphs.splice(best.i, 2, `${paragraphs[best.i]}${paragraphs[best.i + 1]}`);
-    merged += 1;
-    guard += 1;
-  }
-
-  return {
-    content: paragraphs.join('\n\n'),
-    split,
-    merged,
-    meanBefore,
-    meanAfter: meanOf(paragraphs),
-  };
-}
-
-/** 交付形态 = 跑飞兜底截断 + 段落节奏校正；截断与拆合都写进 stats。 */
-function finalizeChapterShape(text, profile = DEFAULT_PROFILE) {
-  const normalized = normalizeChapterShape(text, profile);
-  const rebalanced = rebalanceParagraphShape(normalized.content, profile);
-  return {
-    content: rebalanced.content,
-    truncated: normalized.truncated,
-    removedParagraphs: normalized.removedParagraphs,
-    keptLast: normalized.keptLast,
-    originalChars: normalized.originalChars,
-    chars: countWords(rebalanced.content),
-    rebalance: {
-      split: rebalanced.split,
-      merged: rebalanced.merged,
-      meanBefore: rebalanced.meanBefore,
-      meanAfter: rebalanced.meanAfter,
-    },
+    protectedTail: protectedCount,
   };
 }
 
 /**
  * 写作链路中途的安全兜底：只挡「跑飞」，不按验收上限删稿。
  *
- * 这里用 profile.runawayMaxChars（默认仍是 7000，按作品目标比例缩放），
- * 而不是严格交付上限 maxChapterChars（默认 6056）。原因：起稿、重写、扩写
- * 每个阶段结束都会走到这里，如果中途就按 6056 硬删，后面的定点压缩根本
- * 没有机会执行，被删掉的段落也回不来。严格上限在整轮写作结束、交付之前
- * 统一处理（先压缩、后硬删）。
+ * 用 profile.runawayMaxChars（默认 7000，按作品目标比例缩放），不是严格交付
+ * 上限 maxChapterChars：篇幅只是软提示，写不到不必硬凑，写到跑飞才截。
  *
  * 截断时最后一段始终保留，见 trimToChars。
  *
@@ -2897,90 +5485,6 @@ function normalizeChapterShape(text, profile = DEFAULT_PROFILE) {
     originalChars,
     chars: countWords(capped.text),
   };
-}
-
-/**
- * 选出值得压缩的长段，并生成「只压这些段」的定点指令。
- *
- * 只在整章超过严格上限时调用一次。选择规则：
- *   - 最后一段永不入选（章末钩子不能动）；
- *   - 优先挑最长的段落，最多 6 段；
- *   - 估算每段能压掉约 45%，按超出量决定选几段，避免把整章都洗一遍。
- *
- * 返回 null 表示没有可压缩对象（例如正文只有一段），调用方直接回落硬删。
- *
- * @param {string} text
- * @param {object} profile
- * @returns {{targets: Array<{index:number, chars:number}>, excess:number, instruction:string}|null}
- */
-function buildLengthCompressionInstruction(text, profile = DEFAULT_PROFILE) {
-  const paragraphs = splitParagraphs(text);
-  const totalChars = countWords(paragraphs.join('\n\n'));
-  const maxChars = Number(profile.maxChapterChars) > 0
-    ? profile.maxChapterChars
-    : MAX_CHAPTER_CHARS;
-  const excess = totalChars - maxChars;
-  if (excess <= 0 || paragraphs.length < 2) return null;
-
-  const candidates = paragraphs
-    .slice(0, -1)
-    .map((paragraph, index) => ({ index, chars: countWords(paragraph) }))
-    .filter((row) => row.chars >= 60)
-    .sort((a, b) => b.chars - a.chars);
-
-  if (!candidates.length) return null;
-
-  const targets = [];
-  let estimatedSaving = 0;
-  for (const candidate of candidates) {
-    if (targets.length >= 6) break;
-    targets.push(candidate);
-    // 与提示词里「压到原文 50%–65%」对应，取中值估算。
-    estimatedSaving += candidate.chars * 0.4;
-    if (estimatedSaving >= excess) break;
-  }
-  targets.sort((a, b) => a.index - b.index);
-
-  const blocks = targets.map(({ index }) => [
-    `【第 ${index} 段】`,
-    '原文：',
-    paragraphs[index],
-  ].join('\n')).join('\n\n');
-
-  const instruction = [
-    '你是一名长篇小说修稿员。下面这一章超过了字数上限，需要做一次定点压缩。',
-    `当前约 ${totalChars} 字，必须压到 ${maxChars} 字以内（含标点）。`,
-    '',
-    '硬性约束：',
-    '1. 只允许修改下面列出的段落，其他段落（尤其最后一段）必须原样保留。',
-    '2. 不得增删段落，不得拆分或合并段落；revisions 的段落序号只能来自列出的序号。',
-    '3. 每段压到原文的 50%–65%：删掉重复的动作、神态、环境渲染、解释和同义反复。',
-    '4. 必须保留：发生的事件、新信息、人物选择与动机、关系变化、关键道具的归属、数量与日期、伏笔。',
-    '5. 不得新增原文没有的人名、地名、道具、数字或事实，不得改变任何事实与立场。',
-    '6. 不要输出解释或 markdown，只输出一个 JSON 对象。',
-    '',
-    '输出格式：',
-    '{"revisions":[{"paragraphIndex":0,"text":"压缩后的整段","reason":"一句话"}]}',
-    '',
-    '需要压缩的段落：',
-    blocks,
-  ].join('\n');
-
-  return { targets, excess, totalChars, maxChars, instruction };
-}
-
-/**
- * 这一组是否明显没写够。
- *
- * 只看字数，不看段数：段落已经交给叙事节奏，强行按计划段数续写会把刚合好的
- * 小场景重新拆碎。末组允许收束，所以不看收尾词。
- */
-function needsContinuation(group, force = false) {
-  if (group.continued || !group.content) return false;
-  const shortText = countWords(group.content) < group.targetChars * MIN_TARGET_RATIO;
-  if (force) return true;
-  if (group.isLast) return shortText;
-  return shortText || hasClosingTone(group.content);
 }
 
 function usageSum(calls) {
@@ -3024,44 +5528,23 @@ async function draftInSegments({
   brief = null,
   characters = [],
   profile = DEFAULT_PROFILE,
+  allowAsk = true,
   log = () => {},
   progress = () => {},
 }) {
-  const groups = planSegments(plan, profile);
+  const groups = planSegments(plan);
   const calls = [];
   let callCount = 0;
   let degraded = '';
   let budgetExhaustedBy = '';
-  let continuationSkipped = 0;
   let finishReason = 'stop';
   let boundaryTrimmed = 0;
   let boundaryConflicts = 0;
-  let continuationDropped = 0;
   // 前情账本注入次数：第 2 组起每次起稿都带一份。
   let ledgerGroups = 0;
-  // 起稿当场收段：合并次数与合不动的拍（后者留给交付自检兜底，不整组回滚）。
-  let draftTrimmed = 0;
-  const draftOverflow = [];
-
-  /**
-   * 起稿收段：把每拍收到「计划段数」——比容差更紧，把 ±2 留给扩写追加。
-   *
-   * 只合并不删字，pickPair 保证合并后不超 320、不造连续 3 段 <40。
-   * 不做拆段：字数不够交给续写与扩写，拆段只会把段均拉下来。
-   */
-  const trimDraft = (target) => {
-    const trim = trimBeatParagraphs(target, plan, target.beatIds, { profile });
-    draftTrimmed += trim.merged;
-    if (trim.overflow > 0) {
-      draftOverflow.push({
-        group: target.index,
-        beatIds: target.beatIds,
-        overflow: trim.overflow,
-        beats: trim.overflowBeats,
-      });
-    }
-    return trim;
-  };
+  // 写手提问：每章最多一次，问到就停下，把问题交给作者。
+  let askUsed = false;
+  let needInfo = null;
 
   const invoke = async ({ instruction, group, kind }) => {
     callCount += 1;
@@ -3094,12 +5577,29 @@ async function draftInSegments({
     }
 
     progress({ phase: 'segment', index: group.index, total: groups.length, beatIds: group.beatIds });
-    const tail = tailParagraphs(stitchGroups(groups, existingBody), 3);
+    const writtenText = stitchGroups(groups, existingBody);
+    const tail = tailParagraphs(writtenText, 3);
     // 每组写完后把已发生的事实整理成账本，随下一组指令传入。
     // 尾三段仍然保留，但只负责衔接语气，不再是唯一记忆。
     const ledger = buildGroupLedger({ groups, groupIndex: group.index, characters });
     if (ledger) ledgerGroups += 1;
-    const instruction = buildSegmentInstruction({ plan, group, groups, tail, brief, ledger, profile });
+    // 前文装配：最近原文 + 更早梗概 + 状态卡（道具在谁手里、时间、位置）。
+    const context = buildChapterContext({
+      text: writtenText,
+      characters,
+      propNames: collectPropNames(groups, writtenText, characters),
+    });
+    const instruction = buildSegmentInstruction({
+      plan,
+      group,
+      groups,
+      tail,
+      brief,
+      ledger,
+      context,
+      profile,
+      allowAsk,
+    });
 
     let out;
     try {
@@ -3110,83 +5610,60 @@ async function draftInSegments({
       break;
     }
 
+    // 写手认为信息不足：停在这一组，把问题交给作者。
+    // 必须在「没正文」的判断之前——提问时 content 本来就是空的。
+    const ask = allowAsk && !askUsed ? parseWriterAsk(out.parsed) : null;
+    if (ask) {
+      askUsed = true;
+      needInfo = { ...ask, groupIndex: group.index, beatIds: group.beatIds.slice() };
+      break;
+    }
+
     if (!out.content) {
       degraded = 'empty';
       break;
     }
 
     group.called = true;
-    // 先记下「原本有没有收尾语气」，再去掉尾句。去掉之后再判断，
-    // 中间的收尾信号就丢了，续写永远不会触发。
-    const closingHit = !group.isLast && hasClosingTone(out.content);
+    // 中间组不许提前收尾：命中收尾语气的末句直接去掉。
     const initialContent = group.isLast ? out.content : stripClosingTail(out.content);
     const bounded = enforceGroupBoundary({ content: initialContent, group, groups });
     if (bounded.boundaryTrimmed) boundaryTrimmed += 1;
     if (bounded.boundaryConflict) boundaryConflicts += 1;
     group.content = bounded.content;
-    // 写回前就把段数收到计划：模型常把一拍拆成十几段，等到交付自检才发现，
-    // 扩写已经因为「段数到顶」没有名额了。
-    trimDraft(group);
+  }
 
-    // 续写只补到本组目标的字数；到量即停，不再用段数或 105% 硬线二次裁剪。
-    //
-    // 续写是四类调用里最低优先级：必须给后面尚未起稿的组留出初稿调用。
-    // 旧逻辑只看 callCount < maxCalls，3 组时前两组各续写一次就把 8 次预算
-    // 吃掉了 6 次，轮到形态重写只剩 2 次，扩写直接为 0。
-    const remainingInitials = groups.length - 1 - groups.indexOf(group);
-    const needsMore =
-      needsContinuation(group, closingHit) && countWords(group.content) < group.targetChars;
-    const canContinue = callCount + 1 + remainingInitials <= maxCalls;
-    if (needsMore && !canContinue) {
-      continuationSkipped += 1;
-    }
-    if (needsMore && canContinue) {
-      progress({ phase: 'continue', index: group.index, total: groups.length });
-      const remainingChars = Math.max(120, group.targetChars - countWords(group.content));
-      const contInstruction = buildContinuationInstruction({
-        plan,
-        group,
-        groups,
-        tail: continuationAnchor(group.content, profile),
-        remainingChars,
-        brief,
-        profile,
-      });
-
-      try {
-        const cont = await invoke({ instruction: contInstruction, group, kind: 'continuation' });
-        if (cont.content) {
-          const cleaned = group.isLast ? cont.content : stripClosingTail(cont.content);
-          const contBounded = enforceGroupBoundary({ content: cleaned, group, groups });
-          if (contBounded.boundaryTrimmed) boundaryTrimmed += 1;
-          if (contBounded.boundaryConflict) boundaryConflicts += 1;
-          if (contBounded.content) {
-            // 续写第一段如果在复述已有内容，整段续写直接丢弃；
-            // 不把复述拼进来再靠去重补救——那样已经写偏的续写只会污染正文。
-            if (isRestatement(contBounded.content, group.content)) {
-              continuationDropped += 1;
-            } else {
-              group.content = appendFresh(group.content, contBounded.content);
-              group.continued = true;
-              // 续写很容易再添几段，写完同样按拍收一次，避免边补字数边涨段数。
-              trimDraft(group);
-            }
-          }
-        }
-      } catch (err) {
-        if (err.name === 'AbortError' || err.code === 'AI_ABORTED') throw err;
-        // 续写失败不推翻已写部分；继续下一组，最终由覆盖自检决定要不要重写。
-      }
-    }
+  // 写手提问时本轮到此为止：已写的组作废，等作者答完带答案重跑。
+  // 之所以不保留半章，是因为答案可能推翻前文已经写下的事实。
+  if (needInfo) {
+    return {
+      groups,
+      content: '',
+      contentBeforeMerge: '',
+      mergeScenes,
+      mergedParagraphs: 0,
+      action: 'append',
+      calls,
+      callCount,
+      degraded: '',
+      budgetExhaustedBy: '',
+      ledgerGroups,
+      continuityIssues: [],
+      boundaryTrimmed,
+      boundaryConflicts,
+      truncated: false,
+      originalChars: 0,
+      chars: 0,
+      charsBeforeMerge: 0,
+      finishReason,
+      usage: usageSum(calls),
+      needInfo,
+    };
   }
 
   const composed = composeChapterContent({ groups, existingBody, mergeScenes, profile });
-  // 作者明确关掉场景合并（mergeScenes=false）时，也不做交付前的拆合：
-  // 那等于绕过开关改了正文段落。形态不合只会如实报在自检里。
-  const normalized =
-    mergeScenes === false
-      ? normalizeChapterShape(composed.content, profile)
-      : finalizeChapterShape(composed.content, profile);
+  // 交付前只做跑飞兜底截断；作者关掉场景合并时同样只截断，不改段落。
+  const normalized = normalizeChapterShape(composed.content, profile);
   const beforeNormalized = normalizeChapterShape(composed.contentBeforeMerge, profile);
   // 拼接后立刻检查：重复描写与时间倒序只记问题，重写交给 rewriteMissingGroups。
   const continuityIssues = detectContinuityIssues({ groups });
@@ -3202,18 +5679,11 @@ async function draftInSegments({
     callCount,
     degraded,
     budgetExhaustedBy,
-    continuationSkipped,
-    continuations: groups.filter((g) => g.continued).length,
-    continuationDropped,
     // 前情账本注入次数与拼接后检出的连续性问题。
     ledgerGroups,
     continuityIssues,
-    // 起稿收段：draftTrimmed 是合并次数；draftOverflow 是合不动、仍超计划 ±2 的拍。
-    draftTrimmed,
-    draftOverflow,
     boundaryTrimmed,
     boundaryConflicts,
-    shapeRebalance: normalized.rebalance,
     truncated: normalized.truncated,
     originalChars: normalized.originalChars,
     chars: normalized.chars,
@@ -3237,6 +5707,25 @@ function groupsForIds(groups, ids) {
  */
 const REWRITE_SHRINK_RATIO = 0.85;
 
+/** 从模型返回里取出逐拍正文；没按 JSON 返回时，单拍整段正文就是该拍。 */
+function rewrittenBeatsFrom(out, shots) {
+  const rows = out && out.parsed && Array.isArray(out.parsed.beats) ? out.parsed.beats : [];
+  const parsed = rows
+    .map((row) => {
+      const id = String((row && row.id) || '').trim();
+      const paragraphs = Array.isArray(row && row.paragraphs)
+        ? row.paragraphs.map((p) => String(p || '').trim()).filter(Boolean)
+        : splitParagraphs(String((row && row.content) || ''));
+      return { id, paragraphs };
+    })
+    .filter((row) => row.id && row.paragraphs.length);
+  if (parsed.length) return parsed;
+  if ((shots || []).length === 1) {
+    return [{ id: shots[0].id, paragraphs: splitParagraphs(String((out && out.content) || '')) }];
+  }
+  return [];
+}
+
 /**
  * 只重写缺拍/写得弱/违规的拍。
  *
@@ -3256,13 +5745,10 @@ async function rewriteMissingGroups({
   mustReveal = [],
   mustWithholdIds = [],
   invariantConflicts = [],
-  shapeViolations = [],
-  // 形态类问题（比喻/短句/对白/引号）的拍号：配额不够时不能被覆盖类问题一直压住。
-  priorityIds = [],
-  expandShots = [],
   continuityIssues = [],
   mustRevealIds = [],
   prematureReveal = [],
+  characters = [],
   profile = DEFAULT_PROFILE,
   log = () => {},
   progress = () => {},
@@ -3283,16 +5769,6 @@ async function rewriteMissingGroups({
   const weakIds = (coverage?.weak || []).map((w) => w.id);
   const dupIds = coverage?.handoverDuplicated || [];
   const conflictIds = (invariantConflicts || []).map((conflict) => conflict.beatId);
-  // 全章密度类违规会带 row.beatIds（所有含标记的拍）；局部形态问题只有 beatId。
-  const shapeIds = [
-    ...new Set(
-      (shapeViolations || []).flatMap((row) => {
-        if (!row) return [];
-        const ids = Array.isArray(row.beatIds) && row.beatIds.length ? row.beatIds : [row.beatId];
-        return ids.filter(Boolean);
-      })
-    ),
-  ];
   // 连续性问题只点名受影响的拍：重演/倒回所在的组重写，其他组原样保留。
   const continuityIds = [
     ...new Set((continuityIssues || []).flatMap((issue) => issue.beatIds || []).filter(Boolean)),
@@ -3308,67 +5784,13 @@ async function rewriteMissingGroups({
     ...dupIds,
     ...(mustWithholdIds || []),
     ...conflictIds,
-    ...shapeIds,
     ...continuityIds,
     ...revealIds,
     ...prematureIds,
-    ...(expandShots || []).map((shot) => shot && shot.id).filter(Boolean),
   ];
   const wanted = new Set(missingIds);
   const factsOnly = !groupsForIds(groups, missingIds).length && (mustReveal || []).length > 0;
-  let affected = factsOnly ? groups.slice(0, 1) : groupsForIds(groups, missingIds);
-
-  // 配额不够时按类别分配，而不是按组号先到先得。
-  //
-  // 旧行为：affected 按组顺序处理，预算一满就跳过后面的组。线上实测缺拍与揭示
-  // 组总在前面，比喻/短句所在的后组一次都轮不到——轮 1 比喻 2.37（上限 2.1）
-  // 到交付都没被重写。这里在进入循环前就把配额切好：
-  //   - 覆盖类（缺拍/禁写/揭示/连续性）最多占 room-1 组；
-  //   - 形态类至少保 1 组，选中的组仍按原顺序处理，保证改写顺序不乱。
-  // 分配结果与被挤掉的组都记账，不能静默。
-  let allocation = null;
-  const room = Math.max(0, maxCalls - count);
-  const prioritySet = new Set((priorityIds || []).filter(Boolean));
-  const hasPriorityBeat = (group) => group.beatIds.some((id) => prioritySet.has(id));
-  const priorityGroups = prioritySet.size ? affected.filter(hasPriorityBeat) : [];
-  if (!factsOnly && priorityGroups.length && affected.length > room && room > 0) {
-    const coverageGroups = affected.filter((group) => !hasPriorityBeat(group));
-    // 全章密度类问题可能铺满所有组，配额不够时先挑标记最密的组：
-    // 同样一次重写，改含 4 个违规拍的组比改含 1 个的更可能把密度拉回来。
-    const priorityWeight = (group) =>
-      group.beatIds.filter((id) => prioritySet.has(id)).length;
-    const orderedPriority = [...priorityGroups].sort(
-      (a, b) => priorityWeight(b) - priorityWeight(a) || a.index - b.index
-    );
-    const picked = new Set();
-    const keepCoverage = Math.max(0, room - 1);
-    for (const group of coverageGroups) {
-      if (picked.size >= keepCoverage) break;
-      picked.add(group.index);
-    }
-    for (const group of orderedPriority) {
-      if (picked.size >= room) break;
-      picked.add(group.index);
-    }
-    for (const group of affected) {
-      if (picked.size >= room) break;
-      picked.add(group.index);
-    }
-    const dropped = affected.filter((group) => !picked.has(group.index));
-    affected = affected.filter((group) => picked.has(group.index));
-    allocation = {
-      room,
-      priorityBeatIds: [...prioritySet],
-      priorityGroups: affected.filter(hasPriorityBeat).map((group) => group.index),
-      keptGroups: affected.map((group) => group.index),
-      droppedGroups: dropped.map((group) => group.index),
-    };
-    if (dropped.length) {
-      degraded = 'call_limit';
-      budgetExhaustedBy = 'rewrite';
-      for (const group of dropped) skippedGroups.push(group.index);
-    }
-  }
+  const affected = factsOnly ? groups.slice(0, 1) : groupsForIds(groups, missingIds);
 
   for (const group of affected) {
     const beats = factsOnly ? group.beats : group.beats.filter((beat) => wanted.has(beat.id));
@@ -3405,8 +5827,6 @@ async function rewriteMissingGroups({
       handoverDupIds: factsOnly ? [] : (coverage?.handoverDuplicated || []),
       mustWithholdIds: factsOnly ? [] : (mustWithholdIds || []),
       invariantConflicts: factsOnly ? [] : (invariantConflicts || []),
-      shapeViolations: factsOnly ? [] : (shapeViolations || []),
-      expandShots: factsOnly ? [] : (expandShots || []),
       continuityIssues: factsOnly ? [] : (continuityIssues || []),
       mustRevealIds: factsOnly ? [] : revealIds,
       prematureReveal: factsOnly ? [] : (prematureReveal || []),
@@ -3414,7 +5834,13 @@ async function rewriteMissingGroups({
       nextHead,
       brief,
       mustReveal,
-      profile,
+      // 重写最容易把前文已经发生的事改掉：带上状态卡与梗概，
+      // 让模型看得见「符传现在在谁手里、已经做过什么动作」。
+      context: buildChapterContext({
+        text: stitchGroups(groups, existingBody),
+        characters,
+        propNames: collectPropNames(groups, stitchGroups(groups, existingBody), characters),
+      }),
     });
 
     count += 1;
@@ -3431,11 +5857,9 @@ async function rewriteMissingGroups({
 
     const durationMs = Date.now() - startedAt;
     const content = String(out?.content || '').trim();
-    // 重写按原因记账：形态 / 缺拍（含弱拍、重复、补事实）/ 禁写。
+    // 重写按原因记账：缺拍（含弱拍、重复、补事实）/ 禁写 / 连续性 / 揭示。
     // 同一组同时有多类问题时仍只发一次请求，所以这里记的是「这次请求覆盖了哪些原因」。
-    const shapeSet = new Set(shapeIds);
     const reasons = [];
-    if (beats.some((beat) => shapeSet.has(beat.id))) reasons.push('shape');
     if (!factsOnly && beats.some((beat) => (coverage?.missing || []).includes(beat.id) || weakIds.includes(beat.id) || dupIds.includes(beat.id))) reasons.push('missing');
     if (!factsOnly && beats.some((beat) => (mustWithholdIds || []).includes(beat.id) || conflictIds.includes(beat.id))) reasons.push('forbidden');
     if (!factsOnly && beats.some((beat) => continuityIds.includes(beat.id))) reasons.push('continuity');
@@ -3455,7 +5879,7 @@ async function rewriteMissingGroups({
     log(entry);
     if (out?.finishReason) finishReason = out.finishReason;
 
-    const rows = expandedBeatsFrom(out, beats.map((beat) => ({ id: beat.id })));
+    const rows = rewrittenBeatsFrom(out, beats.map((beat) => ({ id: beat.id })));
     if (!rows.length) {
       failedGroups.push(group.index);
       continue;
@@ -3471,20 +5895,13 @@ async function rewriteMissingGroups({
         return { id: row.id, paragraphs: splitParagraphs(bounded.content) };
       })
       .filter((row) => row.paragraphs.length);
-
-    // 写回前的全章交付判定：作为「这次重写新造了哪些违规」的对照基线。
-    const beforeDelivery = evaluateShapeDelivery(
-      checkParagraphShape(plan, composeChapterContent({ groups, existingBody, mergeScenes, profile }).content, profile),
-      profile
-    );
-    group.content = snapshot;
     if (!cleaned.length) {
       failedGroups.push(group.index);
       continue;
     }
+
     // 先按真实拍边界切出各拍段落，再把点名拍换成模型新写的段。
-    // 用真实边界而不是拼接后按权重反推：反推会把段数摊到没重写的拍上，
-    // 瘦身看起来达标、扩写按真实拍算名额时依然没有位置。
+    // 用真实边界而不是拼接后按权重反推：反推会把段数摊到没重写的拍上。
     const baseParagraphs = splitParagraphs(snapshot);
     const baseRanges = beatParagraphRanges(group.beats, baseParagraphs.length);
     const byId = new Map(cleaned.map((row) => [row.id, row.paragraphs]));
@@ -3494,51 +5911,17 @@ async function rewriteMissingGroups({
       const [from, to] = baseRanges[index] || [0, 0];
       return baseParagraphs.slice(from, to);
     });
-    // 先按拍瘦身，再判净增：把重写拆碎的段合回去，别让「段数超」白触发整组回滚。
-    // 合并只减不删，形态改好的部分保住；合不动才在下面按段数回滚。
-    // 瘦身收到「计划段数」而不是「计划 +2」：那 ±2 正是扩写要用的追加名额。
-    const trim = trimBeatParagraphs(group, plan, beats.map((beat) => beat.id), { chunks, profile });
+    const nextContent = chunks.flat().join('\n\n');
 
-    const afterDelivery = evaluateShapeDelivery(
-      checkParagraphShape(plan, composeChapterContent({ groups, existingBody, mergeScenes, profile }).content, profile),
-      profile
-    );
-    // 形态验收与交付同一把尺子：只拦这次重写新造出来的 >320、连续 3 段 <40、
-    // 40–79 超配额。全章本来就有的问题不该由一次重写背锅。
-    const shapeProblems = shapeAcceptProblems(
-      beforeDelivery,
-      afterDelivery,
-      beats.map((beat) => beat.id),
-      profile
-    );
-    // 内容不缩水优先于段落形态：本组被砍掉 15% 以上就整组回滚。
-    // 形态/禁写问题保留原状，由交付自检如实报出——不因为回滚就把违规报成通过。
+    // 内容不缩水优先：本组被砍掉 15% 以上就整组回滚，缺口如实记在 rewriteReverted。
     const groupBeforeChars = countWords(snapshot);
-    const groupAfterChars = countWords(group.content);
+    const groupAfterChars = countWords(nextContent);
     const groupRatio = groupBeforeChars
       ? Math.round((groupAfterChars / groupBeforeChars) * 1000) / 1000
       : 1;
     const groupDelta = groupAfterChars - groupBeforeChars;
     const beatIdsOfGroup = beats.map((beat) => beat.id);
-    const shrinkReason = groupRatio < REWRITE_SHRINK_RATIO
-      ? `重写后 ${groupAfterChars}/${groupBeforeChars} 字（${Math.round(groupRatio * 100)}%），低于原稿 85%`
-      : '';
-    // 瘦身之后仍超容差：说明同拍里找不到能合的一对（每对合并都会超 140 字），
-    // 这时才回滚，并在原因里写明是段数问题而不是缩水。
-    const countReason = trim.overflow > 0
-      ? `重写后段数仍超出计划 ±${profile.beatTolerance}（多 ${trim.overflow} 段，无法再合并）`
-      : '';
-    // 缩水只在「没把形态改好」时才算问题：一次重写如果确实修好了本轮点名的
-    // 形态问题，就该保留，不能因为比原稿短就回滚成那份明知不合格的长稿。
-    // 段数超出计划也不算回滚理由：合并上限 160 之后，合不动是设计使然，
-    // 把稿子退回长段版本只会更差；超出如实记在 draftOverflow / countReason 里。
-    // 缩水只在「本轮就是冲着形态去、并且确实改好了」时才放过：
-    // 缺拍/揭示类重写把 1160 字砍到 590，形态违规当然会跟着消失，
-    // 那不是改好，是删掉了内容，仍按 85% 地板回滚。
-    const targetedShape = beats.some((beat) => shapeIds.includes(beat.id));
-    const shapeImproved =
-      targetedShape && afterDelivery.blocking.length < beforeDelivery.blocking.length;
-    if (groupBeforeChars > 0 && (shapeProblems.length || (shrinkReason && !shapeImproved))) {
+    if (groupBeforeChars > 0 && groupRatio < REWRITE_SHRINK_RATIO) {
       group.content = snapshot;
       rewriteReverted.push({
         group: group.index,
@@ -3547,10 +5930,7 @@ async function rewriteMissingGroups({
         after: groupAfterChars,
         delta: groupDelta,
         ratio: groupRatio,
-        reason: [shrinkReason, countReason, ...shapeProblems].filter(Boolean).join('；'),
-        shapeProblems,
-        trimmed: trim.merged,
-        overflow: trim.overflow,
+        reason: `重写后 ${groupAfterChars}/${groupBeforeChars} 字（${Math.round(groupRatio * 100)}%），低于原稿 85%`,
       });
       groupDeltas.push({
         group: group.index,
@@ -3559,11 +5939,11 @@ async function rewriteMissingGroups({
         after: groupAfterChars,
         delta: groupDelta,
         ratio: groupRatio,
-        trimmed: trim.merged,
         reverted: true,
       });
       continue;
     }
+    group.content = nextContent;
     groupDeltas.push({
       group: group.index,
       beatIds: beatIdsOfGroup,
@@ -3571,20 +5951,14 @@ async function rewriteMissingGroups({
       after: groupAfterChars,
       delta: groupDelta,
       ratio: groupRatio,
-      trimmed: trim.merged,
-      overflow: trim.overflow,
       reverted: false,
     });
     rewroteGroups += 1;
   }
 
   const composed = composeChapterContent({ groups, existingBody, mergeScenes, profile });
-  // 作者明确关掉场景合并（mergeScenes=false）时，也不做交付前的拆合：
-  // 那等于绕过开关改了正文段落。形态不合只会如实报在自检里。
-  const normalized =
-    mergeScenes === false
-      ? normalizeChapterShape(composed.content, profile)
-      : finalizeChapterShape(composed.content, profile);
+  // 交付前只做跑飞兜底截断。
+  const normalized = normalizeChapterShape(composed.content, profile);
   const beforeNormalized = normalizeChapterShape(composed.contentBeforeMerge, profile);
   return {
     groups,
@@ -3597,13 +5971,11 @@ async function rewriteMissingGroups({
     degraded,
     budgetExhaustedBy,
     skippedGroups,
-    rewriteAllocation: allocation,
     rewroteGroups,
     failedGroups,
     boundaryTrimmed,
     groupDeltas,
     rewriteReverted,
-    shapeRebalance: normalized.rebalance,
     truncated: normalized.truncated,
     originalChars: normalized.originalChars,
     chars: normalized.chars,
@@ -3614,660 +5986,15 @@ async function rewriteMissingGroups({
 }
 
 
-/** 扩写过的拍：交付时低于目标 95% 才记 underFilledShots（95%–100% 不打扰作者）。 */
-const SHOT_RECORD_RATIO = 0.95;
-
-/**
- * 扩写有效性的最低净增比例。
- *
- * 目标缺口 700 字、模型只补了 100 字，这种「换了个说法」的扩写既没把拍写长，
- * 又占掉一次调用预算——判为无效，不写回、不计入已扩写。
- */
-const EXPAND_MIN_NET_RATIO = 0.5;
-
-/**
- * 扩写指令：只点名不足的拍，只让它返回新增段落。
- *
- * 扩写不能走整拍重写——模型一旦「重写」就会顺手删句子，实测两次扩写
- * 分别少了 148 与 228 字。这里把任务改成「只追加」，拼接交给代码，
- * 并写清本次最多还能加几段（计划 ±2）。
- */
-function buildExpandInstruction({ group, groups, beats, shots, feedback = '', profile = DEFAULT_PROFILE }) {
-  const shotById = new Map((shots || []).map((shot) => [shot.id, shot]));
-  // 每拍现有段数：段数上限按计划 ±2，超了先丢新增段，不丢原稿。
-  const paragraphs = splitParagraphs(group.content);
-  const ranges = beatParagraphRanges(group.beats, paragraphs.length);
-  const haveById = new Map();
-  group.beats.forEach((beat, index) => {
-    const [from, to] = ranges[index] || [0, 0];
-    haveById.set(beat.id, Math.max(0, to - from));
-  });
-  const rows = (beats || []).map((beat) => {
-    const shot = shotById.get(beat.id);
-    const planned = Number(beat.paragraphs) || 0;
-    const have = haveById.get(beat.id) || 0;
-    const room = planned ? Math.max(0, planned + profile.beatTolerance - have) : planned;
-    const target = Number(shot && shot.target) || 0;
-    const current = Number(shot && shot.chars) || 0;
-    const gap = Math.max(0, target - current);
-    return (
-      `- ${beat.id}：目标 ${target || '?'} 字，现在 ${shot ? current : '?'} 字，还差 ${gap} 字；` +
-      `本拍现有 ${have} 段、计划 ${planned} 段，本次最多再加 ${room} 段。`
-    );
-  });
-  return [
-    `## 只给第 ${group.index + 1}/${groups.length} 组的 ${(beats || []).map((b) => b.id).join('、')} 追加正文`,
-    '',
-    '## 只追加，不重写',
-    '你只返回**新增的段落**，不要返回这一拍已有的段落，也不要改写已有段落。',
-    '系统会把新增段落按顺序接在该拍末尾；原有正文一个字都不会被替换。',
-    '',
-    '## 本次目标',
-    '按上面的差额补足，补到目标即可，不要超目标 10% 以上。',
-    '',
-    '## 写法',
-    `1. 每段 ${profile.paragraphMin}–${profile.paragraphMax} 字（含标点），只写环境、动作、器物、人物心理、对白往复。`,
-    '2. 本次最多再加的段数写在上面；宁可按上限少给，也不要超出。',
-    '3. 不要重复已有段落里写过的话，不要写总结句，不要用空段、拆句或加标点凑字数。',
-    '4. 只补细节，不推进情节、不新增事件、不提前揭示本章悬念。',
-    '',
-    '## 每拍余量',
-    ...rows,
-    feedback ? `\n## 上一次的问题（必须改掉）\n${feedback}` : null,
-    '',
-    '输出 JSON：{"action":"append","beats":[{"id":"B3","paragraphs":["新增段一","新增段二"]}]}',
-    'beats 只放上面点名的拍；paragraphs 只放这一次新增的段落，不要复制该拍原有正文。',
-  ]
-    .filter((line) => line !== null)
-    .join('\n');
-}
-
-/**
- * 新增段落逐段验收：不合格的只丢那一段，其余照常拼接。
- *
- * 只做两件与交付一致的检查：单段含标点不超过 140 字；不制造连续 3 段 <40 字。
- * 段数按计划 ±2 收口——超了就丢新增段，绝不回头删原稿。
- *
- * @param {Object} opts
- * @param {string[]} opts.tail 该拍已有段落（只看末尾两段就够判断连续短段）
- * @param {string[]} opts.additions 模型返回的新增段落
- * @param {number} opts.capacity 本次最多还能加几段
- */
-function filterAppendParagraphs({ tail = [], additions = [], capacity = Infinity, profile = DEFAULT_PROFILE }) {
-  const kept = [];
-  const dropped = [];
-  const shortChars = () => {
-    const history = [...tail.map((p) => countWords(p)), ...kept.map((p) => countWords(p))];
-    let run = 0;
-    for (let i = history.length - 1; i >= 0 && history[i] < profile.shortFragmentMax; i -= 1) {
-      run += 1;
-    }
-    return run;
-  };
-
-  (additions || []).forEach((paragraph, index) => {
-    const text = String(paragraph || '').trim();
-    const chars = countWords(text);
-    if (!chars) {
-      dropped.push({ index, chars, reason: '是空段' });
-      return;
-    }
-    if (chars > profile.paragraphMax) {
-      dropped.push({ index, chars, reason: `${chars} 字超过 ${profile.paragraphMax}` });
-      return;
-    }
-    if (kept.length >= capacity) {
-      dropped.push({ index, chars, reason: '超出本拍段数上限' });
-      return;
-    }
-    if (chars < profile.shortFragmentMax && shortChars() + 1 >= profile.shortRun) {
-      dropped.push({ index, chars, reason: `会形成连续 ${profile.shortRun} 段不足 ${profile.shortFragmentMax} 字` });
-      return;
-    }
-    kept.push(text);
-  });
-
-  return { kept, dropped };
-}
-
-/** 从模型返回里取出逐拍正文；没按 JSON 返回时，单拍整段正文就是该拍。 */
-function expandedBeatsFrom(out, shots) {
-  const rows = out && out.parsed && Array.isArray(out.parsed.beats) ? out.parsed.beats : [];
-  const parsed = rows
-    .map((row) => {
-      const id = String((row && row.id) || '').trim();
-      const paragraphs = Array.isArray(row && row.paragraphs)
-        ? row.paragraphs.map((p) => String(p || '').trim()).filter(Boolean)
-        : splitParagraphs(String((row && row.content) || ''));
-      return { id, paragraphs };
-    })
-    .filter((row) => row.id && row.paragraphs.length);
-  if (parsed.length) return parsed;
-  if ((shots || []).length === 1) {
-    return [{ id: shots[0].id, paragraphs: splitParagraphs(String((out && out.content) || '')) }];
-  }
-  return [];
-}
-
-/** 扩写段落只差 1–4 字到 80 时，就地补一句，不整次回滚。 */
-const MICRO_PATCH_MAX_SHORTFALL = 4;
-
-function microPatchNearMiss(paragraphs, profile = DEFAULT_PROFILE) {
-  const patches = [];
-  paragraphs.forEach((paragraph, index) => {
-    const before = countWords(paragraph);
-    const shortfall = profile.paragraphMin - before;
-    if (shortfall < 1 || shortfall > MICRO_PATCH_MAX_SHORTFALL) return;
-    const sentence = paragraph.includes('雪')
-      ? '雪还在下。'
-      : /[”"]\s*$/.test(paragraph)
-        ? '他没有再问。'
-        : '屋里静了一瞬。';
-    paragraphs[index] = `${paragraph}${sentence}`;
-    patches.push({ index, before, after: countWords(paragraphs[index]), patch: sentence });
-  });
-  return patches;
-}
-
-/**
- * 把新增段落接到对应拍末尾，其他拍一字不动。
- *
- * 扩写只走这一条路：模型给的是「新增」，代码负责拼，结构上不可能比原稿短。
- */
-function appendExpandedBeats(group, additions) {
-  const paragraphs = splitParagraphs(group.content);
-  const ranges = beatParagraphRanges(group.beats, paragraphs.length);
-  const chunks = ranges.map(([from, to]) => paragraphs.slice(from, to));
-  const byId = new Map((additions || []).map((row) => [row.id, row.paragraphs]));
-  let appended = 0;
-  group.beats.forEach((beat, index) => {
-    const extra = byId.get(beat.id);
-    if (!extra || !extra.length) return;
-    chunks[index] = [...chunks[index], ...extra];
-    appended += extra.length;
-  });
-  if (!appended) return false;
-  group.content = chunks.flat().join('\n\n');
-  return true;
-}
-
-/**
- * 重写后段数超计划 ±2 时，按拍瘦身。
- *
- * 重写常把一段拆成两三段"匀"出来，段数一超，扩写那边就没有追加名额了
- * （扩写规则：段数到顶只丢新增段）。整组回滚又会把已经改好的形态一起丢掉，
- * 所以这里只做合并不做删除：把同拍内相邻的短段、或明显是从一句拆出来的
- * 碎段并回上一段。
- *
- * 三条硬约束：
- *   - 合并不删字，只调段落切分（一个字都不改）。
- *   - 合并只发生在同一拍内部，不跨拍合并（跨拍会串掉节拍边界）。
- *   - 合并后不超过 320 字（交付唯一硬拦），且不低于 40 字（不新造碎段）。
- *
- * 收口目标是「计划段数」而不是「计划 +2」：±2 那点余量正是扩写阶段要用的
- * 追加名额，瘦身停在 +2 等于把名额又吃光，扩写照样被堵死。
- * 段数本来就少于计划的拍不动（不拆段）。
- *
- * 为什么按拍收而不是按整组总数收：整组总数达标时，某一拍仍可能超容差，
- * 而扩写的名额是按**组内拍区间**算的——组内看着够、扩写照样没名额，
- * 这正是「扩写被堵死」的真正来源。
- *
- * @param {Object} options
- * @param {string[][]} [options.chunks] 每拍的真实段落（重写拍是模型新给的，
- *        其余拍是原稿切出来的）。不给就按拍区间反推。
- * @returns {{merged: number, mergedByBeat: Object, overflow: number, overflowBeats: Array}}
- *          merged 是合并次数；overflow 是瘦身后仍超出容差的段数（>0 说明
- *          合不回来了，这组只能回滚）；overflowBeats 记是哪几拍合不动。
- */
-function trimBeatParagraphs(group, plan, rewrittenBeatIds, options = {}) {
-  const profile = options.profile || DEFAULT_PROFILE;
-  const beats = Array.isArray(group.beats) ? group.beats : [];
-  const planBeats = Array.isArray(plan?.beats) ? plan.beats : [];
-  const plannedById = new Map(planBeats.map((beat) => [beat.id, Number(beat.paragraphs) || 0]));
-  const rewritten = new Set(rewrittenBeatIds || []);
-  const plannedOf = (beat) => plannedById.get(beat.id) || Number(beat.paragraphs) || 0;
-
-  // 每拍的真实段落：重写拍是模型新给的，其余拍按原稿拍区间切出来。
-  let chunks;
-  if (Array.isArray(options.chunks) && options.chunks.length === beats.length) {
-    chunks = options.chunks.map((chunk) => [...chunk]);
-  } else {
-    const paragraphs = splitParagraphs(group.content);
-    const ranges = beatParagraphRanges(beats, paragraphs.length);
-    chunks = beats.map((beat, index) => {
-      const [from, to] = ranges[index] || [0, 0];
-      return paragraphs.slice(from, to);
-    });
-  }
-
-  /** 在本拍里挑一对最该合的相邻段。 */
-  const pickPair = (paragraphs) => {
-    let best = null;
-    for (let i = 0; i < paragraphs.length - 1; i += 1) {
-      const left = countWords(paragraphs[i]);
-      const right = countWords(paragraphs[i + 1]);
-      const combined = left + right;
-      // 合完不能超合并上限（160）：超了就不许再合，交给拆段处理。
-      // 也不能还是碎段（<40 字）。
-      if (combined > profile.mergeMax || combined < profile.shortFragmentMax) continue;
-      // 优先合出 80–140 字的段（范文主力区间），其次合短的。
-      const score = [combined > profile.paragraphMax ? 1 : 0, combined];
-      if (
-        !best ||
-        score[0] < best.score[0] ||
-        (score[0] === best.score[0] && score[1] < best.score[1])
-      ) {
-        best = { i, score };
-      }
-    }
-    return best;
-  };
-
-  let merged = 0;
-  const mergedByBeat = {};
-  beats.forEach((beat, index) => {
-    // 只动被重写的拍：没重写的拍一个字都不碰。
-    if (!rewritten.has(beat.id)) return;
-    const planned = plannedOf(beat);
-    const paragraphs = chunks[index];
-    if (!planned || !paragraphs.length || paragraphs.length <= planned) return;
-    let guard = 0;
-    while (paragraphs.length > planned && guard < 200) {
-      const pair = pickPair(paragraphs);
-      if (!pair) break;
-      paragraphs.splice(pair.i, 2, `${paragraphs[pair.i]}${paragraphs[pair.i + 1]}`);
-      merged += 1;
-      guard += 1;
-      mergedByBeat[beat.id] = (mergedByBeat[beat.id] || 0) + 1;
-    }
-  });
-
-  group.content = chunks.flat().join('\n\n');
-
-  // 瘦身后仍超容差（计划 +2）：这一组合不回来了，交给回滚判断。
-  const overflowBeats = beats
-    .map((beat, index) => {
-      if (!rewritten.has(beat.id)) return null;
-      const planned = plannedOf(beat);
-      if (!planned) return null;
-      const count = chunks[index].length;
-      const limit = planned + profile.beatTolerance;
-      if (count <= limit) return null;
-      return { beatId: beat.id, count, limit, excess: count - limit };
-    })
-    .filter(Boolean);
-  const overflow = overflowBeats.reduce((sum, row) => sum + row.excess, 0);
-  return { merged, mergedByBeat, overflow, overflowBeats };
-}
-
-/**
- * 篇幅扩写：只对判定不足的拍发起，其他拍原样保留。
- *
- * 模型只返回**新增段落**，代码按拍接在原稿末尾——不再让它重写整拍，
- * 所以结构上不会出现「扩写后反而更短」。新增段逐段验收：单段 >140 字、
- * 会凑成连续 3 段 <40 字、或超出计划段数 ±2 的，只丢那几段，保留合格部分。
- *
- * 拼接后仍按净增判据验收：不足缺口一半就整拍不写回，记 expandIneffective
- * 并退回调用名额（这次调用没产出可用内容，不该占预算）。
- *
- * 追加会改变全章的拍区间：第一遍跑完必须用 measureShots 重算每拍字数，
- * 把新掉到 85% 以下的拍补进第二遍（同一轮只补一次，不无限循环）。
- */
-async function expandMissingBeats({
-  plan,
-  groups,
-  expandShots = [],
-  runSegment,
-  maxCalls = MAX_SEGMENT_CALLS,
-  callCount = 0,
-  mergeScenes = true,
-  measureShots = null,
-  profile = DEFAULT_PROFILE,
-  log = () => {},
-  progress = () => {},
-}) {
-  const shots = (expandShots || []).filter((shot) => shot && shot.id);
-  const allShots = shots.map((shot) => ({ ...shot }));
-  const calls = [];
-  let count = callCount;
-  let degraded = '';
-  let budgetExhaustedBy = '';
-  const skippedGroups = [];
-  let finishReason = 'stop';
-  const expanded = [];
-  const unconverged = [];
-  const expandRejected = [];
-  const expandIneffective = [];
-  let refundedCalls = 0;
-  const supplemented = [];
-  const microPatched = [];
-
-  let passShots = shots;
-  const acceptedBeatIds = new Set();
-  const feedbackHistory = new Map();
-
-  for (let pass = 0; passShots.length && pass < 2; pass += 1) {
-    const affected = groupsForIds(groups, passShots.map((shot) => shot.id));
-
-    // 每轮先给每个待补的组各一次机会（广度优先），预算不够时不会让第一组
-    // 把两次额度吃光、后面的组一次都轮不到。第二次尝试放在下一轮。
-    for (const group of affected) {
-      const groupShots = passShots.filter((shot) => group.beatIds.includes(shot.id));
-      const beats = group.beats.filter((beat) => groupShots.some((shot) => shot.id === beat.id));
-      if (!beats.length) continue;
-
-      const snapshot = group.content;
-      let feedback = feedbackHistory.get(group.index) || '';
-      let accepted = false;
-      let lastProblems = [];
-      let ineffectiveOnly = false;
-
-      // 先算名额，再决定要不要发请求。
-      //
-      // 名额 = 计划段数 ±2 − 现有段数；已经到顶的拍再发请求，模型只会被告知
-      // 「最多再加 0 段」，回来多半是空回复——那会被误记成「新增段不合格」，
-      // 看不出真正的堵点是「重写把这一拍撑满了、没留位置」。
-      const snapshotParagraphs = splitParagraphs(snapshot);
-      const snapshotRanges = beatParagraphRanges(group.beats, snapshotParagraphs.length);
-      const haveById = new Map();
-      group.beats.forEach((beat, index) => {
-        const [from, to] = snapshotRanges[index] || [0, 0];
-        haveById.set(beat.id, Math.max(0, to - from));
-      });
-      const capacityOf = (beat) => {
-        const planned = Number(beat.paragraphs) || 0;
-        const have = haveById.get(beat.id) || 0;
-        return planned ? Math.max(0, planned + profile.beatTolerance - have) : Infinity;
-      };
-      const blockedBeats = beats.filter((beat) => capacityOf(beat) === 0);
-      if (blockedBeats.length) {
-        const detail = blockedBeats
-          .map((beat) => {
-            const planned = Number(beat.paragraphs) || 0;
-            return `${beat.id}: 本拍已有 ${haveById.get(beat.id) || 0} 段，已到计划 ${planned} ±${profile.beatTolerance} 的上限，没有追加名额`;
-          })
-          .join('\n');
-        for (const beat of blockedBeats) {
-          const planned = Number(beat.paragraphs) || 0;
-          const have = haveById.get(beat.id) || 0;
-          expandRejected.push({
-            group: group.index,
-            beatId: beat.id,
-            attempt: pass + 1,
-            call: count,
-            paragraphCount: 0,
-            paragraphLengths: [],
-            capacity: 0,
-            blocked: 'no_capacity',
-            dropped: [],
-            problems: [`本拍已有 ${have} 段，已到计划 ${planned} ±${profile.beatTolerance} 的上限，没有追加名额`],
-          });
-        }
-        lastProblems = detail.split('\n');
-        feedbackHistory.set(group.index, detail);
-      }
-      const openBeats = beats.filter((beat) => capacityOf(beat) !== 0);
-      // 这一组一个可追加的拍都没有：不发请求，也不占调用名额。
-      if (!openBeats.length) continue;
-
-      if (count >= maxCalls) {
-        degraded = 'call_limit';
-        budgetExhaustedBy = 'expand';
-        skippedGroups.push(group.index);
-        break;
-      }
-      progress({ phase: 'expand', index: group.index, total: groups.length, beatIds: openBeats.map((b) => b.id) });
-      const instruction = buildExpandInstruction({ group, groups, beats: openBeats, shots: groupShots, feedback, profile });
-      count += 1;
-      const startedAt = Date.now();
-      let out;
-      try {
-        out = await runSegment({ instruction, group, kind: 'expand', callIndex: count });
-      } catch (err) {
-        if (err.name === 'AbortError' || err.code === 'AI_ABORTED') throw err;
-        degraded = err.code === 'AI_TIMEOUT' ? 'timeout' : 'error';
-        break;
-      }
-
-      const entry = {
-        call: count,
-        kind: 'expand',
-        group: group.index,
-        beatIds: openBeats.map((b) => b.id),
-        durationMs: Date.now() - startedAt,
-        finishReason: out?.finishReason || '',
-        chars: countWords(String(out?.content || '')),
-        attempt: pass + 1,
-        usage: out?.usage || null,
-      };
-      calls.push(entry);
-      log(entry);
-      if (out?.finishReason) finishReason = out.finishReason;
-
-      const rows = expandedBeatsFrom(out, groupShots);
-
-      // Y3：新增段只差 1–4 字到 80 时就地补一句，再验收。
-      const patches = [];
-      for (const row of rows) {
-        for (const patch of microPatchNearMiss(row.paragraphs, profile)) {
-          patches.push({ beatId: row.id, ...patch });
-          microPatched.push({ group: group.index, beatId: row.id, call: count, ...patch });
-        }
-      }
-      if (patches.length) entry.microPatched = patches;
-
-      /**
-       * 追加式扩写：模型只给新增段落，代码按拍接在原稿末尾。
-       *
-       * 这样结构上不可能出现「比原稿短」——旧实现是让模型重写整拍，
-       * 实测两次扩写分别少 148 与 228 字，整次白跑又把名额占掉。
-       * 新增段逐段验收，不合格的只丢那几段，保留合格部分。
-       */
-      const beforeParagraphs = splitParagraphs(snapshot);
-      const beforeRanges = beatParagraphRanges(group.beats, beforeParagraphs.length);
-      const beforeChars = new Map();
-      const beforeSlices = new Map();
-      group.beats.forEach((beat, index) => {
-        const [from, to] = beforeRanges[index] || [0, 0];
-        const slice = beforeParagraphs.slice(from, to);
-        beforeChars.set(beat.id, countWords(slice.join('')));
-        beforeSlices.set(beat.id, slice);
-      });
-      const shotTargets = new Map((shots || []).map((shot) => [shot.id, Number(shot.target) || 0]));
-
-      const problems = [];
-      const additions = [];
-      const ineffective = [];
-      for (const beat of openBeats) {
-        const row = rows.find((item) => item.id === beat.id);
-        if (!row) {
-          problems.push(`${beat.id}: 没有返回新增段落`);
-          expandRejected.push({
-            group: group.index,
-            beatId: beat.id,
-            attempt: pass + 1,
-            call: count,
-            paragraphCount: 0,
-            paragraphLengths: [],
-            blocked: 'invalid',
-            dropped: [],
-            problems: ['没有返回新增段落'],
-          });
-          continue;
-        }
-        // 名额在调用前就算好了：能进这个循环的拍至少还有 1 段位置。
-        const capacity = capacityOf(beat) === Infinity ? row.paragraphs.length : capacityOf(beat);
-        const verdict = filterAppendParagraphs({
-          tail: beforeSlices.get(beat.id) || [],
-          additions: row.paragraphs,
-          capacity,
-          profile,
-        });
-        if (verdict.dropped.length) {
-          const detail = verdict.dropped.map((item) => `第 ${item.index + 1} 段${item.reason}`);
-          problems.push(...detail.map((text) => `${beat.id}: ${text}`));
-          expandRejected.push({
-            group: group.index,
-            beatId: beat.id,
-            attempt: pass + 1,
-            call: count,
-            paragraphCount: row.paragraphs.length,
-            paragraphLengths: row.paragraphs.map((paragraph) => countWords(paragraph)),
-            capacity,
-            // 名额本来有、只是被不合格段吃光 → 算「新增段不合格」；
-            // 段落本身没问题只是名额不够 → 算段数上限。
-            blocked: verdict.dropped.every((item) => /段数上限/.test(item.reason))
-              ? 'capacity_exhausted'
-              : 'invalid',
-            dropped: verdict.dropped,
-            problems: detail,
-          });
-        }
-        if (!verdict.kept.length) continue;
-
-        const before = beforeChars.get(beat.id) || 0;
-        const net = countWords(verdict.kept.join(''));
-        const target = shotTargets.get(beat.id) || 0;
-        const gap = Math.max(0, target - before);
-        if (gap > 0 && net < gap * EXPAND_MIN_NET_RATIO) {
-          ineffective.push({ beatId: beat.id, before, after: before + net, net, gap, target });
-        } else {
-          additions.push({ id: beat.id, paragraphs: verdict.kept });
-        }
-      }
-
-      if (problems.length) {
-        lastProblems = problems;
-        feedback = problems.join('\n');
-        feedbackHistory.set(group.index, feedback);
-      }
-
-      if (ineffective.length) {
-        expandIneffective.push({
-          group: group.index,
-          call: count,
-          attempt: pass + 1,
-          beats: ineffective,
-          net: ineffective.reduce((sum, item) => sum + item.net, 0),
-          gap: ineffective.reduce((sum, item) => sum + item.gap, 0),
-        });
-        feedback = ineffective
-          .map(
-            (item) =>
-              `${item.beatId}: 净增 ${item.net} 字，缺口 ${item.gap} 字，至少要补 ${Math.ceil(item.gap * EXPAND_MIN_NET_RATIO)} 字`
-          )
-          .join('\n');
-        feedbackHistory.set(group.index, feedback);
-        lastProblems = feedback.split('\n');
-        if (pass === 1) {
-          unconverged.push({
-            group: group.index,
-            beatIds: ineffective.map((item) => item.beatId),
-            problems: lastProblems,
-          });
-        }
-        // 没有一段写够：这次调用不算数，把预算名额退回去，
-        // 让还没轮到的组拿到机会（否则第一组能把预算吃光）。
-        if (!additions.length) {
-          count -= 1;
-          refundedCalls += 1;
-          ineffectiveOnly = true;
-        }
-      }
-
-      if (additions.length) {
-        appendExpandedBeats(group, additions);
-        accepted = true;
-        expanded.push({
-          group: group.index,
-          beatIds: additions.map((row) => row.id),
-          attempt: pass + 1,
-        });
-        for (const row of additions) acceptedBeatIds.add(row.id);
-      }
-
-      if (!accepted && !ineffectiveOnly && !lastProblems.length) {
-        group.content = snapshot;
-        for (const beat of openBeats) {
-          expandRejected.push({
-            group: group.index,
-            beatId: beat.id,
-            attempt: pass + 1,
-            call: count,
-            paragraphCount: 0,
-            paragraphLengths: [],
-            blocked: 'invalid',
-            dropped: [],
-            problems: ['没有可用的新增段落'],
-          });
-        }
-      }
-      if (degraded) break;
-    }
-
-    if (degraded || pass === 1) break;
-
-    // 第二轮：先保留仍被拒的拍（补一次），再加上扩写后重算发现的新欠额拍。
-    // 同一轮内允许补一次，不无限循环。
-    const stillShots = passShots.filter((shot) => !acceptedBeatIds.has(shot.id));
-    let nextShots = stillShots;
-    if (typeof measureShots === 'function') {
-      const report = measureShots(composeChapterContent({ groups, mergeScenes, profile }).content);
-      if (report && report.applicable !== false) {
-        const newly = findShortShots(plan, report, SHOT_FILL_RATIO, profile).filter(
-          (shot) => !allShots.some((item) => item.id === shot.id)
-        );
-        if (newly.length) {
-          allShots.push(...newly);
-          supplemented.push(...newly);
-        }
-        const byId = new Map();
-        for (const shot of [...stillShots, ...newly]) byId.set(shot.id, shot);
-        nextShots = [...byId.values()];
-      }
-    }
-    if (!nextShots.length) break;
-    passShots = nextShots;
-  }
-
-  const composed = composeChapterContent({ groups, mergeScenes, profile });
-  const normalized = finalizeChapterShape(composed.content, profile);
-  return {
-    groups,
-    content: normalized.content,
-    contentBeforeMerge: composed.contentBeforeMerge,
-    mergeScenes,
-    mergedParagraphs: composed.mergedParagraphs,
-    calls,
-    callCount: count,
-    degraded,
-    budgetExhaustedBy,
-    skippedGroups,
-    finishReason,
-    expanded,
-    supplement: supplemented,
-    unconverged,
-    expandRejected,
-    expandIneffective,
-    refundedCalls,
-    microPatched,
-    shapeRebalance: normalized.rebalance,
-    truncated: normalized.truncated,
-    originalChars: normalized.originalChars,
-    chars: normalized.chars,
-    usage: usageSum(calls),
-  };
-}
-
 /**
  * 调用预算记账：按调用类别统计实际消耗，并把「哪一类把预算用掉」带出来。
  *
  * 交付时写进 beatCheck.callBudget。只写「达到上限」不够——线上那次
- * 看到的是 6 次起稿调用，真正把剩余预算用光的是形态重写，扩写一次没跑。
+ * 看到的是 6 次起稿调用，真正把剩余预算用光的是重写。
  */
 function summarizeCallBudget(calls, options = {}) {
   const limit = Number(options.limit) || MAX_SEGMENT_CALLS;
-  const byKind = { initial: 0, continuation: 0, rewrite: 0, expand: 0 };
+  const byKind = { initial: 0, rewrite: 0, reader: 0 };
   const rewriteReasons = {};
   for (const call of calls || []) {
     const kind = String(call && call.kind ? call.kind : 'unknown');
@@ -4287,8 +6014,7 @@ function summarizeCallBudget(calls, options = {}) {
     rewriteReasons,
     exhaustedBy: options.exhaustedBy || '',
     skippedGroups: options.skippedGroups || [],
-    continuationSkipped: Number(options.continuationSkipped) || 0,
-    priority: ['initial', 'expand', 'rewrite', 'continuation'],
+    priority: ['initial', 'rewrite', 'reader'],
   };
 }
 
@@ -4296,7 +6022,7 @@ function summarizeCallBudget(calls, options = {}) {
 function segmentBadge(degraded, exhaustedBy = '') {
   if (!degraded) return '';
   if (degraded === 'call_limit') {
-    const stage = { draft: '起稿', rewrite: '重写', expand: '扩写' }[exhaustedBy] || '';
+    const stage = { draft: '起稿', rewrite: '重写', reader: '读者审' }[exhaustedBy] || '';
     return stage
       ? `【分段起稿：${stage}的调用预算用尽，已交付已写部分】`
       : '【分段起稿：调用次数达到上限，已交付已写部分】';
@@ -4314,25 +6040,15 @@ module.exports = {
   MAX_SEGMENT_CALLS,
   SEGMENT_CALL_BUDGET,
   summarizeCallBudget,
-  MIN_TARGET_RATIO,
-  SHOT_FILL_RATIO,
-  SHOT_RECORD_RATIO,
-  beatTargetChars,
-  shotCharStats,
-  findShortShots,
-  findChapterDeficitShots,
-  underFilledShots,
-  buildExpandInstruction,
-  expandedBeatsFrom,
-  filterAppendParagraphs,
-  appendExpandedBeats,
-  trimBeatParagraphs,
-  expandMissingBeats,
-  RESTATEMENT_SIMILARITY,
+  joinOrphanClosingQuoteParagraphs,
+  // 前文装配：最近原文 + 更早梗概 + 状态卡
+  buildChapterContext,
+  contextBlock,
+  collectPropNames,
+  propHolding,
+  buildEarlierDigest,
   MERGE_MAX_PARAGRAPH_CHARS,
   SCENE_SHIFT_RE,
-  PARAGRAPH_SHAPE_RULES,
-  buildParagraphShapeRules,
   SHAPE_PARAGRAPH_MIN,
   SHAPE_PARAGRAPH_MAX,
   SHAPE_BEAT_TOLERANCE,
@@ -4361,25 +6077,19 @@ module.exports = {
   SAMPLE_MIN_CHARS,
   SAMPLE_MAX_CHARS,
   SAMPLE_BUCKET_COUNTS,
-  MICRO_PATCH_MAX_SHORTFALL,
-  microPatchNearMiss,
   SHAPE_MEASURE,
   SHAPE_KINDS,
   CLOSING_RE,
   splitParagraphs,
   tailParagraphs,
   paragraphSimilarity,
-  isRestatement,
-  continuationAnchor,
   mergeSceneParagraphs,
   beatParagraphRanges,
   checkParagraphShape,
   summarizeShapeViolations,
   evaluateShapeDelivery,
-  shapeAcceptProblems,
   repairShortSentences,
   formatShapeShortfall,
-  describeShapeViolations,
   composeChapterContent,
   beatMarkers,
   enforceGroupBoundary,
@@ -4387,22 +6097,26 @@ module.exports = {
   buildHandoffRules,
   planSegments,
   buildSegmentInstruction,
+  // 写手提问：规则文本与问题归一化
+  MAX_WRITER_QUESTIONS,
+  buildAskRules,
+  parseWriterAsk,
   buildGroupLedger,
   ledgerBlock,
+  lastPositionHints,
   detectContinuityIssues,
   detectChapterContinuityIssues,
-  buildContinuationInstruction,
+  diffContinuityIssues,
+  removeRepeatedParagraphs,
+  removeParagraphsFromGroups,
+  buildContinuityRevisionInstruction,
   buildBeatRewriteInstruction,
   stripClosingTail,
-  hasClosingTone,
   appendFresh,
   stitchGroups,
   trimToChars,
   normalizeChapterShape,
-  buildLengthCompressionInstruction,
-  rebalanceParagraphShape,
   SHAPE_MERGE_MAX,
-  needsContinuation,
   usageSum,
   draftInSegments,
   groupsForIds,

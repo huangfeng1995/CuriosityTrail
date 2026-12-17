@@ -13,9 +13,13 @@ const {
   evaluateDeterministic,
   evaluateAnchors,
   buildJudgePrompt,
+  buildRevisionInstruction,
   normalizeModelFindings,
   mergeFindings,
   applyRevisions,
+  repairChapterContinuity,
+  buildContinuityReviewPrompt,
+  reviewContinuityBlocking,
   summarize,
 } = require('../services/agent/qualityReview');
 const { splitParagraphs } = require('../services/agent/segmentWriter');
@@ -132,6 +136,228 @@ test('applyRevisions：合法改写只替换目标段并保留空行', () => {
   assert.equal(splitParagraphs(result.text).length, 2);
 });
 
+test('applyRevisions：原样返回不算修改，越权段落不能借模型回复改动', () => {
+  const text = '第一段原文。\n\n第二段原文。';
+  const same = applyRevisions(
+    text,
+    [{ paragraphIndex: 0, text: '第一段原文。' }],
+    { requireChange: true, allowedIndexes: [0] }
+  );
+  assert.equal(same.applied, 0);
+  assert.equal(same.rejected[0].reason, '改写与原段完全相同，不算已修复');
+
+  const unauthorized = applyRevisions(
+    text,
+    [{ paragraphIndex: 1, text: '第二段被模型改掉了。' }],
+    { requireChange: true, allowedIndexes: [0] }
+  );
+  assert.equal(unauthorized.applied, 0);
+  assert.equal(unauthorized.rejected[0].reason, '段落不在本轮问题清单内');
+
+  const allowed = applyRevisions(
+    text,
+    [{ paragraphIndex: 0, text: '第一段改过。' }],
+    { requireChange: true, allowedIndexes: [0] }
+  );
+  assert.equal(allowed.applied, 1);
+  assert.match(allowed.text, /第一段改过/);
+});
+
+test('summarize：显式 unresolved 的旧意见不能被同规则 applied 覆盖', () => {
+  const finding = {
+    ruleId: 'quantityDate',
+    paragraphIndex: 3,
+    evidence: '三日',
+    severity: 'warn',
+  };
+  const out = summarize({
+    findings: [finding],
+    rules: ['quantityDate'],
+    applied: [{ ruleId: 'quantityDate', paragraphIndex: 3 }],
+    unresolved: [finding],
+  });
+  assert.equal(out.rules.find((rule) => rule.id === 'quantityDate').status, 'fail');
+  assert.equal(out.findings[0].status, 'open');
+  assert.equal(out.stats.fixedFindings, 0);
+  assert.equal(out.stats.unresolvedFindings, 1);
+});
+
+test('交付前连续性修复：复读对白在最后一轮改好后不再阻断', async () => {
+  const rows = Array.from(
+    { length: 8 },
+    (_, index) => `第${index}段叙述，他把手里的东西放到案上，等着门外的回答。`
+  );
+  rows[1] = '“城北那口井三年前就封了。”老周把炉钩子放下。';
+  rows[5] = '“城北那口井三年前就封了。”他又重复了一遍。';
+  const text = rows.join('\n\n');
+
+  const out = await repairChapterContinuity({
+    body: text,
+    maxRounds: 1,
+    revise: async ({ indexes }) => {
+      assert.deepEqual(indexes, [1, 5]);
+      return [
+        {
+          paragraphIndex: 5,
+          text: '他抬头：“旧事不必再提，你只说那晚看见了谁。”',
+        },
+      ];
+    },
+  });
+
+  assert.equal(out.initialBlocking, 1);
+  assert.equal(out.finalBlocking, 0);
+  assert.equal(out.applied, 1);
+  assert.equal(out.rounds, 1);
+  assert.match(out.text, /旧事不必再提/);
+  assert.doesNotMatch(out.text, /城北那口井三年前就封了。”他又重复/);
+});
+
+test('交付前连续性修复：重复入场改成进场后的动作后解除阻断', async () => {
+  const rows = [
+    '天光大亮，堡外一骑先到壕边，马上的人一身皂衣，仰头朝垛口喊话。',
+    '老苍头开了耳房的门，抬头等候司马朗的吩咐。',
+    '司马朗看见门外那皂衣人，说：“开侧门，只放他一个进来。”',
+    '司马防走到案前，翻开夜哨簿，一页一页看得很慢。',
+    '司马朗站在案侧，把夜里的事低声说了一遍。',
+    '门外忽然有人叩了三下铜环，正是方才那皂衣人。老苍头引他进来。',
+    '院里的风从门缝里灌进来，吹得灯焰晃了晃。',
+    '司马防抬起头，等着来人开口。',
+  ];
+
+  const out = await repairChapterContinuity({
+    body: rows.join('\n\n'),
+    characters: ['司马朗', '司马防', '老苍头'],
+    maxRounds: 1,
+    revise: async ({ indexes }) => {
+      assert.deepEqual(indexes, [2, 5]);
+      return [
+        {
+          paragraphIndex: 5,
+          text: '皂衣人走到案前，朝司马防叉手行礼，随后从怀中取出一枚封了漆的简，双手递上。',
+        },
+      ];
+    },
+  });
+
+  assert.equal(out.initialBlocking, 1);
+  assert.equal(out.finalBlocking, 0);
+  assert.equal(out.applied, 1);
+  assert.match(out.text, /皂衣人走到案前/);
+});
+
+test('交付前连续性修复：多处材质冲突一次全部放开并修完', async () => {
+  const rows = Array.from(
+    { length: 9 },
+    (_, index) => `第${index}段里众人仍在门洞里说话，灯焰被风吹得晃了一下。`
+  );
+  rows[1] = '杜衡把符传的两片木牍合起来，递到司马朗手里。';
+  rows[4] = '司马朗低头看那纸色，印色新得发亮。';
+  rows[7] = '司马防又问起纸的边角，说这纸新得不正常。';
+  const text = rows.join('\n\n');
+  let reviseCalls = 0;
+
+  const out = await repairChapterContinuity({
+    body: text,
+    characters: ['司马朗', '杜衡', '司马防'],
+    maxRounds: 1,
+    revise: async ({ indexes }) => {
+      reviseCalls += 1;
+      assert.deepEqual(indexes, [1, 4, 7], '所有冲突段都应在第一轮允许修改');
+      return [
+        { paragraphIndex: 4, text: '司马朗低头看那木牍，封泥的颜色新得发亮。' },
+        { paragraphIndex: 7, text: '司马防又问起木牍的边角，说这封泥新得不正常。' },
+      ];
+    },
+  });
+
+  assert.equal(reviseCalls, 1);
+  assert.equal(out.initialBlocking, 2);
+  assert.equal(out.finalBlocking, 0);
+  assert.equal(out.applied, 2);
+});
+
+test('交付前连续性修复：模型仍复读时保留阻断，不假装修好', async () => {
+  const rows = Array.from(
+    { length: 8 },
+    (_, index) => `第${index}段叙述，他把手里的东西放到案上，等着门外的回答。`
+  );
+  rows[1] = '“城北那口井三年前就封了。”老周把炉钩子放下。';
+  rows[5] = '“城北那口井三年前就封了。”他又重复了一遍。';
+  const text = rows.join('\n\n');
+
+  const out = await repairChapterContinuity({
+    body: text,
+    maxRounds: 1,
+    revise: async () => [
+      { paragraphIndex: 5, text: '“城北那口井三年前就封了。”他还是这么说。' },
+    ],
+  });
+
+  assert.ok(out.finalBlocking >= 1);
+  assert.equal(out.report.blocking[0].kind, 'repeat_quote');
+});
+
+test('交付前连续性修复：第一轮已应用但未修完时允许第二轮', async () => {
+  const rows = Array.from(
+    { length: 8 },
+    (_, index) => `第${index}段叙述，他把手里的东西放到案上，等着门外的回答。`
+  );
+  rows[1] = '“城北那口井三年前就封了。”老周把炉钩子放下。';
+  rows[5] = '“城北那口井三年前就封了。”他又重复了一遍。';
+  let calls = 0;
+
+  const out = await repairChapterContinuity({
+    body: rows.join('\n\n'),
+    maxRounds: 2,
+    revise: async () => {
+      calls += 1;
+      return [
+        {
+          paragraphIndex: 5,
+          text:
+            calls === 1
+              ? '“城北那口井三年前就封了。”他低声又说了一次。'
+              : '“旧事不必再提。”他抬起头，“你只说那晚看见了谁。”',
+        },
+      ];
+    },
+  });
+
+  assert.equal(calls, 2);
+  assert.equal(out.rounds, 2);
+  assert.equal(out.finalBlocking, 0);
+  assert.match(out.text, /旧事不必再提/);
+});
+
+test('交付前连续性修复：作者原段不交给模型改写', async () => {
+  const rows = Array.from(
+    { length: 8 },
+    (_, index) => `第${index}段叙述，他把手里的东西放到案上，等着门外的回答。`
+  );
+  rows[1] = '“城北那口井三年前就封了。”老周把炉钩子放下。';
+  rows[5] = '“城北那口井三年前就封了。”他又重复了一遍。';
+
+  let calls = 0;
+  const out = await repairChapterContinuity({
+    body: rows.join('\n\n'),
+    protectedText: rows[5],
+    maxRounds: 1,
+    revise: async ({ indexes }) => {
+      calls += 1;
+      assert.deepEqual(indexes, [1, 5]);
+      return [
+        { paragraphIndex: 5, text: '“这句已经改过。”他说。' },
+        { paragraphIndex: 1, text: '老周把炉钩子放下，低声换了个话题，不再提那口井。' },
+      ];
+    },
+  });
+
+  assert.equal(calls, 1);
+  assert.ok(out.rejected.some((row) => row.reason === 'user_text'));
+  assert.equal(out.applied, 1, '只允许改非作者原文的另一侧');
+});
+
 test('summarize 状态推导：pass / fixed / fail 各一例', () => {
   const finding = {
     ruleId: 'emotionAction',
@@ -211,6 +437,34 @@ test('mergeFindings：同规则同段去重，按 RULE_DEFS 顺序输出', () =>
   assert.equal(merged[0].severity, 'block');
   assert.equal(merged[0].evidence, '他很悲伤，悲痛欲绝');
   assert.equal(merged[1].ruleId, 'chapterHook');
+});
+
+test('mergeFindings：不同冲突另一侧不拼接，同一侧的双侧证据保留', () => {
+  const left = {
+    ruleId: 'factContinuity',
+    paragraphIndex: 1,
+    evidence: '门房接过纸卷',
+    otherParagraphIndex: 0,
+    otherEvidence: '他先递上一枚木符',
+    severity: 'block',
+  };
+  const different = {
+    ...left,
+    otherParagraphIndex: 5,
+    otherEvidence: '后来他又取出一枚铜牌',
+  };
+  const mergedDifferent = mergeFindings([left], [different]);
+  assert.equal(mergedDifferent[0].otherParagraphIndex, 0, '保留严重度更高的原条目，不混拼');
+  assert.equal(mergedDifferent[0].otherEvidence, left.otherEvidence);
+
+  const sameSide = {
+    ...left,
+    evidence: '门房接过纸卷，低头看了一眼',
+    otherEvidence: '他先递上一枚木符，隔着门缝送进去',
+  };
+  const mergedSame = mergeFindings([left], [sameSide]);
+  assert.equal(mergedSame[0].otherParagraphIndex, 0);
+  assert.equal(mergedSame[0].otherEvidence, sameSide.otherEvidence);
 });
 
 test('统计字段齐全，缺失的伏笔术语产出 warn', () => {
@@ -336,7 +590,7 @@ test('锚点冲突：同一段命中多条锚点合成一条，段号按证据�
   );
 });
 
-test('数量/日期矛盾：证据再长也只提示，不直接改写正文', () => {
+test('数量/日期矛盾：双侧证据齐全才进入自动修订，严重度保持不变', () => {
   const text = '他带了四十人出城。\n\n到了城外，只剩四十七人。';
   const raw = {
     findings: [
@@ -345,14 +599,18 @@ test('数量/日期矛盾：证据再长也只提示，不直接改写正文', (
         verdict: 'fail',
         paragraphIndex: 1,
         evidence: '到了城外，只剩四十七人',
-        suggestion: '统一人数',
+        otherParagraphIndex: 0,
+        otherEvidence: '他带了四十人出城',
+        suggestion: '保留出城人数，把四十七改成四十',
       },
       {
         ruleId: 'factContinuity',
         verdict: 'fail',
         paragraphIndex: 0,
         evidence: '他带了四十人出城',
-        suggestion: '统一状态',
+        otherParagraphIndex: 1,
+        otherEvidence: '到了城外，只剩四十七人',
+        suggestion: '统一人数',
       },
     ],
   };
@@ -364,6 +622,115 @@ test('数量/日期矛盾：证据再长也只提示，不直接改写正文', (
   assert.equal(findings.length, 2);
   assert.equal(findings.find((item) => item.ruleId === 'quantityDate').severity, 'warn');
   assert.equal(findings.find((item) => item.ruleId === 'factContinuity').severity, 'block');
+  const byRule = Object.fromEntries(findings.map((item) => [item.ruleId, item]));
+  assert.equal(byRule.quantityDate.otherParagraphIndex, 0);
+  assert.equal(byRule.factContinuity.otherParagraphIndex, 1);
+});
+
+test('跨段矛盾：另一侧证据缺失、伪造或同段时整条丢弃并计数', () => {
+  const text = '他先递上一枚木符。\n\n门缝里递出来的却是一卷纸。\n\n他把木符收好。';
+  const base = {
+    ruleId: 'factContinuity',
+    verdict: 'fail',
+    evidence: '门缝里递出来的却是一卷纸',
+  };
+  const raw = {
+    findings: [
+      { ...base, otherEvidence: '' },
+      { ...base, otherEvidence: '前文写的是一枚玉符' },
+      { ...base, otherEvidence: '门缝里递出来的却是一卷纸' },
+      { ...base, otherEvidence: '他先递上一枚木符' },
+      {
+        ...base,
+        evidence: '他先递上一枚木符',
+        conflictScope: 'same_paragraph',
+        otherEvidence: '',
+      },
+    ],
+  };
+
+  const out = normalizeModelFindings(raw, { text, rules: ['factContinuity'] });
+  assert.equal(out.findings.length, 2);
+  assert.equal(out.dropped, 3, '缺另一侧、伪造另一侧、复制同一句冒充另一侧都丢弃；明确标注的同段矛盾保留');
+  const cross = out.findings.find((item) => item.conflictScope === 'cross_paragraph');
+  const same = out.findings.find((item) => item.conflictScope === 'same_paragraph');
+  assert.equal(cross.paragraphIndex, 1);
+  assert.equal(cross.otherParagraphIndex, 0);
+  assert.equal(same.otherParagraphIndex, null);
+});
+
+test('跨段矛盾修订指令：两侧原文、段号和双侧改写权都开放', () => {
+  const text = '他先递上一枚木符，隔着门缝送进去。\n\n门房接过纸卷，低头看了一眼。\n\n他在门外等了很久。';
+  const findings = [
+    {
+      ruleId: 'factContinuity',
+      paragraphIndex: 1,
+      evidence: '门房接过纸卷',
+      otherParagraphIndex: 0,
+      otherEvidence: '他先递上一枚木符',
+      detail: '符传材质前后不一致',
+      suggestion: '统一为木符',
+      severity: 'block',
+    },
+  ];
+
+  const prompt = buildRevisionInstruction({ findings, text, round: 2 });
+  assert.match(prompt, /【第 0 段】/);
+  assert.match(prompt, /【第 1 段】/);
+  assert.match(prompt, /他先递上一枚木符/);
+  assert.match(prompt, /门房接过纸卷/);
+  assert.match(prompt, /冲突另一侧：第 0 段/);
+  assert.match(prompt, /必要时同时返回两侧 revisions/);
+  assert.match(prompt, /只能来自下面列出的序号/);
+
+  const parsed = normalizeModelFindings(
+    {
+      findings: [
+        {
+          ruleId: 'factContinuity',
+          verdict: 'fail',
+          evidence: '门房接过纸卷',
+          otherEvidence: '他先递上一枚木符',
+          suggestion: '统一为木符',
+        },
+      ],
+    },
+    { text, rules: ['factContinuity'] }
+  );
+  const rebuilt = buildRevisionInstruction({
+    findings: parsed.findings,
+    text,
+    round: 2,
+  });
+  assert.match(rebuilt, /【第 0 段】/);
+  assert.match(rebuilt, /【第 1 段】/);
+});
+
+test('判定与改写提示词：人物位置跳变要查移动过程，并允许在另一侧补过渡', () => {
+  const text =
+    '杨平站在门楼垛口后头，风从墙外头吹上来。\n\n杨平已经站在门楼下，抬头看着那几个族人。';
+  const judge = buildJudgePrompt({ text, rules: ['factContinuity'] });
+  assert.match(judge, /人物是否在门楼\/门洞\/门外\/墙根/);
+  assert.match(judge, /同一处之内的转身、抬手、走两步、走到旁边不算跳变/);
+  assert.match(judge, /otherEvidence/);
+
+  const findings = [
+    {
+      ruleId: 'factContinuity',
+      paragraphIndex: 0,
+      evidence: '杨平站在门楼垛口后头',
+      otherParagraphIndex: 1,
+      otherEvidence: '杨平已经站在门楼下',
+      detail: '人物从垛口到门楼下没有移动过程',
+      suggestion: '在后一段补上下楼的动作',
+      severity: 'block',
+      conflictScope: 'cross_paragraph',
+    },
+  ];
+  const revision = buildRevisionInstruction({ findings, text, round: 1 });
+  assert.match(revision, /【第 0 段】/);
+  assert.match(revision, /【第 1 段】/);
+  assert.match(revision, /优先在换位置的那一侧补一句可见的移动、上下楼、进出或场景转换/);
 });
 
 test('判定提示词：带上已确认的史实设定，并要求拿不准就填 uncertain', () => {
@@ -385,4 +752,108 @@ test('判定提示词：带上已确认的史实设定，并要求拿不准就�
 
   const empty = buildJudgePrompt({ text: '正文。', rules: ['factAnchor'], context: {} });
   assert.ok(empty.includes('本章没有已确认的史实设定'));
+});
+
+function fakeBlockingReport() {
+  const issues = [
+    {
+      kind: 'identity_conflict',
+      evidence: '第 41 段证据',
+      paragraph: 40,
+      against: 12,
+      blocking: true,
+    },
+    {
+      kind: 'space_continuity',
+      evidence: '第 56 段证据',
+      paragraph: 55,
+      against: 50,
+      blocking: true,
+    },
+  ];
+  return {
+    issues,
+    blocking: issues.filter((item) => item.blocking),
+    warnings: [],
+  };
+}
+
+const REVIEW_BODY = Array.from({ length: 60 }, (_, i) => `第${i + 1}段正文。`).join('\n\n');
+
+test('连续性复核：逐对带上前后两段原文，模型明确判假的才降级', async () => {
+  const report = fakeBlockingReport();
+  let captured = null;
+  const out = await reviewContinuityBlocking({
+    body: REVIEW_BODY,
+    report,
+    review: async (prompt) => {
+      captured = prompt;
+      return {
+        verdicts: [
+          { index: 0, contradiction: false, reason: '这是簿册追记' },
+          { index: 1, contradiction: true, reason: '人已出门又无交代回到门内' },
+        ],
+      };
+    },
+  });
+
+  assert.match(captured.user, /第 13 段/);
+  assert.match(captured.user, /第 41 段/);
+  assert.equal(out.reviewed, 2);
+  assert.equal(out.dismissed.length, 1);
+  assert.equal(out.confirmed.length, 1);
+  assert.equal(out.report.blocking.length, 1);
+  assert.equal(out.report.warnings.length, 1);
+  assert.equal(out.report.warnings[0].dismissedByReview, true);
+  assert.equal(out.report.warnings[0].reviewReason, '这是簿册追记');
+});
+
+test('连续性复核：漏答、非布尔结论、模型异常都保持阻断，不静默放行', async () => {
+  const report = fakeBlockingReport();
+  const missing = await reviewContinuityBlocking({
+    body: REVIEW_BODY,
+    report,
+    review: async () => ({ verdicts: [] }),
+  });
+  assert.equal(missing.confirmed.length, 2);
+  assert.equal(missing.unresolved.length, 2);
+
+  const wrongType = await reviewContinuityBlocking({
+    body: REVIEW_BODY,
+    report,
+    review: async () => ({
+      verdicts: [
+        { index: 0, contradiction: 'false' },
+        { index: 1, contradiction: false },
+      ],
+    }),
+  });
+  assert.equal(wrongType.confirmed.length, 1);
+  assert.equal(wrongType.unresolved[0].index, 0);
+
+  await assert.rejects(
+    reviewContinuityBlocking({
+      body: REVIEW_BODY,
+      report,
+      review: async () => {
+        throw new Error('timeout');
+      },
+    }),
+    /timeout/
+  );
+});
+
+test('连续性复核：没有阻断项时不调模型', async () => {
+  let called = false;
+  const out = await reviewContinuityBlocking({
+    body: REVIEW_BODY,
+    report: { issues: [], blocking: [], warnings: [] },
+    review: async () => {
+      called = true;
+      return {};
+    },
+  });
+  assert.equal(called, false);
+  assert.equal(out.reviewed, 0);
+  assert.deepEqual(out.confirmed, []);
 });

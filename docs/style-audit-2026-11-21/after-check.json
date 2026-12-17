@@ -1,0 +1,72 @@
+{
+  "issueOpsBtn": {
+    "w": 42,
+    "h": 24,
+    "radius": "5px",
+    "padding": "0px 8px 0px 8px",
+    "font": "12px/500",
+    "family": "-apple-system, \"system-ui\", \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", \"Noto Sans SC\", sans-serif",
+    "line": "12px",
+    "color": "rgb(176, 64, 47)"
+  },
+  "issueOpsBtnText": {
+    "w": 24,
+    "h": 12,
+    "radius": "0px",
+    "padding": "0px 0px 0px 0px",
+    "font": "12px/500",
+    "family": "-apple-system, \"system-ui\", \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", \"Noto Sans SC\", sans-serif",
+    "line": "12px",
+    "color": "rgb(176, 64, 47)"
+  },
+  "issueMeta": {
+    "w": 194,
+    "h": 18,
+    "radius": "0px",
+    "padding": "0px 0px 0px 0px",
+    "font": "11px/400",
+    "family": "-apple-system, \"system-ui\", \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", \"Noto Sans SC\", sans-serif",
+    "line": "16.5px",
+    "color": "rgb(162, 154, 131)"
+  },
+  "issueSource": {
+    "w": 34,
+    "h": 18,
+    "radius": "4px",
+    "padding": "0px 5px 0px 5px",
+    "font": "11px/400",
+    "family": "-apple-system, \"system-ui\", \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", \"Noto Sans SC\", sans-serif",
+    "line": "16px",
+    "color": "rgb(117, 111, 95)"
+  },
+  "badge": {
+    "w": 38,
+    "h": 20,
+    "radius": "999px",
+    "padding": "0px 7px 0px 7px",
+    "font": "11px/500",
+    "family": "-apple-system, \"system-ui\", \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", \"Noto Sans SC\", sans-serif",
+    "line": "11px",
+    "color": "rgb(117, 111, 95)"
+  },
+  "issueTitle": {
+    "w": 148,
+    "h": 41.6,
+    "radius": "0px",
+    "padding": "0px 0px 0px 0px",
+    "font": "13px/400",
+    "family": "-apple-system, \"system-ui\", \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", \"Noto Sans SC\", sans-serif",
+    "line": "20.8px",
+    "color": "rgb(43, 40, 34)"
+  },
+  "issueDetail": {
+    "w": 194,
+    "h": 40.8,
+    "radius": "0px",
+    "padding": "0px 0px 0px 0px",
+    "font": "12px/400",
+    "family": "-apple-system, \"system-ui\", \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", \"Noto Sans SC\", sans-serif",
+    "line": "20.4px",
+    "color": "rgb(117, 111, 95)"
+  }
+}

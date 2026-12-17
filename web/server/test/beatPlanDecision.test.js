@@ -37,7 +37,7 @@ function makeBeat(index, type, extra = {}) {
     turn: `第${index + 1}拍的转折`,
     cost: `第${index + 1}拍的代价`,
     delta: { variable: '信息', from: '未知', to: '半知' },
-    infoGain: '这一拍拿到了新的线索信息',
+    infoGain: '这一拍拿到了新的线索信息', actor: '林砚', choice: '把这件事查到底', givesUp: '安稳的余地', newInfo: '这一拍拿到了新的线索信息', 
     paragraphs: 6,
     endHook: `第${index + 1}拍留下一个未决动作`,
     entities: [],

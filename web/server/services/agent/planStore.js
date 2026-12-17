@@ -271,6 +271,149 @@ async function choosePlanOption({ workId, chapterId, planId, optionId } = {}) {
 }
 
 /**
+ * 写手提问落库（信息不足时停一次）。
+ *
+ * 复用 chapter_plans 这一行：问题写进 plan JSON 的 writerAsk 字段，
+ * 状态转 awaiting_choice。指纹不变（正文一个字没动），所以作者答完
+ * 重新发起同一轮写作时仍然复用这份拍表，不会重新规划。
+ */
+async function saveWriterAsk({ workId, chapterId, plan, brief = null, questions = [] } = {}) {
+  if (!workId || !chapterId || !plan) return null;
+  if (!Array.isArray(questions) || !questions.length) return null;
+
+  const nextPlan = {
+    ...plan,
+    writerAsk: {
+      questions,
+      askedAt: new Date().toISOString(),
+      answers: null,
+    },
+  };
+  return saveChapterPlan({
+    workId,
+    chapterId,
+    plan: nextPlan,
+    brief,
+    status: 'awaiting_choice',
+    options: [],
+    chosen: null,
+  });
+}
+
+/**
+ * 取拍表里的写手提问；没有提问或结构坏了都按「没有」处理。
+ *
+ * @returns {{questions: Array, answers: Array|null, askedAt: string}|null}
+ */
+function writerAskOf(plan) {
+  const ask = plan && typeof plan === 'object' ? plan.writerAsk : null;
+  if (!ask || typeof ask !== 'object') return null;
+  if (!Array.isArray(ask.questions) || !ask.questions.length) return null;
+  return {
+    questions: ask.questions,
+    answers: Array.isArray(ask.answers) && ask.answers.length ? ask.answers : null,
+    askedAt: String(ask.askedAt || ''),
+  };
+}
+
+/**
+ * 归一化作者的回答。
+ *
+ * 接受三种形状：[{id, answer}]、[{id, optionId, text}]、{Q1: '...'}。
+ * 选项与自由输入同时给时拼成一句：选项原文 + 补充说明。
+ *
+ * @returns {{answers: Array, missing: string[]}}
+ */
+function normalizeWriterAnswers(questions, raw) {
+  const byId = new Map();
+  const list = Array.isArray(raw)
+    ? raw
+    : raw && typeof raw === 'object'
+      ? Object.entries(raw).map(([id, value]) => ({ id, answer: value }))
+      : [];
+
+  for (const item of list) {
+    if (!item) continue;
+    if (typeof item === 'string') continue;
+    const id = String(item.id || '').trim();
+    if (!id) continue;
+    const optionId = String(item.optionId || '').trim();
+    const text = String(item.text ?? item.answer ?? '').trim();
+    byId.set(id, { optionId, text });
+  }
+
+  const answers = [];
+  const missing = [];
+  for (const question of questions) {
+    const id = String(question.id || '');
+    const given = byId.get(id);
+    const option = given && given.optionId
+      ? (question.options || []).find((item) => String(item.id) === given.optionId)
+      : null;
+    if (given && given.optionId && !option) {
+      return { answers: [], missing: [], badOption: id };
+    }
+    const parts = [];
+    if (option) parts.push(String(option.label || '').trim());
+    if (given && given.text) parts.push(given.text);
+    const answer = parts.filter(Boolean).join('；补充：');
+    if (!answer) {
+      missing.push(id);
+      continue;
+    }
+    answers.push({ id, question: String(question.question || ''), answer });
+  }
+  return { answers, missing };
+}
+
+/**
+ * 作者回答写手的提问。
+ *
+ * 只改 chapter_plans 这一行：把答案写进 plan JSON 的 writerAsk.answers，
+ * 状态转 confirmed。正文由作者紧接着发起的那一轮写作生成，
+ * 恢复时答案会作为「作者补充事实」注入写手上下文。
+ *
+ * @returns {{planId, status, questions, answers}|{error: string, ...}}
+ */
+async function answerWriterAsk({ workId, chapterId, planId, answers } = {}) {
+  if (!workId || !chapterId || !planId) return { error: 'not_found' };
+  const row = await get(
+    'SELECT * FROM chapter_plans WHERE id = ? AND work_id = ? AND chapter_id = ?',
+    [planId, workId, chapterId]
+  );
+  if (!row) return { error: 'not_found' };
+  if (row.status === 'abandoned') return { error: 'abandoned' };
+
+  const plan = parsePlan(row.plan);
+  const ask = writerAskOf(plan);
+  if (!ask) return { error: 'no_ask' };
+
+  const normalized = normalizeWriterAnswers(ask.questions, answers);
+  if (normalized.badOption) {
+    return { error: 'bad_option', questionId: normalized.badOption, questions: ask.questions };
+  }
+  if (normalized.missing.length) {
+    return { error: 'incomplete', missing: normalized.missing, questions: ask.questions };
+  }
+
+  const nextPlan = {
+    ...plan,
+    writerAsk: { ...plan.writerAsk, answers: normalized.answers },
+  };
+  const ts = new Date().toISOString();
+  await run(
+    "UPDATE chapter_plans SET plan = ?, status = 'confirmed', chosen = NULL, updated_at = ? WHERE id = ?",
+    [JSON.stringify(nextPlan), ts, row.id]
+  );
+  return {
+    planId: row.id,
+    status: 'confirmed',
+    questions: ask.questions,
+    answers: normalized.answers,
+  };
+}
+
+/**
  * 读本章最近一份事件链（供作者查看/修改）。
  *
  * 与 loadReusablePlan 不同：这里不看正文/大纲指纹，也不要求状态可复用。
@@ -449,6 +592,11 @@ module.exports = {
   pausePointOf,
   parseOptions,
   choosePlanOption,
+  // 写手提问：落库、取回、记录作者回答
+  saveWriterAsk,
+  writerAskOf,
+  normalizeWriterAnswers,
+  answerWriterAsk,
   getChapterPlan,
   updateChapterPlan,
   abandonChapterPlan,

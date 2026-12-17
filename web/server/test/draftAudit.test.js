@@ -45,7 +45,8 @@ test('单段超过 320 字：硬拦并归到所在拍', () => {
 });
 
 test('段落都在范文区间内：形态不拦', () => {
-  const paragraph = '雪'.repeat(110);
+  const sentence = '雪落在院里的青石上，门外的马蹄声渐渐远了。';
+  const paragraph = sentence.repeat(5);
   const r = auditDraft({
     plan: PLAN,
     brief: null,

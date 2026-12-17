@@ -1,0 +1,2351 @@
+### 1 wide default
+{
+ "vw": 1440,
+ "right": {
+  "hidden": null,
+  "width": "336px",
+  "isNarrow": false
+ },
+ "left": {
+  "hidden": null,
+  "width": "240px"
+ },
+ "railRight": {
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0
+  },
+  "display": "none",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "13.3333px",
+  "writingMode": "horizontal-tb",
+  "text": "AI 助手",
+  "aria": "展开右栏（AI 助手）",
+  "visible": false
+ },
+ "railRightIcon": {
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0
+  },
+  "display": "inline",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgba(0, 0, 0, 0)",
+  "fontSize": "13.3333px",
+  "writingMode": "horizontal-tb",
+  "text": "",
+  "aria": null,
+  "visible": false
+ },
+ "railRightLabel": {
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0
+  },
+  "display": "inline-block",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgba(0, 0, 0, 0)",
+  "fontSize": "12px",
+  "writingMode": "vertical-rl",
+  "text": "AI 助手",
+  "aria": null,
+  "visible": false
+ },
+ "railLeft": {
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0
+  },
+  "display": "none",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "13.3333px",
+  "writingMode": "horizontal-tb",
+  "text": "目录与资料",
+  "aria": "展开左栏（目录与资料）",
+  "visible": false
+ },
+ "collapseRight": {
+  "rect": {
+   "x": 1093.5,
+   "y": 60,
+   "w": 20,
+   "h": 28
+  },
+  "display": "block",
+  "opacity": "0.72",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "14px",
+  "writingMode": "horizontal-tb",
+  "text": "›",
+  "aria": "收起右栏",
+  "visible": true
+ },
+ "collapseLeft": {
+  "rect": {
+   "x": 230.5,
+   "y": 60,
+   "w": 20,
+   "h": 28
+  },
+  "display": "block",
+  "opacity": "0.72",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "14px",
+  "writingMode": "horizontal-tb",
+  "text": "‹",
+  "aria": "收起左栏",
+  "visible": true
+ },
+ "roleTabs": [
+  {
+   "text": "✍️写手",
+   "nameDisplay": "block",
+   "w": 60.8
+  },
+  {
+   "text": "📝编辑",
+   "nameDisplay": "block",
+   "w": 60.8
+  },
+  {
+   "text": "🔍审稿人",
+   "nameDisplay": "block",
+   "w": 60.8
+  },
+  {
+   "text": "💡灵感师",
+   "nameDisplay": "block",
+   "w": 60.8
+  },
+  {
+   "text": "🔎资料员",
+   "nameDisplay": "block",
+   "w": 60.8
+  }
+ ],
+ "inputVisible": false,
+ "mobileAI": null,
+ "focusExit": {
+  "rect": {
+   "x": 1392,
+   "y": 9.5,
+   "w": 32,
+   "h": 32
+  },
+  "display": "flex",
+  "opacity": "1",
+  "color": "rgb(117, 111, 95)",
+  "bg": "rgba(0, 0, 0, 0)",
+  "fontSize": "13px",
+  "writingMode": "horizontal-tb",
+  "text": "",
+  "aria": "更多",
+  "visible": true
+ }
+}
+
+### 2 right collapsed
+{
+ "vw": 1440,
+ "right": {
+  "hidden": "true",
+  "width": "336px",
+  "isNarrow": false
+ },
+ "left": {
+  "hidden": null,
+  "width": "240px"
+ },
+ "railRight": {
+  "rect": {
+   "x": 1408,
+   "y": 52,
+   "w": 32,
+   "h": 848
+  },
+  "display": "flex",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "13.3333px",
+  "writingMode": "horizontal-tb",
+  "text": "AI 助手",
+  "aria": "展开右栏（AI 助手）",
+  "visible": true
+ },
+ "railRightIcon": {
+  "rect": {
+   "x": 1417,
+   "y": 62,
+   "w": 15,
+   "h": 15
+  },
+  "display": "block",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgba(0, 0, 0, 0)",
+  "fontSize": "13.3333px",
+  "writingMode": "horizontal-tb",
+  "text": "",
+  "aria": null,
+  "visible": true
+ },
+ "railRightLabel": {
+  "rect": {
+   "x": 1417.3,
+   "y": 85,
+   "w": 14.4,
+   "h": 48.7
+  },
+  "display": "block",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgba(0, 0, 0, 0)",
+  "fontSize": "12px",
+  "writingMode": "vertical-rl",
+  "text": "AI 助手",
+  "aria": null,
+  "visible": true
+ },
+ "railLeft": {
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0
+  },
+  "display": "none",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "13.3333px",
+  "writingMode": "horizontal-tb",
+  "text": "目录与资料",
+  "aria": "展开左栏（目录与资料）",
+  "visible": false
+ },
+ "collapseRight": {
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0
+  },
+  "display": "block",
+  "opacity": "0.72",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "14px",
+  "writingMode": "horizontal-tb",
+  "text": "›",
+  "aria": "收起右栏",
+  "visible": false
+ },
+ "collapseLeft": {
+  "rect": {
+   "x": 230.5,
+   "y": 60,
+   "w": 20,
+   "h": 28
+  },
+  "display": "block",
+  "opacity": "0.72",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "14px",
+  "writingMode": "horizontal-tb",
+  "text": "‹",
+  "aria": "收起左栏",
+  "visible": true
+ },
+ "roleTabs": [
+  {
+   "text": "✍️写手",
+   "nameDisplay": "block",
+   "w": 0
+  },
+  {
+   "text": "📝编辑",
+   "nameDisplay": "block",
+   "w": 0
+  },
+  {
+   "text": "🔍审稿人",
+   "nameDisplay": "block",
+   "w": 0
+  },
+  {
+   "text": "💡灵感师",
+   "nameDisplay": "block",
+   "w": 0
+  },
+  {
+   "text": "🔎资料员",
+   "nameDisplay": "block",
+   "w": 0
+  }
+ ],
+ "inputVisible": false,
+ "mobileAI": null,
+ "focusExit": {
+  "rect": {
+   "x": 1392,
+   "y": 9.5,
+   "w": 32,
+   "h": 32
+  },
+  "display": "flex",
+  "opacity": "1",
+  "color": "rgb(117, 111, 95)",
+  "bg": "rgba(0, 0, 0, 0)",
+  "fontSize": "13px",
+  "writingMode": "horizontal-tb",
+  "text": "",
+  "aria": "更多",
+  "visible": true
+ }
+}
+
+### 3 right rail hover tooltip
+{
+ "tip": "展开右栏：AI 助手"
+}
+
+### 4 right restored
+{
+ "vw": 1440,
+ "right": {
+  "hidden": null,
+  "width": "336px",
+  "isNarrow": false
+ },
+ "left": {
+  "hidden": null,
+  "width": "240px"
+ },
+ "railRight": {
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0
+  },
+  "display": "none",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "13.3333px",
+  "writingMode": "horizontal-tb",
+  "text": "AI 助手",
+  "aria": "展开右栏（AI 助手）",
+  "visible": false
+ },
+ "railRightIcon": {
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0
+  },
+  "display": "inline",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgba(0, 0, 0, 0)",
+  "fontSize": "13.3333px",
+  "writingMode": "horizontal-tb",
+  "text": "",
+  "aria": null,
+  "visible": false
+ },
+ "railRightLabel": {
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0
+  },
+  "display": "inline-block",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgba(0, 0, 0, 0)",
+  "fontSize": "12px",
+  "writingMode": "vertical-rl",
+  "text": "AI 助手",
+  "aria": null,
+  "visible": false
+ },
+ "railLeft": {
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0
+  },
+  "display": "none",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "13.3333px",
+  "writingMode": "horizontal-tb",
+  "text": "目录与资料",
+  "aria": "展开左栏（目录与资料）",
+  "visible": false
+ },
+ "collapseRight": {
+  "rect": {
+   "x": 1093.5,
+   "y": 60,
+   "w": 20,
+   "h": 28
+  },
+  "display": "block",
+  "opacity": "0.72",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "14px",
+  "writingMode": "horizontal-tb",
+  "text": "›",
+  "aria": "收起右栏",
+  "visible": true
+ },
+ "collapseLeft": {
+  "rect": {
+   "x": 230.5,
+   "y": 60,
+   "w": 20,
+   "h": 28
+  },
+  "display": "block",
+  "opacity": "0.72",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "14px",
+  "writingMode": "horizontal-tb",
+  "text": "‹",
+  "aria": "收起左栏",
+  "visible": true
+ },
+ "roleTabs": [
+  {
+   "text": "✍️写手",
+   "nameDisplay": "block",
+   "w": 60.8
+  },
+  {
+   "text": "📝编辑",
+   "nameDisplay": "block",
+   "w": 60.8
+  },
+  {
+   "text": "🔍审稿人",
+   "nameDisplay": "block",
+   "w": 60.8
+  },
+  {
+   "text": "💡灵感师",
+   "nameDisplay": "block",
+   "w": 60.8
+  },
+  {
+   "text": "🔎资料员",
+   "nameDisplay": "block",
+   "w": 60.8
+  }
+ ],
+ "inputVisible": false,
+ "mobileAI": null,
+ "focusExit": {
+  "rect": {
+   "x": 1392,
+   "y": 9.5,
+   "w": 32,
+   "h": 32
+  },
+  "display": "flex",
+  "opacity": "1",
+  "color": "rgb(117, 111, 95)",
+  "bg": "rgba(0, 0, 0, 0)",
+  "fontSize": "13px",
+  "writingMode": "horizontal-tb",
+  "text": "",
+  "aria": "更多",
+  "visible": true
+ }
+}
+
+### 5 left collapsed
+{
+ "vw": 1440,
+ "right": {
+  "hidden": null,
+  "width": "336px",
+  "isNarrow": false
+ },
+ "left": {
+  "hidden": "true",
+  "width": "240px"
+ },
+ "railRight": {
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0
+  },
+  "display": "none",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "13.3333px",
+  "writingMode": "horizontal-tb",
+  "text": "AI 助手",
+  "aria": "展开右栏（AI 助手）",
+  "visible": false
+ },
+ "railRightIcon": {
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0
+  },
+  "display": "inline",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgba(0, 0, 0, 0)",
+  "fontSize": "13.3333px",
+  "writingMode": "horizontal-tb",
+  "text": "",
+  "aria": null,
+  "visible": false
+ },
+ "railRightLabel": {
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0
+  },
+  "display": "inline-block",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgba(0, 0, 0, 0)",
+  "fontSize": "12px",
+  "writingMode": "vertical-rl",
+  "text": "AI 助手",
+  "aria": null,
+  "visible": false
+ },
+ "railLeft": {
+  "rect": {
+   "x": 0,
+   "y": 52,
+   "w": 32,
+   "h": 848
+  },
+  "display": "flex",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "13.3333px",
+  "writingMode": "horizontal-tb",
+  "text": "目录与资料",
+  "aria": "展开左栏（目录与资料）",
+  "visible": true
+ },
+ "collapseRight": {
+  "rect": {
+   "x": 1093.5,
+   "y": 60,
+   "w": 20,
+   "h": 28
+  },
+  "display": "block",
+  "opacity": "0.72",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "14px",
+  "writingMode": "horizontal-tb",
+  "text": "›",
+  "aria": "收起右栏",
+  "visible": true
+ },
+ "collapseLeft": {
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0
+  },
+  "display": "block",
+  "opacity": "0.72",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "14px",
+  "writingMode": "horizontal-tb",
+  "text": "‹",
+  "aria": "收起左栏",
+  "visible": false
+ },
+ "roleTabs": [
+  {
+   "text": "✍️写手",
+   "nameDisplay": "block",
+   "w": 60.8
+  },
+  {
+   "text": "📝编辑",
+   "nameDisplay": "block",
+   "w": 60.8
+  },
+  {
+   "text": "🔍审稿人",
+   "nameDisplay": "block",
+   "w": 60.8
+  },
+  {
+   "text": "💡灵感师",
+   "nameDisplay": "block",
+   "w": 60.8
+  },
+  {
+   "text": "🔎资料员",
+   "nameDisplay": "block",
+   "w": 60.8
+  }
+ ],
+ "inputVisible": false,
+ "mobileAI": null,
+ "focusExit": {
+  "rect": {
+   "x": 1392,
+   "y": 9.5,
+   "w": 32,
+   "h": 32
+  },
+  "display": "flex",
+  "opacity": "1",
+  "color": "rgb(117, 111, 95)",
+  "bg": "rgba(0, 0, 0, 0)",
+  "fontSize": "13px",
+  "writingMode": "horizontal-tb",
+  "text": "",
+  "aria": "更多",
+  "visible": true
+ }
+}
+
+### 6 left restored
+{
+ "vw": 1440,
+ "right": {
+  "hidden": null,
+  "width": "336px",
+  "isNarrow": false
+ },
+ "left": {
+  "hidden": null,
+  "width": "240px"
+ },
+ "railRight": {
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0
+  },
+  "display": "none",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "13.3333px",
+  "writingMode": "horizontal-tb",
+  "text": "AI 助手",
+  "aria": "展开右栏（AI 助手）",
+  "visible": false
+ },
+ "railRightIcon": {
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0
+  },
+  "display": "inline",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgba(0, 0, 0, 0)",
+  "fontSize": "13.3333px",
+  "writingMode": "horizontal-tb",
+  "text": "",
+  "aria": null,
+  "visible": false
+ },
+ "railRightLabel": {
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0
+  },
+  "display": "inline-block",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgba(0, 0, 0, 0)",
+  "fontSize": "12px",
+  "writingMode": "vertical-rl",
+  "text": "AI 助手",
+  "aria": null,
+  "visible": false
+ },
+ "railLeft": {
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0
+  },
+  "display": "none",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "13.3333px",
+  "writingMode": "horizontal-tb",
+  "text": "目录与资料",
+  "aria": "展开左栏（目录与资料）",
+  "visible": false
+ },
+ "collapseRight": {
+  "rect": {
+   "x": 1093.5,
+   "y": 60,
+   "w": 20,
+   "h": 28
+  },
+  "display": "block",
+  "opacity": "0.72",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "14px",
+  "writingMode": "horizontal-tb",
+  "text": "›",
+  "aria": "收起右栏",
+  "visible": true
+ },
+ "collapseLeft": {
+  "rect": {
+   "x": 230.5,
+   "y": 60,
+   "w": 20,
+   "h": 28
+  },
+  "display": "block",
+  "opacity": "0.72",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "14px",
+  "writingMode": "horizontal-tb",
+  "text": "‹",
+  "aria": "收起左栏",
+  "visible": true
+ },
+ "roleTabs": [
+  {
+   "text": "✍️写手",
+   "nameDisplay": "block",
+   "w": 60.8
+  },
+  {
+   "text": "📝编辑",
+   "nameDisplay": "block",
+   "w": 60.8
+  },
+  {
+   "text": "🔍审稿人",
+   "nameDisplay": "block",
+   "w": 60.8
+  },
+  {
+   "text": "💡灵感师",
+   "nameDisplay": "block",
+   "w": 60.8
+  },
+  {
+   "text": "🔎资料员",
+   "nameDisplay": "block",
+   "w": 60.8
+  }
+ ],
+ "inputVisible": false,
+ "mobileAI": null,
+ "focusExit": {
+  "rect": {
+   "x": 1392,
+   "y": 9.5,
+   "w": 32,
+   "h": 32
+  },
+  "display": "flex",
+  "opacity": "1",
+  "color": "rgb(117, 111, 95)",
+  "bg": "rgba(0, 0, 0, 0)",
+  "fontSize": "13px",
+  "writingMode": "horizontal-tb",
+  "text": "",
+  "aria": "更多",
+  "visible": true
+ }
+}
+
+### 7 right min width
+{
+ "vw": 1440,
+ "right": {
+  "hidden": null,
+  "width": "280px",
+  "isNarrow": true
+ },
+ "left": {
+  "hidden": null,
+  "width": "240px"
+ },
+ "railRight": {
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0
+  },
+  "display": "none",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "13.3333px",
+  "writingMode": "horizontal-tb",
+  "text": "AI 助手",
+  "aria": "展开右栏（AI 助手）",
+  "visible": false
+ },
+ "railRightIcon": {
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0
+  },
+  "display": "inline",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgba(0, 0, 0, 0)",
+  "fontSize": "13.3333px",
+  "writingMode": "horizontal-tb",
+  "text": "",
+  "aria": null,
+  "visible": false
+ },
+ "railRightLabel": {
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0
+  },
+  "display": "inline-block",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgba(0, 0, 0, 0)",
+  "fontSize": "12px",
+  "writingMode": "vertical-rl",
+  "text": "AI 助手",
+  "aria": null,
+  "visible": false
+ },
+ "railLeft": {
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0
+  },
+  "display": "none",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "13.3333px",
+  "writingMode": "horizontal-tb",
+  "text": "目录与资料",
+  "aria": "展开左栏（目录与资料）",
+  "visible": false
+ },
+ "collapseRight": {
+  "rect": {
+   "x": 1149.5,
+   "y": 60,
+   "w": 20,
+   "h": 28
+  },
+  "display": "block",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "14px",
+  "writingMode": "horizontal-tb",
+  "text": "›",
+  "aria": "收起右栏",
+  "visible": true
+ },
+ "collapseLeft": {
+  "rect": {
+   "x": 230.5,
+   "y": 60,
+   "w": 20,
+   "h": 28
+  },
+  "display": "block",
+  "opacity": "0.72",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "14px",
+  "writingMode": "horizontal-tb",
+  "text": "‹",
+  "aria": "收起左栏",
+  "visible": true
+ },
+ "roleTabs": [
+  {
+   "text": "✍️写手",
+   "nameDisplay": "none",
+   "w": 49.6
+  },
+  {
+   "text": "📝编辑",
+   "nameDisplay": "none",
+   "w": 49.6
+  },
+  {
+   "text": "🔍审稿人",
+   "nameDisplay": "none",
+   "w": 49.6
+  },
+  {
+   "text": "💡灵感师",
+   "nameDisplay": "none",
+   "w": 49.6
+  },
+  {
+   "text": "🔎资料员",
+   "nameDisplay": "none",
+   "w": 49.6
+  }
+ ],
+ "inputVisible": false,
+ "mobileAI": null,
+ "focusExit": {
+  "rect": {
+   "x": 1392,
+   "y": 9.5,
+   "w": 32,
+   "h": 32
+  },
+  "display": "flex",
+  "opacity": "1",
+  "color": "rgb(117, 111, 95)",
+  "bg": "rgba(0, 0, 0, 0)",
+  "fontSize": "13px",
+  "writingMode": "horizontal-tb",
+  "text": "",
+  "aria": "更多",
+  "visible": true
+ }
+}
+
+### 8 collapsed from min
+{
+ "vw": 1440,
+ "right": {
+  "hidden": "true",
+  "width": "280px",
+  "isNarrow": true
+ },
+ "left": {
+  "hidden": null,
+  "width": "240px"
+ },
+ "railRight": {
+  "rect": {
+   "x": 1408,
+   "y": 52,
+   "w": 32,
+   "h": 848
+  },
+  "display": "flex",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "13.3333px",
+  "writingMode": "horizontal-tb",
+  "text": "AI 助手",
+  "aria": "展开右栏（AI 助手）",
+  "visible": true
+ },
+ "railRightIcon": {
+  "rect": {
+   "x": 1417,
+   "y": 62,
+   "w": 15,
+   "h": 15
+  },
+  "display": "block",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgba(0, 0, 0, 0)",
+  "fontSize": "13.3333px",
+  "writingMode": "horizontal-tb",
+  "text": "",
+  "aria": null,
+  "visible": true
+ },
+ "railRightLabel": {
+  "rect": {
+   "x": 1417.3,
+   "y": 85,
+   "w": 14.4,
+   "h": 48.7
+  },
+  "display": "block",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgba(0, 0, 0, 0)",
+  "fontSize": "12px",
+  "writingMode": "vertical-rl",
+  "text": "AI 助手",
+  "aria": null,
+  "visible": true
+ },
+ "railLeft": {
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0
+  },
+  "display": "none",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "13.3333px",
+  "writingMode": "horizontal-tb",
+  "text": "目录与资料",
+  "aria": "展开左栏（目录与资料）",
+  "visible": false
+ },
+ "collapseRight": {
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0
+  },
+  "display": "block",
+  "opacity": "0.72",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "14px",
+  "writingMode": "horizontal-tb",
+  "text": "›",
+  "aria": "收起右栏",
+  "visible": false
+ },
+ "collapseLeft": {
+  "rect": {
+   "x": 230.5,
+   "y": 60,
+   "w": 20,
+   "h": 28
+  },
+  "display": "block",
+  "opacity": "0.72",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "14px",
+  "writingMode": "horizontal-tb",
+  "text": "‹",
+  "aria": "收起左栏",
+  "visible": true
+ },
+ "roleTabs": [
+  {
+   "text": "✍️写手",
+   "nameDisplay": "none",
+   "w": 0
+  },
+  {
+   "text": "📝编辑",
+   "nameDisplay": "none",
+   "w": 0
+  },
+  {
+   "text": "🔍审稿人",
+   "nameDisplay": "none",
+   "w": 0
+  },
+  {
+   "text": "💡灵感师",
+   "nameDisplay": "none",
+   "w": 0
+  },
+  {
+   "text": "🔎资料员",
+   "nameDisplay": "none",
+   "w": 0
+  }
+ ],
+ "inputVisible": false,
+ "mobileAI": null,
+ "focusExit": {
+  "rect": {
+   "x": 1392,
+   "y": 9.5,
+   "w": 32,
+   "h": 32
+  },
+  "display": "flex",
+  "opacity": "1",
+  "color": "rgb(117, 111, 95)",
+  "bg": "rgba(0, 0, 0, 0)",
+  "fontSize": "13px",
+  "writingMode": "horizontal-tb",
+  "text": "",
+  "aria": "更多",
+  "visible": true
+ }
+}
+
+### 9 restored from min
+{
+ "vw": 1440,
+ "right": {
+  "hidden": null,
+  "width": "280px",
+  "isNarrow": true
+ },
+ "left": {
+  "hidden": null,
+  "width": "240px"
+ },
+ "railRight": {
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0
+  },
+  "display": "none",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "13.3333px",
+  "writingMode": "horizontal-tb",
+  "text": "AI 助手",
+  "aria": "展开右栏（AI 助手）",
+  "visible": false
+ },
+ "railRightIcon": {
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0
+  },
+  "display": "inline",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgba(0, 0, 0, 0)",
+  "fontSize": "13.3333px",
+  "writingMode": "horizontal-tb",
+  "text": "",
+  "aria": null,
+  "visible": false
+ },
+ "railRightLabel": {
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0
+  },
+  "display": "inline-block",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgba(0, 0, 0, 0)",
+  "fontSize": "12px",
+  "writingMode": "vertical-rl",
+  "text": "AI 助手",
+  "aria": null,
+  "visible": false
+ },
+ "railLeft": {
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0
+  },
+  "display": "none",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "13.3333px",
+  "writingMode": "horizontal-tb",
+  "text": "目录与资料",
+  "aria": "展开左栏（目录与资料）",
+  "visible": false
+ },
+ "collapseRight": {
+  "rect": {
+   "x": 1149.5,
+   "y": 60,
+   "w": 20,
+   "h": 28
+  },
+  "display": "block",
+  "opacity": "0.72",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "14px",
+  "writingMode": "horizontal-tb",
+  "text": "›",
+  "aria": "收起右栏",
+  "visible": true
+ },
+ "collapseLeft": {
+  "rect": {
+   "x": 230.5,
+   "y": 60,
+   "w": 20,
+   "h": 28
+  },
+  "display": "block",
+  "opacity": "0.72",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "14px",
+  "writingMode": "horizontal-tb",
+  "text": "‹",
+  "aria": "收起左栏",
+  "visible": true
+ },
+ "roleTabs": [
+  {
+   "text": "✍️写手",
+   "nameDisplay": "none",
+   "w": 49.6
+  },
+  {
+   "text": "📝编辑",
+   "nameDisplay": "none",
+   "w": 49.6
+  },
+  {
+   "text": "🔍审稿人",
+   "nameDisplay": "none",
+   "w": 49.6
+  },
+  {
+   "text": "💡灵感师",
+   "nameDisplay": "none",
+   "w": 49.6
+  },
+  {
+   "text": "🔎资料员",
+   "nameDisplay": "none",
+   "w": 49.6
+  }
+ ],
+ "inputVisible": false,
+ "mobileAI": null,
+ "focusExit": {
+  "rect": {
+   "x": 1392,
+   "y": 9.5,
+   "w": 32,
+   "h": 32
+  },
+  "display": "flex",
+  "opacity": "1",
+  "color": "rgb(117, 111, 95)",
+  "bg": "rgba(0, 0, 0, 0)",
+  "fontSize": "13px",
+  "writingMode": "horizontal-tb",
+  "text": "",
+  "aria": "更多",
+  "visible": true
+ }
+}
+
+### 10 reload persisted collapsed
+{
+ "vw": 1440,
+ "right": {
+  "hidden": "true",
+  "width": "280px",
+  "isNarrow": true
+ },
+ "left": {
+  "hidden": null,
+  "width": "240px"
+ },
+ "railRight": {
+  "rect": {
+   "x": 1408,
+   "y": 52,
+   "w": 32,
+   "h": 848
+  },
+  "display": "flex",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "13.3333px",
+  "writingMode": "horizontal-tb",
+  "text": "AI 助手",
+  "aria": "展开右栏（AI 助手）",
+  "visible": true
+ },
+ "railRightIcon": {
+  "rect": {
+   "x": 1417,
+   "y": 62,
+   "w": 15,
+   "h": 15
+  },
+  "display": "block",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgba(0, 0, 0, 0)",
+  "fontSize": "13.3333px",
+  "writingMode": "horizontal-tb",
+  "text": "",
+  "aria": null,
+  "visible": true
+ },
+ "railRightLabel": {
+  "rect": {
+   "x": 1417.3,
+   "y": 85,
+   "w": 14.4,
+   "h": 48.7
+  },
+  "display": "block",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgba(0, 0, 0, 0)",
+  "fontSize": "12px",
+  "writingMode": "vertical-rl",
+  "text": "AI 助手",
+  "aria": null,
+  "visible": true
+ },
+ "railLeft": {
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0
+  },
+  "display": "none",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "13.3333px",
+  "writingMode": "horizontal-tb",
+  "text": "目录与资料",
+  "aria": "展开左栏（目录与资料）",
+  "visible": false
+ },
+ "collapseRight": {
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0
+  },
+  "display": "block",
+  "opacity": "0.72",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "14px",
+  "writingMode": "horizontal-tb",
+  "text": "›",
+  "aria": "收起右栏",
+  "visible": false
+ },
+ "collapseLeft": {
+  "rect": {
+   "x": 230.5,
+   "y": 60,
+   "w": 20,
+   "h": 28
+  },
+  "display": "block",
+  "opacity": "0.72",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "14px",
+  "writingMode": "horizontal-tb",
+  "text": "‹",
+  "aria": "收起左栏",
+  "visible": true
+ },
+ "roleTabs": [
+  {
+   "text": "✍️写手",
+   "nameDisplay": "none",
+   "w": 0
+  },
+  {
+   "text": "📝编辑",
+   "nameDisplay": "none",
+   "w": 0
+  },
+  {
+   "text": "🔍审稿人",
+   "nameDisplay": "none",
+   "w": 0
+  },
+  {
+   "text": "💡灵感师",
+   "nameDisplay": "none",
+   "w": 0
+  },
+  {
+   "text": "🔎资料员",
+   "nameDisplay": "none",
+   "w": 0
+  }
+ ],
+ "inputVisible": false,
+ "mobileAI": null,
+ "focusExit": {
+  "rect": {
+   "x": 1392,
+   "y": 9.5,
+   "w": 32,
+   "h": 32
+  },
+  "display": "flex",
+  "opacity": "1",
+  "color": "rgb(117, 111, 95)",
+  "bg": "rgba(0, 0, 0, 0)",
+  "fontSize": "13px",
+  "writingMode": "horizontal-tb",
+  "text": "",
+  "aria": "更多",
+  "visible": true
+ }
+}
+
+### 11 switched work while collapsed
+{
+ "vw": 1440,
+ "right": {
+  "hidden": "true",
+  "width": "280px",
+  "isNarrow": true
+ },
+ "left": {
+  "hidden": null,
+  "width": "240px"
+ },
+ "railRight": {
+  "rect": {
+   "x": 1408,
+   "y": 52,
+   "w": 32,
+   "h": 848
+  },
+  "display": "flex",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "13.3333px",
+  "writingMode": "horizontal-tb",
+  "text": "AI 助手",
+  "aria": "展开右栏（AI 助手）",
+  "visible": true
+ },
+ "railRightIcon": {
+  "rect": {
+   "x": 1417,
+   "y": 62,
+   "w": 15,
+   "h": 15
+  },
+  "display": "block",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgba(0, 0, 0, 0)",
+  "fontSize": "13.3333px",
+  "writingMode": "horizontal-tb",
+  "text": "",
+  "aria": null,
+  "visible": true
+ },
+ "railRightLabel": {
+  "rect": {
+   "x": 1417.3,
+   "y": 85,
+   "w": 14.4,
+   "h": 48.7
+  },
+  "display": "block",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgba(0, 0, 0, 0)",
+  "fontSize": "12px",
+  "writingMode": "vertical-rl",
+  "text": "AI 助手",
+  "aria": null,
+  "visible": true
+ },
+ "railLeft": {
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0
+  },
+  "display": "none",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "13.3333px",
+  "writingMode": "horizontal-tb",
+  "text": "目录与资料",
+  "aria": "展开左栏（目录与资料）",
+  "visible": false
+ },
+ "collapseRight": {
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0
+  },
+  "display": "block",
+  "opacity": "0.72",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "14px",
+  "writingMode": "horizontal-tb",
+  "text": "›",
+  "aria": "收起右栏",
+  "visible": false
+ },
+ "collapseLeft": {
+  "rect": {
+   "x": 230.5,
+   "y": 60,
+   "w": 20,
+   "h": 28
+  },
+  "display": "block",
+  "opacity": "0.72",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "14px",
+  "writingMode": "horizontal-tb",
+  "text": "‹",
+  "aria": "收起左栏",
+  "visible": true
+ },
+ "roleTabs": [
+  {
+   "text": "✍️写手",
+   "nameDisplay": "none",
+   "w": 0
+  },
+  {
+   "text": "📝编辑",
+   "nameDisplay": "none",
+   "w": 0
+  },
+  {
+   "text": "🔍审稿人",
+   "nameDisplay": "none",
+   "w": 0
+  },
+  {
+   "text": "💡灵感师",
+   "nameDisplay": "none",
+   "w": 0
+  },
+  {
+   "text": "🔎资料员",
+   "nameDisplay": "none",
+   "w": 0
+  }
+ ],
+ "inputVisible": false,
+ "mobileAI": null,
+ "focusExit": {
+  "rect": {
+   "x": 1392,
+   "y": 9.5,
+   "w": 32,
+   "h": 32
+  },
+  "display": "flex",
+  "opacity": "1",
+  "color": "rgb(117, 111, 95)",
+  "bg": "rgba(0, 0, 0, 0)",
+  "fontSize": "13px",
+  "writingMode": "horizontal-tb",
+  "text": "",
+  "aria": "更多",
+  "visible": true
+ }
+}
+
+### 12 restored after work switch
+{
+ "vw": 1440,
+ "right": {
+  "hidden": null,
+  "width": "280px",
+  "isNarrow": true
+ },
+ "left": {
+  "hidden": null,
+  "width": "240px"
+ },
+ "railRight": {
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0
+  },
+  "display": "none",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "13.3333px",
+  "writingMode": "horizontal-tb",
+  "text": "AI 助手",
+  "aria": "展开右栏（AI 助手）",
+  "visible": false
+ },
+ "railRightIcon": {
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0
+  },
+  "display": "inline",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgba(0, 0, 0, 0)",
+  "fontSize": "13.3333px",
+  "writingMode": "horizontal-tb",
+  "text": "",
+  "aria": null,
+  "visible": false
+ },
+ "railRightLabel": {
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0
+  },
+  "display": "inline-block",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgba(0, 0, 0, 0)",
+  "fontSize": "12px",
+  "writingMode": "vertical-rl",
+  "text": "AI 助手",
+  "aria": null,
+  "visible": false
+ },
+ "railLeft": {
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0
+  },
+  "display": "none",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "13.3333px",
+  "writingMode": "horizontal-tb",
+  "text": "目录与资料",
+  "aria": "展开左栏（目录与资料）",
+  "visible": false
+ },
+ "collapseRight": {
+  "rect": {
+   "x": 1149.5,
+   "y": 60,
+   "w": 20,
+   "h": 28
+  },
+  "display": "block",
+  "opacity": "0.72",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "14px",
+  "writingMode": "horizontal-tb",
+  "text": "›",
+  "aria": "收起右栏",
+  "visible": true
+ },
+ "collapseLeft": {
+  "rect": {
+   "x": 230.5,
+   "y": 60,
+   "w": 20,
+   "h": 28
+  },
+  "display": "block",
+  "opacity": "0.72",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "14px",
+  "writingMode": "horizontal-tb",
+  "text": "‹",
+  "aria": "收起左栏",
+  "visible": true
+ },
+ "roleTabs": [
+  {
+   "text": "✍️写手",
+   "nameDisplay": "none",
+   "w": 49.6
+  },
+  {
+   "text": "📝编辑",
+   "nameDisplay": "none",
+   "w": 49.6
+  },
+  {
+   "text": "🔍审稿人",
+   "nameDisplay": "none",
+   "w": 49.6
+  },
+  {
+   "text": "💡灵感师",
+   "nameDisplay": "none",
+   "w": 49.6
+  },
+  {
+   "text": "🔎资料员",
+   "nameDisplay": "none",
+   "w": 49.6
+  }
+ ],
+ "inputVisible": false,
+ "mobileAI": null,
+ "focusExit": {
+  "rect": {
+   "x": 1392,
+   "y": 9.5,
+   "w": 32,
+   "h": 32
+  },
+  "display": "flex",
+  "opacity": "1",
+  "color": "rgb(117, 111, 95)",
+  "bg": "rgba(0, 0, 0, 0)",
+  "fontSize": "13px",
+  "writingMode": "horizontal-tb",
+  "text": "",
+  "aria": "更多",
+  "visible": true
+ }
+}
+
+### 13 focus mode (right was collapsed)
+{
+ "vw": 1440,
+ "right": {
+  "hidden": "true",
+  "width": "280px",
+  "isNarrow": true
+ },
+ "left": {
+  "hidden": "true",
+  "width": "240px"
+ },
+ "railRight": {
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0
+  },
+  "display": "none",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "13.3333px",
+  "writingMode": "horizontal-tb",
+  "text": "AI 助手",
+  "aria": "展开右栏（AI 助手）",
+  "visible": false
+ },
+ "railRightIcon": {
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0
+  },
+  "display": "inline",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgba(0, 0, 0, 0)",
+  "fontSize": "13.3333px",
+  "writingMode": "horizontal-tb",
+  "text": "",
+  "aria": null,
+  "visible": false
+ },
+ "railRightLabel": {
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0
+  },
+  "display": "inline-block",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgba(0, 0, 0, 0)",
+  "fontSize": "12px",
+  "writingMode": "vertical-rl",
+  "text": "AI 助手",
+  "aria": null,
+  "visible": false
+ },
+ "railLeft": {
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0
+  },
+  "display": "none",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "13.3333px",
+  "writingMode": "horizontal-tb",
+  "text": "目录与资料",
+  "aria": "展开左栏（目录与资料）",
+  "visible": false
+ },
+ "collapseRight": {
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0
+  },
+  "display": "block",
+  "opacity": "0.72",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "14px",
+  "writingMode": "horizontal-tb",
+  "text": "›",
+  "aria": "收起右栏",
+  "visible": false
+ },
+ "collapseLeft": {
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0
+  },
+  "display": "block",
+  "opacity": "0.72",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "14px",
+  "writingMode": "horizontal-tb",
+  "text": "‹",
+  "aria": "收起左栏",
+  "visible": false
+ },
+ "roleTabs": [
+  {
+   "text": "✍️写手",
+   "nameDisplay": "none",
+   "w": 0
+  },
+  {
+   "text": "📝编辑",
+   "nameDisplay": "none",
+   "w": 0
+  },
+  {
+   "text": "🔍审稿人",
+   "nameDisplay": "none",
+   "w": 0
+  },
+  {
+   "text": "💡灵感师",
+   "nameDisplay": "none",
+   "w": 0
+  },
+  {
+   "text": "🔎资料员",
+   "nameDisplay": "none",
+   "w": 0
+  }
+ ],
+ "inputVisible": false,
+ "mobileAI": null,
+ "focusExit": {
+  "rect": {
+   "x": 1392,
+   "y": 9.5,
+   "w": 32,
+   "h": 32
+  },
+  "display": "flex",
+  "opacity": "1",
+  "color": "rgb(117, 111, 95)",
+  "bg": "rgba(0, 0, 0, 0)",
+  "fontSize": "13px",
+  "writingMode": "horizontal-tb",
+  "text": "",
+  "aria": null,
+  "visible": true
+ }
+}
+
+### 14 exit focus via Esc
+{
+ "vw": 1440,
+ "right": {
+  "hidden": "true",
+  "width": "280px",
+  "isNarrow": true
+ },
+ "left": {
+  "hidden": null,
+  "width": "240px"
+ },
+ "railRight": {
+  "rect": {
+   "x": 1408,
+   "y": 52,
+   "w": 32,
+   "h": 848
+  },
+  "display": "flex",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "13.3333px",
+  "writingMode": "horizontal-tb",
+  "text": "AI 助手",
+  "aria": "展开右栏（AI 助手）",
+  "visible": true
+ },
+ "railRightIcon": {
+  "rect": {
+   "x": 1417,
+   "y": 62,
+   "w": 15,
+   "h": 15
+  },
+  "display": "block",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgba(0, 0, 0, 0)",
+  "fontSize": "13.3333px",
+  "writingMode": "horizontal-tb",
+  "text": "",
+  "aria": null,
+  "visible": true
+ },
+ "railRightLabel": {
+  "rect": {
+   "x": 1417.3,
+   "y": 85,
+   "w": 14.4,
+   "h": 48.7
+  },
+  "display": "block",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgba(0, 0, 0, 0)",
+  "fontSize": "12px",
+  "writingMode": "vertical-rl",
+  "text": "AI 助手",
+  "aria": null,
+  "visible": true
+ },
+ "railLeft": {
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0
+  },
+  "display": "none",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "13.3333px",
+  "writingMode": "horizontal-tb",
+  "text": "目录与资料",
+  "aria": "展开左栏（目录与资料）",
+  "visible": false
+ },
+ "collapseRight": {
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0
+  },
+  "display": "block",
+  "opacity": "0.72",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "14px",
+  "writingMode": "horizontal-tb",
+  "text": "›",
+  "aria": "收起右栏",
+  "visible": false
+ },
+ "collapseLeft": {
+  "rect": {
+   "x": 230.5,
+   "y": 60,
+   "w": 20,
+   "h": 28
+  },
+  "display": "block",
+  "opacity": "0.72",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgb(235, 229, 214)",
+  "fontSize": "14px",
+  "writingMode": "horizontal-tb",
+  "text": "‹",
+  "aria": "收起左栏",
+  "visible": true
+ },
+ "roleTabs": [
+  {
+   "text": "✍️写手",
+   "nameDisplay": "none",
+   "w": 0
+  },
+  {
+   "text": "📝编辑",
+   "nameDisplay": "none",
+   "w": 0
+  },
+  {
+   "text": "🔍审稿人",
+   "nameDisplay": "none",
+   "w": 0
+  },
+  {
+   "text": "💡灵感师",
+   "nameDisplay": "none",
+   "w": 0
+  },
+  {
+   "text": "🔎资料员",
+   "nameDisplay": "none",
+   "w": 0
+  }
+ ],
+ "inputVisible": false,
+ "mobileAI": null,
+ "focusExit": {
+  "rect": {
+   "x": 1392,
+   "y": 9.5,
+   "w": 32,
+   "h": 32
+  },
+  "display": "flex",
+  "opacity": "1",
+  "color": "rgb(117, 111, 95)",
+  "bg": "rgba(0, 0, 0, 0)",
+  "fontSize": "13px",
+  "writingMode": "horizontal-tb",
+  "text": "",
+  "aria": "更多",
+  "visible": true
+ }
+}
+
+### 15 narrow 900
+{
+ "vw": 900,
+ "right": null,
+ "left": null,
+ "railRight": null,
+ "railRightIcon": null,
+ "railRightLabel": null,
+ "railLeft": null,
+ "collapseRight": null,
+ "collapseLeft": null,
+ "roleTabs": [
+  {
+   "text": "✍️写手",
+   "nameDisplay": "block",
+   "w": 61.6
+  },
+  {
+   "text": "📝编辑",
+   "nameDisplay": "block",
+   "w": 61.6
+  },
+  {
+   "text": "🔍审稿人",
+   "nameDisplay": "block",
+   "w": 61.6
+  },
+  {
+   "text": "💡灵感师",
+   "nameDisplay": "block",
+   "w": 61.6
+  },
+  {
+   "text": "🔎资料员",
+   "nameDisplay": "block",
+   "w": 61.6
+  }
+ ],
+ "inputVisible": false,
+ "mobileAI": {
+  "rect": {
+   "x": 811,
+   "y": 59,
+   "w": 79,
+   "h": 24
+  },
+  "display": "flex",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgba(0, 0, 0, 0)",
+  "fontSize": "12px",
+  "writingMode": "horizontal-tb",
+  "text": "AI 助手",
+  "aria": "打开 AI 助手",
+  "visible": true
+ },
+ "focusExit": {
+  "rect": {
+   "x": 852,
+   "y": 9.5,
+   "w": 32,
+   "h": 32
+  },
+  "display": "flex",
+  "opacity": "1",
+  "color": "rgb(117, 111, 95)",
+  "bg": "rgba(0, 0, 0, 0)",
+  "fontSize": "13px",
+  "writingMode": "horizontal-tb",
+  "text": "",
+  "aria": "更多",
+  "visible": true
+ }
+}
+
+### 16 narrow drawer open
+{
+ "drawer": {
+  "x": 560,
+  "w": 340,
+  "open": "true"
+ },
+ "close": {
+  "text": "关闭",
+  "w": 42,
+  "h": 24
+ },
+ "composer": true
+}
+
+### 17 narrow drawer closed
+{
+ "vw": 900,
+ "right": null,
+ "left": null,
+ "railRight": null,
+ "railRightIcon": null,
+ "railRightLabel": null,
+ "railLeft": null,
+ "collapseRight": null,
+ "collapseLeft": null,
+ "roleTabs": [
+  {
+   "text": "✍️写手",
+   "nameDisplay": "block",
+   "w": 61.6
+  },
+  {
+   "text": "📝编辑",
+   "nameDisplay": "block",
+   "w": 61.6
+  },
+  {
+   "text": "🔍审稿人",
+   "nameDisplay": "block",
+   "w": 61.6
+  },
+  {
+   "text": "💡灵感师",
+   "nameDisplay": "block",
+   "w": 61.6
+  },
+  {
+   "text": "🔎资料员",
+   "nameDisplay": "block",
+   "w": 61.6
+  }
+ ],
+ "inputVisible": false,
+ "mobileAI": {
+  "rect": {
+   "x": 811,
+   "y": 59,
+   "w": 79,
+   "h": 24
+  },
+  "display": "flex",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgba(0, 0, 0, 0)",
+  "fontSize": "12px",
+  "writingMode": "horizontal-tb",
+  "text": "AI 助手",
+  "aria": "打开 AI 助手",
+  "visible": true
+ },
+ "focusExit": {
+  "rect": {
+   "x": 852,
+   "y": 9.5,
+   "w": 32,
+   "h": 32
+  },
+  "display": "flex",
+  "opacity": "1",
+  "color": "rgb(117, 111, 95)",
+  "bg": "rgba(0, 0, 0, 0)",
+  "fontSize": "13px",
+  "writingMode": "horizontal-tb",
+  "text": "",
+  "aria": "更多",
+  "visible": true
+ }
+}
+
+### 18 phone 390
+{
+ "vw": 390,
+ "right": null,
+ "left": null,
+ "railRight": null,
+ "railRightIcon": null,
+ "railRightLabel": null,
+ "railLeft": null,
+ "collapseRight": null,
+ "collapseLeft": null,
+ "roleTabs": [
+  {
+   "text": "✍️写手",
+   "nameDisplay": "block",
+   "w": 61.6
+  },
+  {
+   "text": "📝编辑",
+   "nameDisplay": "block",
+   "w": 61.6
+  },
+  {
+   "text": "🔍审稿人",
+   "nameDisplay": "block",
+   "w": 61.6
+  },
+  {
+   "text": "💡灵感师",
+   "nameDisplay": "block",
+   "w": 61.6
+  },
+  {
+   "text": "🔎资料员",
+   "nameDisplay": "block",
+   "w": 61.6
+  }
+ ],
+ "inputVisible": false,
+ "mobileAI": {
+  "rect": {
+   "x": 301,
+   "y": 59,
+   "w": 79,
+   "h": 24
+  },
+  "display": "flex",
+  "opacity": "1",
+  "color": "rgb(74, 70, 60)",
+  "bg": "rgba(0, 0, 0, 0)",
+  "fontSize": "12px",
+  "writingMode": "horizontal-tb",
+  "text": "AI 助手",
+  "aria": "打开 AI 助手",
+  "visible": true
+ },
+ "focusExit": {
+  "rect": {
+   "x": 342,
+   "y": 9.5,
+   "w": 32,
+   "h": 32
+  },
+  "display": "flex",
+  "opacity": "1",
+  "color": "rgb(117, 111, 95)",
+  "bg": "rgba(0, 0, 0, 0)",
+  "fontSize": "13px",
+  "writingMode": "horizontal-tb",
+  "text": "",
+  "aria": "更多",
+  "visible": true
+ }
+}
+

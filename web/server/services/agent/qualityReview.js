@@ -79,10 +79,10 @@ const RULE_DEFS = [
   },
   {
     id: 'factContinuity',
-    name: '同一物件与人物状态前后一致',
+    name: '同一物件、人物位置与在场状态前后一致',
     mode: 'model',
     description:
-      '同一件道具、同一个人物的归属、持有、已交出或未交出、完好或已毁等状态，在本章内不得自相矛盾；后文与前文对同一事实给出相反说法（例如前文没有封泥、后文却描写封泥纹样）的判 fail。',
+      '同一件道具、同一个人物的归属、持有、已交出或未交出、完好或已毁等状态，以及人物所在位置、上下场与进出顺序，在本章内不得无解释地跳变；后文与前文给出相反说法（例如前文没有封泥、后文却描写封泥纹样，或人物刚在门楼垛口、下一段无过渡就站到门楼下）的判 fail。',
   },
   {
     id: 'quantityDate',
@@ -513,12 +513,17 @@ function buildJudgePrompt({ text = '', rules, context = {} } = {}) {
     '- 找不到能支撑 fail 的原文连续片段时，verdict 填 uncertain，不要编造证据。',
     '- factAnchor 只在正文与上面列出的史实设定直接冲突时判 fail；拿不准就填 uncertain，不要凭记忆补充史实。',
     '- factContinuity / quantityDate 只判同一对象、同一件事；不同的人、不同的东西数字不一样不算违规。',
-    '- paragraphIndex 从 0 开始，按空行分段。',
-    '- suggestion 用一句话说明怎么改。',
+    '- factContinuity 必须逐项追踪：同一道具/文书/信物在谁手里、是否已交出或收回；同一人物是否已经到场，若后文再次被通知到场或重新赶到，中间必须有明确离场、场景切换或时间过渡；同一人物的伤势、衣着、位置与已知信息也不能无解释重置。',
+    '- 对符传、文书、印信、信物等关键道具，要按正文顺序追踪「谁拿出、谁接过、谁收好」：一旦已经递还、被对方收好或收入怀中，后文没有再次递接、归还或取出的交代，就不能又出现在另一人手里，也不能被重新展开翻看。',
+    '- factContinuity 的位置检查重点：同一人物是否在门楼/门洞/门外/墙根、楼上/楼下、墙顶/墙根、院内/院外之间无过渡跳变；是否已经离场或下楼，下一段又无交代地回到原处；是否人在门外却直接参与门内对话或拿取门内物件。只有位置发生实质变化、且两侧原句都能指明变化前后的位置，而中间没有可见移动/上下楼/进出/转场时才判 fail；同一处之内的转身、抬手、走两步、走到旁边不算跳变，不同人物在不同地点也不算矛盾。',
+    '- quantityDate 必须核对同一行程或同一事件的天数、人数、时辰等口径；同一人的同一回答不能前文三日、后文四天。',
+    '- factContinuity / quantityDate 必须先用 conflictScope 标明冲突在 same_paragraph（同一段内）还是 cross_paragraph（跨段）。若为跨段冲突，必须同时给出另一侧的 otherEvidence 与 otherParagraphIndex；otherEvidence 也必须是正文逐字连续片段，且与 evidence 指向不同段落。找不到另一侧原句就填 uncertain，不得只凭单侧线索判 fail。',
+    '- paragraphIndex / otherParagraphIndex 都从 0 开始，按空行分段；不确定段号时仍须给出逐字证据，由代码重新定位。',
+    '- suggestion 用一句话说明保留哪一侧、把另一侧改成什么；不要只写“统一设定”。',
     '- 只输出一个 JSON 对象，不要 markdown 代码块，不要任何解释。',
     '',
     '输出格式：',
-    '{"findings":[{"ruleId":"...","verdict":"pass|fail|uncertain","paragraphIndex":0,"evidence":"原文逐字片段","suggestion":"怎么改，一句话"}]}',
+    '{"findings":[{"ruleId":"...","verdict":"pass|fail|uncertain","conflictScope":"same_paragraph|cross_paragraph","paragraphIndex":0,"evidence":"原文逐字片段","otherParagraphIndex":1,"otherEvidence":"跨段冲突另一侧的原文逐字片段","suggestion":"保留哪一侧、另一侧怎么改"}]}',
     '',
     '正文：',
     '"""',
@@ -581,10 +586,45 @@ function normalizeModelFindings(raw, { text = '', rules = [] } = {}) {
     const paragraphIndex = spanIndexAt(spans, position);
     const severity = RULE_SEVERITY_CAP[item.ruleId] || (evidence.length < 4 ? 'warn' : 'block');
 
+    // 跨段事实/数量矛盾必须有双侧证据。只给单侧时，修稿器不知道要和
+    // 哪一段统一，过去常常两轮都改同一段、unresolved 始终不消。
+    let otherEvidence = '';
+    let otherParagraphIndex = null;
+    let conflictScope = '';
+    if (item.ruleId === 'factContinuity' || item.ruleId === 'quantityDate') {
+      otherEvidence = typeof item.otherEvidence === 'string' ? item.otherEvidence.trim() : '';
+      const otherPosition = otherEvidence ? source.indexOf(otherEvidence) : -1;
+      const otherIndex = otherPosition >= 0 ? spanIndexAt(spans, otherPosition) : null;
+      // 只有模型明确标为同段才按单段问题处理；把同一句复制到 otherEvidence
+      // 不能冒充另一侧证据，仍按跨段证据缺失丢弃。
+      const sameParagraph = item.conflictScope === 'same_paragraph';
+      conflictScope = sameParagraph ? 'same_paragraph' : 'cross_paragraph';
+
+      if (!sameParagraph) {
+        if (
+          !otherEvidence ||
+          otherPosition < 0 ||
+          // 两侧必须落在不同段落，不能把同一句拆成两个 evidence 冒充跨段冲突。
+          otherIndex === paragraphIndex
+        ) {
+          dropped += 1;
+          continue;
+        }
+        otherParagraphIndex = otherIndex;
+      } else {
+        // 同段冲突不需要第二个可改块；即使模型附了同段摘句也不开放重复索引。
+        otherEvidence = '';
+        otherParagraphIndex = null;
+      }
+    }
+
     findings.push({
       ruleId: item.ruleId,
       paragraphIndex,
       evidence,
+      conflictScope,
+      otherParagraphIndex,
+      otherEvidence,
       detail: '模型判定为 fail。',
       suggestion: typeof item.suggestion === 'string' ? item.suggestion.trim() : '',
       severity,
@@ -638,7 +678,26 @@ function mergeFindings(detFindings, modelFindings) {
       String(finding.evidence || '').length > String(existing.evidence || '').length
         ? finding.evidence
         : existing.evidence;
-    merged.set(key, { ...base, evidence });
+    // 双侧证据不能在合并时丢掉，但只有同一个冲突另一侧才能一起保留；
+    // 不同 otherParagraphIndex 的两条意见不能拼成一对不存在的矛盾。
+    const sameOtherSide =
+      finding.otherParagraphIndex === existing.otherParagraphIndex ||
+      !Number.isInteger(finding.otherParagraphIndex) ||
+      !Number.isInteger(existing.otherParagraphIndex);
+    const preferFinding =
+      String(finding.otherEvidence || '').length > String(existing.otherEvidence || '').length;
+    const otherEvidence = sameOtherSide
+      ? preferFinding
+        ? finding.otherEvidence || ''
+        : existing.otherEvidence || ''
+      : base.otherEvidence || '';
+    const otherParagraphIndex = sameOtherSide
+      ? [finding.otherParagraphIndex, existing.otherParagraphIndex].find((value) =>
+          Number.isInteger(value)
+        ) ?? null
+      : base.otherParagraphIndex ?? null;
+    const conflictScope = [finding.conflictScope, existing.conflictScope].find(Boolean) || '';
+    merged.set(key, { ...base, evidence, conflictScope, otherEvidence, otherParagraphIndex });
   }
 
   return [...merged.values()].sort(
@@ -659,31 +718,65 @@ function buildRevisionInstruction({ findings = [], text = '', round = 1, rules }
   const allowedRules = Array.isArray(rules) ? new Set(rules) : null;
 
   const byParagraph = new Map();
+  // 冲突另一侧即使没有独立 finding，也必须开放修改权限，否则模型只能
+  // 在矛盾的一端反复换措辞，永远无法把两段统一。
+  const linkedBy = new Map();
+  const addParagraph = (index, finding, linkedFrom = null) => {
+    if (!Number.isInteger(index) || index < 0 || index >= paragraphs.length) return;
+    if (!byParagraph.has(index)) byParagraph.set(index, []);
+    if (finding) byParagraph.get(index).push(finding);
+    if (linkedFrom !== null) {
+      if (!linkedBy.has(index)) linkedBy.set(index, new Set());
+      linkedBy.get(index).add(linkedFrom);
+    }
+  };
+
   for (const finding of findings || []) {
     if (!finding || !Number.isInteger(finding.paragraphIndex)) continue;
     if (allowedRules && !allowedRules.has(finding.ruleId)) continue;
-    if (!byParagraph.has(finding.paragraphIndex)) {
-      byParagraph.set(finding.paragraphIndex, []);
+    addParagraph(finding.paragraphIndex, finding);
+    if (
+      Number.isInteger(finding.otherParagraphIndex) &&
+      finding.otherParagraphIndex !== finding.paragraphIndex
+    ) {
+      addParagraph(finding.otherParagraphIndex, null, finding.paragraphIndex);
     }
-    byParagraph.get(finding.paragraphIndex).push(finding);
   }
 
   const indexes = [...byParagraph.keys()].sort((a, b) => a - b);
   const blocks = indexes.map((index) => {
-    const items = byParagraph.get(index);
+    const items = byParagraph.get(index) || [];
+    const linkedFrom = [...(linkedBy.get(index) || [])].sort((a, b) => a - b);
     const original = paragraphs[index] === undefined ? '（该段不存在）' : paragraphs[index];
     const hasBlock = items.some((item) => item.severity === 'block');
-    const delta = hasBlock ? '±30%' : '±20%';
-    const problemLines = items
-      .map((item) => `- [${item.ruleId}] ${item.detail}${item.suggestion ? ` 改法：${item.suggestion}` : ''}`)
-      .join('\n');
+    const isLinked = linkedFrom.length > 0;
+    // 被关联的另一侧通常没有独立 finding，不能因此只给 ±20%；
+    // 它承担统一事实的职责，与主问题段使用同样的修改空间。
+    const delta = hasBlock || isLinked ? '±30%' : '±20%';
+    const problemLines = items.length
+      ? items
+          .map(
+            (item) =>
+              `- [${item.ruleId}] ${item.detail}${item.suggestion ? ` 改法：${item.suggestion}` : ''}` +
+              (Number.isInteger(item.otherParagraphIndex)
+                ? `\n  冲突另一侧：第 ${item.otherParagraphIndex} 段，原文为「${item.otherEvidence}」`
+                : '')
+          )
+          .join('\n')
+      : '- 本段是下列跨段矛盾的另一侧，需要与对方统一事实，而不是另起一种说法。';
+    const linkedLines = linkedFrom.length
+      ? `关联问题段：${linkedFrom.map((value) => `第 ${value} 段`).join('、')}；可在必要时同时修改本段与关联段，优先保留有前文依据的一侧。`
+      : '';
     return [
       `【第 ${index} 段】（字数允许 ${delta}）`,
       '原文：',
       original,
       '问题：',
       problemLines,
-    ].join('\n');
+      linkedLines,
+    ]
+      .filter(Boolean)
+      .join('\n');
   });
 
   return [
@@ -694,8 +787,9 @@ function buildRevisionInstruction({ findings = [], text = '', round = 1, rules }
     '1. 只能修改下面列出的段落，不得改动未列出的段落。',
     '2. 不得增删段落；返回的 revisions 段落序号只能来自下面列出的序号。',
     '3. 不得新增原文没有的人名、地名、道具。',
-    '4. 改后每段字数必须控制在原文 ±20% 内；标注为 block 的段落可放宽到 ±30%。',
-    '5. 不要输出解释、说明或 markdown，只输出一个 JSON 对象。',
+    '4. 改后每段字数必须控制在原文 ±20% 内；标注为 block 或跨段矛盾另一侧的段落可放宽到 ±30%。',
+    '5. 跨段矛盾要对照两侧原文判断：保留有前文依据的一侧，把另一侧的物件、数量、时间或状态改成一致；必要时同时返回两侧 revisions，不能只改一侧的措辞而保留冲突。人物位置或上下场矛盾，优先在换位置的那一侧补一句可见的移动、上下楼、进出或场景转换，也可以把误写的地点改回原处；不要靠删掉地点词或让人物直接瞬移来糊弄。',
+    '6. 不要输出解释、说明或 markdown，只输出一个 JSON 对象。',
     '',
     '输出格式：',
     '{"revisions":[{"paragraphIndex":0,"text":"改后的整段","reason":"一句话"}],"unaddressed":["无法完成的 ruleId"]}',
@@ -714,9 +808,14 @@ function buildRevisionInstruction({ findings = [], text = '', round = 1, rules }
  * @param {{maxDelta?: number}} [options]
  * @returns {{text: string, applied: number, rejected: Array}}
  */
-function applyRevisions(text, revisions, { maxDelta = 0.2 } = {}) {
+function applyRevisions(
+  text,
+  revisions,
+  { maxDelta = 0.2, allowedIndexes = null, requireChange = false } = {}
+) {
   const source = String(text || '');
   const spans = paragraphSpans(source);
+  const allowed = allowedIndexes ? new Set(allowedIndexes) : null;
   const accepted = new Map();
   const rejected = [];
 
@@ -724,6 +823,10 @@ function applyRevisions(text, revisions, { maxDelta = 0.2 } = {}) {
     const paragraphIndex = revision && revision.paragraphIndex;
     if (!Number.isInteger(paragraphIndex) || paragraphIndex < 0 || paragraphIndex >= spans.length) {
       rejected.push({ paragraphIndex, reason: '段落下标越界' });
+      continue;
+    }
+    if (allowed && !allowed.has(paragraphIndex)) {
+      rejected.push({ paragraphIndex, reason: '段落不在本轮问题清单内' });
       continue;
     }
     if (accepted.has(paragraphIndex)) {
@@ -741,6 +844,10 @@ function applyRevisions(text, revisions, { maxDelta = 0.2 } = {}) {
     }
 
     const original = spans[paragraphIndex].text;
+    if (requireChange && next === original) {
+      rejected.push({ paragraphIndex, reason: '改写与原段完全相同，不算已修复' });
+      continue;
+    }
     const originalWords = countWords(original);
     const nextWords = countWords(next);
     if (originalWords > 0) {
@@ -770,16 +877,292 @@ function applyRevisions(text, revisions, { maxDelta = 0.2 } = {}) {
 }
 
 /**
+ * 交付前连续性修复：先删可安全删除的重复段，再做一轮双侧定点改写。
+ *
+ * 与写作中途的整组重写不同，这里已经没有下一轮预算，目标是用最小改动
+ * 把「还差一点就能读」的稿子救回来。仍有 blocking 时由调用方决定拦截，
+ * 本函数不丢稿、不自行宣称通过。
+ *
+ * @param {object} params
+ * @param {string} params.body 当前正文
+ * @param {object} [params.plan] 节拍表，用于把问题映射到拍
+ * @param {string[]} [params.characters] 人物名
+ * @param {string} [params.protectedText] 写作前正文，命中的段落不删不改
+ * @param {boolean} [params.editProtected] 是否允许改写受保护段落
+ * @param {Function} [params.revise] 异步回调，入参 {instruction,indexes,round}，返回 revisions 数组
+ * @param {number} [params.maxRounds] 模型修复轮数，默认 1
+ */
+async function repairChapterContinuity({
+  body,
+  plan,
+  characters = [],
+  protectedText = '',
+  editProtected = false,
+  revise,
+  maxRounds = 1,
+} = {}) {
+  const initialReport = segmentWriter.detectChapterContinuityIssues({
+    plan,
+    body,
+    characters,
+  });
+  const removed = [];
+  let text = String(body || '');
+  let report = initialReport;
+
+  if (initialReport.blocking.some((issue) => issue.kind === 'repeat_paragraph')) {
+    const cleaned = segmentWriter.removeRepeatedParagraphs({
+      plan,
+      body: text,
+      characters,
+      protectedText,
+    });
+    text = cleaned.text;
+    report = cleaned.report;
+    removed.push(...cleaned.removed);
+  }
+
+  const roundsLimit = Math.max(0, Math.min(2, Number(maxRounds) || 0));
+  let rounds = 0;
+  let applied = 0;
+  const rejected = [];
+
+  while (report.blocking.length && rounds < roundsLimit && typeof revise === 'function') {
+    rounds += 1;
+    const beforeText = text;
+    const beforeReport = report;
+    const planOut = segmentWriter.buildContinuityRevisionInstruction({
+      body: text,
+      issues: report.blocking,
+      round: rounds,
+    });
+    if (!planOut.indexes.length) break;
+
+    let revisions = [];
+    try {
+      revisions = await revise({
+        instruction: planOut.instruction,
+        indexes: planOut.indexes,
+        round: rounds,
+      });
+    } catch (err) {
+      rejected.push({ reason: 'revise_failed', message: err && err.message ? err.message : String(err) });
+      break;
+    }
+    if (!Array.isArray(revisions) || !revisions.length) break;
+
+    const allowed = new Set(planOut.indexes);
+    const paragraphs = segmentWriter.splitParagraphs(text);
+    const usable = [];
+    for (const revision of revisions) {
+      const index = revision && revision.paragraphIndex;
+      if (!Number.isInteger(index) || !allowed.has(index)) {
+        rejected.push({ paragraphIndex: index, reason: 'paragraph_not_allowed' });
+        continue;
+      }
+      if (
+        !editProtected &&
+        protectedText &&
+        paragraphs[index] &&
+        protectedText.includes(paragraphs[index])
+      ) {
+        rejected.push({ paragraphIndex: index, reason: 'user_text' });
+        continue;
+      }
+      usable.push(revision);
+    }
+
+    const appliedOut = applyRevisions(text, usable, { maxDelta: 0.3 });
+    applied += appliedOut.applied;
+    rejected.push(...appliedOut.rejected);
+    if (!appliedOut.applied) break;
+
+    const nextReport = segmentWriter.detectChapterContinuityIssues({
+      plan,
+      body: appliedOut.text,
+      characters,
+    });
+    const introduced = segmentWriter.diffContinuityIssues(
+      beforeReport.blocking,
+      nextReport.blocking
+    );
+
+    // 不接受「修掉一处、又在别处制造新阻断」的版本。原有问题即使还在，
+    // 也保留阻断更少的一版；若新增问题，则整轮回滚，交给最终拦截。
+    if (introduced.length) {
+      rejected.push({ reason: 'new_continuity_issue', introduced: introduced.length });
+      text = beforeText;
+      report = beforeReport;
+      break;
+    }
+
+    text = appliedOut.text;
+    report = nextReport;
+    if (!report.blocking.length) break;
+  }
+
+  return {
+    text,
+    report,
+    removed,
+    rounds,
+    applied,
+    rejected,
+    initialBlocking: initialReport.blocking.length,
+    finalBlocking: report.blocking.length,
+    repaired: text !== body,
+  };
+}
+
+const CONTINUITY_REVIEW_SYSTEM = `你是小说连续性校对。机器先用关键词筛出「疑似前后矛盾」，误报很多：人物在台词里提到门外、在簿册或对话里追记先前发生的事、另一个人取出同类的另一件物品、回忆或倒叙，都不是矛盾。
+
+你的任务不是评价文笔，而是逐对核对给出的两段原文，只判断一件事：按正文明写的事实，同一人物的位置、同一物品的持有、时间先后或已发生事件，是否真的无法同时成立。
+
+输出 JSON：{"verdicts":[{"index":0,"contradiction":true,"reason":"简短依据"}]}
+规则：
+- 只有两段无法同时成立时才写 true；
+- 能同时成立，或正文已有退出、递还、另取一件、新旧对比、追记、回忆、倒叙等交代，一律写 false；
+- 读不出两段在指同一人、同一物或同一时刻的，按 false；
+- 每个 index 都要给结论，不要漏。
+只输出 JSON，不要解释。`;
+
+/**
+ * 把机器拦下的疑似矛盾整理成逐对复核清单。
+ * 段号对模型只作定位用，结论必须建立在给出的原文上。
+ */
+function buildContinuityReviewPrompt({ body, issues = [] } = {}) {
+  const paragraphs = splitParagraphs(String(body || ''));
+  const pairs = issues.slice(0, 8).map((issue, index) => {
+    const earlierIndex = Number.isInteger(issue.against) ? issue.against : -1;
+    const laterIndex = Number.isInteger(issue.paragraph) ? issue.paragraph : -1;
+    const earlier = earlierIndex >= 0 ? paragraphs[earlierIndex] || '' : '';
+    const later = laterIndex >= 0 ? paragraphs[laterIndex] || '' : '';
+    return {
+      index,
+      kind: issue.kind,
+      earlierParagraph: earlierIndex + 1,
+      laterParagraph: laterIndex + 1,
+      earlier: earlier.slice(0, 800),
+      later: later.slice(0, 800),
+    };
+  });
+  return {
+    system: CONTINUITY_REVIEW_SYSTEM,
+    user: `下面是机器筛出的 ${pairs.length} 对疑似矛盾。逐对判断是否真的无法同时成立。\n\n${pairs
+      .map(
+        (pair) =>
+          `## index ${pair.index}（类型 ${pair.kind}；第 ${pair.earlierParagraph} 段 → 第 ${pair.laterParagraph} 段）\n` +
+          `【前文】${pair.earlier || '（无对应段落）'}\n` +
+          `【后文】${pair.later || '（无对应段落）'}`
+      )
+      .join('\n\n')}`,
+    pairs,
+  };
+}
+
+/**
+ * 用模型复核机器阻断项。
+ *
+ * 只有模型明确判 false 的才降级为警告；true、漏答、解析失败、超出清单的
+ * 一律继续阻断（fail-closed），避免把没看清的问题静默放行。
+ *
+ * @param {Object} params
+ * @param {string} params.body 最终正文
+ * @param {Object} params.report detectChapterContinuityIssues 的结果
+ * @param {Function} params.review async ({system,user}) => 解析后的对象
+ */
+async function reviewContinuityBlocking({ body, report, review } = {}) {
+  const blocking = (report && report.blocking) || [];
+  if (!blocking.length || typeof review !== 'function') {
+    return { report, confirmed: [], dismissed: [], unresolved: [], reviewed: 0 };
+  }
+
+  const limited = blocking.slice(0, 8);
+  const rest = blocking.slice(8);
+  const prompt = buildContinuityReviewPrompt({ body, issues: limited });
+  const parsed = await review({ system: prompt.system, user: prompt.user });
+  const rows = parsed && Array.isArray(parsed.verdicts) ? parsed.verdicts : [];
+  const verdictByIndex = new Map();
+  for (const row of rows) {
+    const index = row && row.index;
+    if (!Number.isInteger(index) || index < 0 || index >= limited.length) continue;
+    if (typeof row.contradiction !== 'boolean') continue;
+    verdictByIndex.set(index, row);
+  }
+
+  const dismissed = [];
+  const dismissedRefs = new Map();
+  const confirmed = [];
+  const unresolved = [];
+  limited.forEach((issue, index) => {
+    const verdict = verdictByIndex.get(index);
+    if (!verdict) {
+      unresolved.push({ index, kind: issue.kind, reason: 'missing_verdict' });
+      confirmed.push(issue);
+      return;
+    }
+    if (verdict.contradiction === false) {
+      const reason = String(verdict.reason || '').slice(0, 200);
+      dismissed.push({
+        index,
+        kind: issue.kind,
+        paragraph: Number(issue.paragraph) + 1,
+        reason,
+      });
+      dismissedRefs.set(issue, reason);
+      return;
+    }
+    confirmed.push(issue);
+  });
+  confirmed.push(...rest);
+
+  const issues = (report.issues || []).map((issue) => {
+    if (!dismissedRefs.has(issue)) return issue;
+    return {
+      ...issue,
+      blocking: false,
+      dismissedByReview: true,
+      reviewReason: dismissedRefs.get(issue),
+    };
+  });
+
+  return {
+    report: {
+      issues,
+      blocking: confirmed,
+      warnings: issues.filter((issue) => !issue.blocking),
+    },
+    confirmed,
+    dismissed,
+    unresolved,
+    reviewed: limited.length,
+  };
+}
+
+/**
  * 汇总成前端结构。status 推导：
  * 未参与本轮 → skipped；无问题 → pass；问题全部修复 → fixed；仍有未解决 → fail。
  *
  * @param {{findings?: Array, rounds?: number, maxRounds?: number, rules?: string[], applied?: Array}} params
  * @returns {Object}
  */
-function summarize({ findings = [], rounds = 0, maxRounds = 0, rules, applied = [] } = {}) {
+function summarize({
+  findings = [],
+  rounds = 0,
+  maxRounds = 0,
+  rules,
+  applied = [],
+  unresolved = [],
+} = {}) {
   const activeIds = Array.isArray(rules) ? rules : RULE_DEFS.map((rule) => rule.id);
   const active = new Set(activeIds);
   const list = Array.isArray(findings) ? findings : [];
+
+  // 调用方在「复查失败/未执行」时显式传入仍未解决的稳定 key。
+  // 这种情况下，即使该规则曾有改写被接受，也不能显示 fixed。
+  const unresolvedKeys = new Set(
+    (Array.isArray(unresolved) ? unresolved : []).map(findingKeyOf).filter(Boolean)
+  );
 
   const fixedRuleIds = new Set();
   const fixedKeys = new Set();
@@ -796,7 +1179,9 @@ function summarize({ findings = [], rounds = 0, maxRounds = 0, rules, applied = 
     }
   }
   const isFixed = (finding) =>
-    fixedRuleIds.has(finding.ruleId) || fixedKeys.has(`${finding.ruleId}::${finding.paragraphIndex}`);
+    !unresolvedKeys.has(findingKeyOf(finding)) &&
+    (fixedRuleIds.has(finding.ruleId) ||
+      fixedKeys.has(`${finding.ruleId}::${finding.paragraphIndex}`));
 
   const ruleStatuses = RULE_DEFS.map((rule) => {
     if (!active.has(rule.id)) return { id: rule.id, name: rule.name, status: 'skipped' };
@@ -864,6 +1249,10 @@ module.exports = {
   mergeFindings,
   buildRevisionInstruction,
   applyRevisions,
+  repairChapterContinuity,
+  buildContinuityReviewPrompt,
+  reviewContinuityBlocking,
+  CONTINUITY_REVIEW_SYSTEM,
   summarize,
   findingKeyOf,
 };

@@ -1,0 +1,98 @@
+{
+  "setSeg": {
+    "w": 96,
+    "h": 28,
+    "radius": "6px",
+    "padding": "2px 2px 2px 2px",
+    "font": "12px/400",
+    "family": "-apple-system, \"system-ui\", \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", \"Noto Sans SC\", sans-serif",
+    "line": "12px",
+    "border": "1px solid rgba(120, 108, 82, 0.16)",
+    "color": "rgb(117, 111, 95)",
+    "bg": "rgb(235, 229, 214)"
+  },
+  "setSegBtn": {
+    "w": 44,
+    "h": 22,
+    "radius": "4px",
+    "padding": "0px 10px 0px 10px",
+    "font": "12px/500",
+    "family": "-apple-system, \"system-ui\", \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", \"Noto Sans SC\", sans-serif",
+    "line": "12px",
+    "border": "0px none rgb(117, 111, 95)",
+    "color": "rgb(117, 111, 95)",
+    "bg": "rgba(0, 0, 0, 0)"
+  },
+  "table": {
+    "w": 670,
+    "h": 83,
+    "radius": "0px",
+    "padding": "0px 0px 0px 0px",
+    "font": "12px/400",
+    "family": "-apple-system, \"system-ui\", \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", \"Noto Sans SC\", sans-serif",
+    "line": "18.8571px",
+    "border": "0px none rgb(43, 40, 34)",
+    "color": "rgb(43, 40, 34)",
+    "bg": "rgba(0, 0, 0, 0)"
+  },
+  "tableTh": {
+    "w": 215.1,
+    "h": 28,
+    "radius": "0px",
+    "padding": "0px 0px 0px 0px",
+    "font": "12px/700",
+    "family": "-apple-system, \"system-ui\", \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", \"Noto Sans SC\", sans-serif",
+    "line": "18.8571px",
+    "border": "0px none rgb(43, 40, 34)",
+    "color": "rgb(43, 40, 34)",
+    "bg": "rgb(235, 229, 214)"
+  },
+  "tableInput": {
+    "w": 214.1,
+    "h": 27,
+    "radius": "0px",
+    "padding": "6px 8px 6px 8px",
+    "font": "12px/600",
+    "family": "-apple-system, \"system-ui\", \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", \"Noto Sans SC\", sans-serif",
+    "line": "normal",
+    "border": "0px none rgb(74, 70, 60)",
+    "color": "rgb(74, 70, 60)",
+    "bg": "rgba(0, 0, 0, 0)"
+  },
+  "tableOp": {
+    "w": 20,
+    "h": 20,
+    "radius": "4px",
+    "padding": "0px 0px 0px 0px",
+    "font": "12px/400",
+    "family": "-apple-system, \"system-ui\", \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", \"Noto Sans SC\", sans-serif",
+    "line": "12px",
+    "border": "0px none rgb(162, 154, 131)",
+    "color": "rgb(162, 154, 131)",
+    "bg": "rgba(0, 0, 0, 0)"
+  },
+  "tableNote": {
+    "w": 666,
+    "h": 17.3,
+    "radius": "0px",
+    "padding": "0px 0px 0px 0px",
+    "font": "11px/400",
+    "family": "-apple-system, \"system-ui\", \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", \"Noto Sans SC\", sans-serif",
+    "line": "17.2857px",
+    "border": "0px none rgb(162, 154, 131)",
+    "color": "rgb(162, 154, 131)",
+    "bg": "rgba(0, 0, 0, 0)"
+  },
+  "tableAdd": {
+    "w": 41,
+    "h": 24,
+    "radius": "5px",
+    "padding": "0px 8px 0px 8px",
+    "font": "12px/500",
+    "family": "-apple-system, \"system-ui\", \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", \"Noto Sans SC\", sans-serif",
+    "line": "12px",
+    "border": "1px dashed rgba(120, 108, 82, 0.3)",
+    "color": "rgb(74, 70, 60)",
+    "bg": "rgba(0, 0, 0, 0)"
+  }
+}

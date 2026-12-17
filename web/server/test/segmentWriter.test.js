@@ -12,7 +12,11 @@ const test = require('node:test');
 const assert = require('node:assert');
 
 const segmentWriter = require('../services/agent/segmentWriter');
+const { DEFAULT_PROFILE } = require('../services/agent/shapeProfile');
 const { countWords } = require('../services/wordCount');
+
+// 这些用例只验证段数、段均或定点替换；无标点的人工长串不应额外触发最长句。
+const NO_SENTENCE_MAX_PROFILE = { ...DEFAULT_PROFILE, sentenceMaxChars: 0 };
 
 const TYPES = ['行动', '冲突', '转折', '揭示'];
 
@@ -78,7 +82,7 @@ test('8 拍按 3 拍一组切成 3 组，每组 2–4 拍', () => {
   assert.strictEqual(groups.filter((g) => g.isLast).length, 1, '只有一组是最后一组');
 });
 
-test('每组指令都带完整节拍表引用、已写尾部与目标篇幅', () => {
+test('每组指令都带完整节拍表引用、已写尾部与本组要写清的事', () => {
   const plan = makePlan(8);
   const groups = segmentWriter.planSegments(plan);
   const middle = segmentWriter.buildSegmentInstruction({
@@ -93,7 +97,14 @@ test('每组指令都带完整节拍表引用、已写尾部与目标篇幅', ()
   assert.match(middle, /已经写完：B1、B2、B3/);
   assert.match(middle, /后面才写：B7、B8/);
   assert.match(middle, /上一组最后一段原文。/, '要带已写正文最后 2–3 段');
-  assert.match(middle, /本组大致写 \d+ 个汉字（纯汉字，不含标点）/);
+  // 写手拿的是「这几拍要写清的事」，不是字数配额。
+  assert.match(middle, /## 本组要写清的事/);
+  assert.match(middle, /谁做出选择/);
+  assert.match(middle, /做了什么选择/);
+  assert.match(middle, /为此放弃了什么/);
+  assert.match(middle, /读者新知道什么/);
+  assert.match(middle, /篇幅只是软提示：全章大致 \d+–\d+ 字（含标点）/);
+  assert.doesNotMatch(middle, /本组大致写 \d+ 个汉字/);
   assert.match(middle, /不要提前收尾，不要总结，不要重复前文，不要埋全章钩子/);
   assert.match(middle, /禁止出现「就这样」「从此」/, '中间组要明确禁收尾');
 
@@ -145,7 +156,7 @@ test('交付只写一次：组指令给具体拍号，重复拍在重写里被�
   assert.match(rewrite, /只保留递、接、握住手这类预备动作/);
 });
 
-test('编排与可读性要求写进起稿、续写与重写指令，不再有数字门槛', () => {
+test('写手指令只讲事、不派配额：起稿与重写都不再出现段均、段数、对白、比喻这些数字', () => {
   const plan = makePlan(4);
   const groups = segmentWriter.planSegments(plan);
 
@@ -161,14 +172,6 @@ test('编排与可读性要求写进起稿、续写与重写指令，不再有�
     groups,
     tail: '上一组最后一段原文。',
   });
-  const continuation = segmentWriter.buildContinuationInstruction({
-    plan,
-    group: groups[0],
-    groups,
-    tail: '上一组最后一段原文。',
-    remainingParagraphs: 4,
-    remainingChars: 400,
-  });
   const rewrite = segmentWriter.buildBeatRewriteInstruction({
     plan,
     group: groups[1],
@@ -178,99 +181,35 @@ test('编排与可读性要求写进起稿、续写与重写指令，不再有�
     nextHead: '',
   });
 
-  for (const instruction of [middle, last, continuation, rewrite]) {
-    assert.match(instruction, /全章按长章体量写/);
-    assert.match(instruction, /4800–5600 字/);
-    assert.match(instruction, /每拍段落数必须等于节拍表的段数（允许 ±2 段）/, '段数按拍，允许 ±2');
-    assert.match(instruction, /拆出来的碎段会被代码合并回相邻段/, '要写明超段会被代码收');
-    assert.match(instruction, /先把本组字数写够 → 再把每拍段数收到计划 ±2 → 最后才是段长分布/, '三口径优先级要写死');
-    assert.match(instruction, /段长按范文分布写，不逐段卡 80–140/, '段长改成分布校验');
-    assert.match(instruction, /单段不得超过 320 字/, '唯一硬拦是 320 字');
-    assert.match(instruction, /40–79 字段不超过全章 39%/, '40–79 占比按范文实测 +10pp');
-    assert.match(instruction, /连续 3 段都 <40 字才算「碎」/, '连续短段阈值来自实测');
-    assert.match(instruction, /段均向范文 112 字看齐/, '段均按范文中心值');
-    assert.match(instruction, /不要为凑 80 字把短段拉长/, '不能把短段硬拉长');
-    assert.match(instruction, /对白必须与动作\/叙述合并在同一段/, '对白不得连续独立成段');
+  for (const instruction of [middle, last, rewrite]) {
+    // 讲清楚就停，不为凑字数拉长。
+    assert.match(instruction, /讲清楚就停/);
+    assert.match(instruction, /不要为凑字数拉长/);
+    assert.match(instruction, /不要把同一件事换个说法再讲一遍/);
+    // 交稿前三问。
+    assert.match(instruction, /读者多知道了什么/);
+    assert.match(instruction, /谁做了选择、为此放弃了什么/);
+    assert.match(instruction, /是否重复前文/);
+    // 查错项仍在。
     assert.match(instruction, /引号统一用全角 “”，禁止使用「」/);
-    assert.match(instruction, /关键交流必须写成直接引语/, '关键对话必须用人物原话');
-    assert.match(instruction, /不要用「他说他问我是否……」这类转述代替关键对话/);
-    assert.match(instruction, /每次对话都要推动一次变化/);
-    assert.match(instruction, /每一拍都要有变量变化、信息增量和代价/);
+    assert.match(instruction, /人物不能瞬移/);
+    assert.match(instruction, /道具也要接着写/);
+    assert.match(instruction, /官制硬边界/);
     assert.match(instruction, /交稿前自检/);
-    assert.match(instruction, /含标点/, '字数口径必须写明含标点');
-    assert.match(instruction, /段数按本组各拍计划（±2 段）/, '自检也要核对段数');
 
-    assert.doesNotMatch(instruction, /14%–22%/, '对白占比已降级为诊断指标，不能再当门槛');
-    assert.doesNotMatch(instruction, /不少于 25 字/, '段落下限已降级为诊断指标');
-    assert.doesNotMatch(instruction, /段均以/, '不能给段落均长锚点');
-    assert.doesNotMatch(instruction, /目标的 105%/, '续写不再设 105% 硬线');
+    // 不再派任何数量。
+    assert.doesNotMatch(instruction, /本组大致写 \d+ 个汉字/);
+    assert.doesNotMatch(instruction, /每拍段落数必须等于节拍表的段数/);
+    assert.doesNotMatch(instruction, /段均向范文/);
+    assert.doesNotMatch(instruction, /对白占比/);
+    assert.doesNotMatch(instruction, /比喻不堆叠/);
+    assert.doesNotMatch(instruction, /引号片段不超过/);
   }
 
-  for (const instruction of [last, continuation, rewrite]) {
-    assert.match(instruction, /不得复述已完成内容/);
-    assert.match(instruction, /开头第一句必须接着.*最后一个动作/, '接续必须从最后一个动作往下写');
-    assert.match(
-      instruction,
-      /不要从「回忆」「找灵感」「重新交代」的角度重开/,
-      '续写不能从找灵感的角度重讲'
-    );
-  }
-  assert.match(continuation, /按各拍计划段数（±2 段）落段/, '续写也要按拍段落数收口');
-  // X1 长度优先于段数：段数只定优先区间，为压掉超长段多出的段不判失败。
-  assert.match(rewrite, /段数优先落在 \d+–\d+ 段/);
-  assert.match(rewrite, /允许超出计划 ±2，只记数、不判失败/);
-  assert.match(rewrite, /不要为凑数拉长段落/);
-});
-
-test('S2 篇幅配额：组指令带每拍目标汉字数与 85% 未完成线，扩写只补不推进', () => {
-  const plan = makePlan(6, 5);
-  const functions = ['opening', 'discussion', 'identity', 'father', 'farewell', 'departure'];
-  const shares = [9, 14, 30, 15.5, 25, 6.5];
-  plan.beats = plan.beats.map((beat, index) => ({
-    ...beat,
-    function: functions[index],
-    wordShare: shares[index],
-    targetChars: Math.round(shares[index] * 50),
-  }));
-  const groups = segmentWriter.planSegments(plan);
-  const group = groups.find((item) => item.beatIds.includes('B3'));
-
-  const draft = segmentWriter.buildSegmentInstruction({
-    plan,
-    group,
-    groups,
-    tail: '上一组最后一段原文。',
-  });
-  assert.match(draft, /## 本组各拍目标（纯汉字，不含标点）/);
-  assert.match(draft, /B3（identity）：目标 1500 个汉字（纯汉字不含标点），段数 3–7 段/);
-  assert.match(draft, /不足 1275 字视为未完成/);
-
-  const continuation = segmentWriter.buildContinuationInstruction({
-    plan,
-    group,
-    groups,
-    tail: '上一组最后一段原文。',
-    remainingParagraphs: 3,
-    remainingChars: 500,
-  });
-  assert.match(continuation, /B3（identity）：目标 1500 个汉字/);
-
-  const rewrite = segmentWriter.buildBeatRewriteInstruction({
-    plan,
-    group,
-    groups,
-    problemIds: [],
-    expandShots: [{ id: 'B3', chars: 597, target: 1500 }],
-    tail: '上一组最后一段原文。',
-    nextHead: '',
-  });
-  assert.match(rewrite, /## 扩写（只补不推进）/);
-  assert.match(rewrite, /B3：当前 597 个汉字 → 目标 1500 个汉字/);
-  assert.match(rewrite, /只补细节、环境、动作、对话与人物心理，不推进情节、不新增事件、不提前揭示/);
-  assert.match(rewrite, /这些拍节拍齐全，只是篇幅不足/);
-  assert.match(rewrite, /不许用加空段、拆句、加标点凑字数/);
-  assert.match(rewrite, /段长按范文分布（多数 80–140/);
-  assert.match(rewrite, /只记数、不判失败/);
+  assert.match(middle, /篇幅只是软提示：全章大致 \d+–\d+ 字（含标点）/);
+  assert.match(last, /可以收束本章/);
+  assert.match(rewrite, /把点名拍的四件事讲清楚/);
+  assert.match(rewrite, /重写后本组不得低于原稿 85%/);
 });
 
 /** 六拍计划，B3（identity）目标 1500 汉字 = 30% × 5000。 */
@@ -295,108 +234,6 @@ function shotReport(charsById) {
   };
 }
 
-test('S2 扩写触发：B3 目标 1500 实际 600 → 判不足并进入扩写', () => {
-  const plan = shotQuotaPlan();
-  const report = shotReport({ B1: 450, B2: 700, B3: 600, B4: 775, B5: 1250, B6: 325 });
-
-  assert.deepStrictEqual(
-    segmentWriter.findShortShots(plan, report),
-    [{ id: 'B3', chars: 600, target: 1500 }],
-    '只有 B3 低于 1275（1500 × 85%），必须触发扩写'
-  );
-
-  const under = segmentWriter.underFilledShots(plan, report);
-  assert.deepStrictEqual(under, [
-    { beatId: 'B3', chars: 600, target: 1500, note: '【篇幅自检：第B3拍 600/1500】' },
-  ]);
-});
-
-test('S2 扩写不触发：B3 目标 1500 实际 1400（93%）→ 不扩写', () => {
-  const plan = shotQuotaPlan();
-  const report = shotReport({ B1: 450, B2: 700, B3: 1400, B4: 775, B5: 1250, B6: 325 });
-
-  assert.deepStrictEqual(
-    segmentWriter.findShortShots(plan, report),
-    [],
-    '1400 已过 85% 线（1275），不该再占一次扩写调用'
-  );
-});
-
-test('S2 扩写一次后仍不足：1300 → 不再重试，但记 underFilledShots', () => {
-  const plan = shotQuotaPlan();
-  const report = shotReport({ B3: 1300 });
-
-  assert.deepStrictEqual(
-    segmentWriter.findShortShots(plan, report),
-    [],
-    '1300 已过 85%，扩写只允许一次，不能再触发'
-  );
-  assert.deepStrictEqual(
-    segmentWriter.underFilledShots(plan, report, ['B3']),
-    [{ beatId: 'B3', chars: 1300, target: 1500, note: '【篇幅自检：第B3拍 1300/1500】' }],
-    '扩写过的拍没到目标，交付时必须显式记录'
-  );
-});
-
-test('U2 记录口径：扩写过的拍 1450/1500（96.7%）不再记，1400（93.3%）仍记', () => {
-  const plan = shotQuotaPlan();
-
-  assert.deepStrictEqual(
-    segmentWriter.underFilledShots(plan, shotReport({ B3: 1450 }), ['B3']),
-    [],
-    '95%–100% 的尾差不打扰作者'
-  );
-  assert.deepStrictEqual(
-    segmentWriter.underFilledShots(plan, shotReport({ B3: 1400 }), ['B3']),
-    [{ beatId: 'B3', chars: 1400, target: 1500, note: '【篇幅自检：第B3拍 1400/1500】' }],
-    '低于 95% 仍要如实记录'
-  );
-});
-
-test('U1 扩写指令只点名不足的拍，写死计划段数与 80–140，禁止合并凑字数', () => {
-  const group = {
-    index: 0,
-    beatIds: ['B3'],
-    beats: [{ id: 'B3', paragraphs: 12 }],
-    content: Array.from({ length: 10 }, () => '原'.repeat(70)).join('\n\n'),
-  };
-  const instruction = segmentWriter.buildExpandInstruction({
-    group,
-    groups: [{}, {}],
-    beats: group.beats,
-    shots: [{ id: 'B3', chars: 709, target: 1500 }],
-  });
-
-  assert.match(instruction, /只给第 1\/2 组的 B3 追加正文/);
-  assert.match(instruction, /B3：目标 1500 字，现在 709 字，还差 791 字/);
-  assert.match(instruction, /本拍现有 10 段、计划 12 段，本次最多再加 4 段/);
-  assert.match(instruction, /只追加，不重写/);
-  assert.ok(!/B4/.test(instruction), '不得点名其他拍');
-});
-
-test('U1 只替换点名拍的段落，同组其他拍原样保留', () => {
-  const group = {
-    index: 0,
-    beatIds: ['B1', 'B2'],
-    beats: [{ id: 'B1', paragraphs: 2 }, { id: 'B2', paragraphs: 2 }],
-    content: ['甲'.repeat(90), '乙'.repeat(90), '丙'.repeat(90), '丁'.repeat(90)].join('\n\n'),
-  };
-  const plan = { beats: [{ id: 'B1', paragraphs: 2 }, { id: 'B2', paragraphs: 2 }] };
-
-  // 重写只给了 B2 的新段；B1 的段落由调用方按原稿切出后原样传进来。
-  const trim = segmentWriter.trimBeatParagraphs(group, plan, ['B2'], {
-    chunks: [['甲'.repeat(90), '乙'.repeat(90)], ['戊'.repeat(100), '己'.repeat(100)]],
-  });
-
-  assert.strictEqual(trim.merged, 0, '段数正好等于计划，不该合并');
-  const rows = group.content.split('\n\n');
-  assert.strictEqual(rows.length, 4);
-  assert.match(rows[0], /^甲/);
-  assert.match(rows[1], /^乙/);
-  assert.match(rows[2], /^戊/);
-  assert.match(rows[3], /^己/);
-});
-
 /** 两拍、每拍 5 段、每段 90 字，形态与计划完全对齐。 */
 function expandablePlan() {
   return {
@@ -418,56 +255,6 @@ function expandableGroup() {
     content: Array.from({ length: 10 }, () => '原'.repeat(90)).join('\n\n'),
   };
 }
-
-test('U1 扩写不收敛时内部再扩一次，段数补齐后接受', async () => {
-  const plan = expandablePlan();
-  const groups = [expandableGroup()];
-  let attempts = 0;
-  const runSegment = async () => {
-    attempts += 1;
-    const paragraphs = attempts === 1
-      ? ['短'.repeat(30)]
-      : Array.from({ length: 5 }, () => '补'.repeat(120));
-    return { content: '', parsed: { beats: [{ id: 'B2', paragraphs }] }, finishReason: 'stop' };
-  };
-
-  const out = await segmentWriter.expandMissingBeats({
-    plan,
-    groups,
-    expandShots: [{ id: 'B2', chars: 300, target: 700 }],
-    runSegment,
-  });
-
-  assert.strictEqual(out.callCount, 1, '第一次写得太少退了名额，只剩一次真正计数的调用');
-  assert.strictEqual(out.refundedCalls, 1);
-  assert.deepStrictEqual(out.unconverged, []);
-  assert.strictEqual(out.expanded.length, 1);
-  assert.strictEqual(out.expanded[0].attempt, 2);
-  assert.strictEqual(out.calls.filter((call) => call.kind === 'expand').length, 2);
-});
-
-test('U1 两次都不合规：保留原稿并记 unconverged', async () => {
-  const plan = expandablePlan();
-  const groups = [expandableGroup()];
-  const before = groups[0].content;
-  const runSegment = async () => ({
-    content: '',
-    parsed: { beats: [{ id: 'B2', paragraphs: ['短'.repeat(30), '短'.repeat(30)] }] },
-    finishReason: 'stop',
-  });
-
-  const out = await segmentWriter.expandMissingBeats({
-    plan,
-    groups,
-    expandShots: [{ id: 'B2', chars: 300, target: 700 }],
-    runSegment,
-  });
-
-  assert.strictEqual(groups[0].content, before, '不合规的正文不能写回');
-  assert.strictEqual(out.unconverged.length, 1);
-  assert.strictEqual(out.unconverged[0].beatIds[0], 'B2');
-  assert.ok(out.unconverged[0].problems.length > 0);
-});
 
 /** 两拍共用一组、每拍 5 段的完整计划与正文，重写测试用。 */
 function rewriteFixture() {
@@ -495,112 +282,6 @@ function beatReply(id, paragraphs) {
   return { action: 'rewrite', beats: [{ id, paragraphs }] };
 }
 
-test('D1 扩写只补 100 字（缺口 700）判无效：不写回、记录净增、退回调用名额', async () => {
-  const plan = { beats: [{ id: 'B2', paragraphs: 5, targetChars: 1000 }] };
-  const groups = [{
-    index: 0,
-    beatIds: ['B2'],
-    beats: [{ id: 'B2', paragraphs: 5 }],
-    content: Array.from({ length: 5 }, () => '原'.repeat(60)).join('\n\n'),
-  }];
-  const before = groups[0].content;
-  let attempts = 0;
-  const runSegment = async () => {
-    attempts += 1;
-    // 第一次只追加 100 字（缺口 700）；第二次故意超 140 字被逐段丢掉，
-    // 让本轮只留下一条「写得太少」的无效记录。
-    const paragraphs = attempts === 1
-      ? ['补'.repeat(50), '补'.repeat(50)]
-      : ['长'.repeat(150)];
-    return { content: '', parsed: { beats: [{ id: 'B2', paragraphs }] }, finishReason: 'stop' };
-  };
-
-  const out = await segmentWriter.expandMissingBeats({
-    plan,
-    groups,
-    expandShots: [{ id: 'B2', chars: 300, target: 1000 }],
-    runSegment,
-  });
-
-  assert.strictEqual(out.expandIneffective.length, 1, '净增不足缺口一半必须记无效');
-  const record = out.expandIneffective[0];
-  assert.strictEqual(record.beats[0].beatId, 'B2');
-  assert.strictEqual(record.beats[0].net, 100);
-  assert.strictEqual(record.beats[0].gap, 700);
-  assert.strictEqual(groups[0].content, before, '无效扩写不能写回');
-  assert.strictEqual(out.expanded.length, 0, '无效扩写不计入已扩写');
-  assert.strictEqual(out.refundedCalls, 1, '无效那次必须退回名额');
-  assert.strictEqual(out.callCount, 1, '退回后只剩一次重试调用');
-});
-
-test('D2 扩写按交付口径验收：40–79 字段不被拒，超出段数上限只丢新增段', async () => {
-  // 每拍计划 8 段，B2 现有 8 段 ×75 字 = 600 字，目标 900（缺口 300，至少补 150）。
-  const plan = { beats: [{ id: 'B1', paragraphs: 5, targetChars: 900 }, { id: 'B2', paragraphs: 8, targetChars: 900 }] };
-  const groups = [{
-    index: 0,
-    beatIds: ['B1', 'B2'],
-    beats: [
-      { id: 'B1', paragraphs: 5 },
-      { id: 'B2', paragraphs: 8 },
-    ],
-    content: [
-      ...Array.from({ length: 5 }, () => '甲'.repeat(120)),
-      ...Array.from({ length: 8 }, () => '乙'.repeat(75)),
-    ].join('\n\n'),
-  }];
-  const runSegment = async () => ({
-    content: '',
-    // 3 段 × 75 字：全在 40–79 区间，按旧的「每段 80–140」会被整组拒绝。
-    parsed: { beats: [{ id: 'B2', paragraphs: Array.from({ length: 3 }, () => '补'.repeat(75)) }] },
-    finishReason: 'stop',
-  });
-
-  const out = await segmentWriter.expandMissingBeats({
-    plan,
-    groups,
-    expandShots: [{ id: 'B2', chars: 600, target: 900 }],
-    runSegment,
-  });
-
-  assert.strictEqual(out.expanded.length, 1, '40–79 的新增段应被接受，净增 150 达到缺口一半');
-  assert.strictEqual(out.expandIneffective.length, 0);
-  assert.ok(groups[0].content.includes('补'.repeat(75)), '有效的扩写正文要写回');
-
-  // 段数上限 = 计划 8 + 容差 2 = 10，现有 8 段 → 只能加 2 段，第 3 段丢新增。
-  assert.strictEqual(out.expandRejected.length, 1);
-  assert.strictEqual(out.expandRejected[0].dropped.length, 1);
-  assert.match(out.expandRejected[0].dropped[0].reason, /段数上限/);
-  const kept = groups[0].content.split('\n\n').filter((p) => p.startsWith('补'));
-  assert.strictEqual(kept.length, 2, '超出上限时丢新增段，原稿一段不动');
-});
-
-test('D1 扩写补足 395 字（缺口 700）通过：写回并计入已扩写', async () => {
-  const plan = { beats: [{ id: 'B2', paragraphs: 10, targetChars: 1000 }] };
-  const groups = [{
-    index: 0,
-    beatIds: ['B2'],
-    beats: [{ id: 'B2', paragraphs: 10 }],
-    content: Array.from({ length: 5 }, () => '原'.repeat(60)).join('\n\n'),
-  }];
-  const runSegment = async () => ({
-    content: '',
-    parsed: { beats: [{ id: 'B2', paragraphs: Array.from({ length: 5 }, () => '补'.repeat(139)) }] },
-    finishReason: 'stop',
-  });
-
-  const out = await segmentWriter.expandMissingBeats({
-    plan,
-    groups,
-    expandShots: [{ id: 'B2', chars: 300, target: 1000 }],
-    runSegment,
-  });
-
-  assert.deepStrictEqual(out.expandIneffective, []);
-  assert.strictEqual(out.expanded.length, 1);
-  assert.ok(groups[0].content.includes('补'.repeat(139)), '有效扩写必须写回');
-  assert.strictEqual(out.callCount, 1);
-});
-
 test('V1 单拍违规只替换该拍，同组其他拍字节级不变', async () => {
   const { plan, groups } = rewriteFixture();
   const before = segmentWriter.splitParagraphs(groups[0].content);
@@ -617,6 +298,7 @@ test('V1 单拍违规只替换该拍，同组其他拍字节级不变', async ()
     runSegment: runner,
     callCount: 0,
     maxCalls: 8,
+    profile: NO_SENTENCE_MAX_PROFILE,
   });
 
   assert.strictEqual(runner.seen.length, 1, '只重写一组一次');
@@ -631,29 +313,6 @@ test('V1 单拍违规只替换该拍，同组其他拍字节级不变', async ()
     after.slice(b1Before.length).every((paragraph) => paragraph.startsWith('改')),
     '只替换被点名的 B2'
   );
-});
-
-test('V1 同拍同时有形态与禁写问题：合并成一次请求，不重写两遍', async () => {
-  const { plan, groups } = rewriteFixture();
-  const runner = parsedRunner([
-    beatReply('B2', Array.from({ length: 5 }, () => '改'.repeat(100))),
-  ]);
-
-  await segmentWriter.rewriteMissingGroups({
-    plan,
-    groups,
-    coverage: { covered: [], missing: [], weak: [] },
-    mustWithholdIds: ['B2'],
-    shapeViolations: [{ beatId: 'B2', kind: 'count', expected: 5, actual: 9, tolerance: 2 }],
-    runSegment: runner,
-    callCount: 0,
-    maxCalls: 8,
-  });
-
-  assert.strictEqual(runner.seen.length, 1, '同一拍的双重违规只能发一次请求');
-  const instruction = runner.seen[0].instruction;
-  assert.match(instruction, /B2：本拍只写形制细节/, '禁写要求必须带上');
-  assert.match(instruction, /B2：.*段落形态不合规/, '形态要求必须合并在同一行');
 });
 
 test('V1 重写后本组低于原稿 85%：整组回滚，正文等于原稿并记 rewriteReverted', async () => {
@@ -683,303 +342,10 @@ test('V1 重写后本组低于原稿 85%：整组回滚，正文等于原稿并�
   assert.strictEqual(out.rewroteGroups, 0, '回滚的组不算重写成功');
 });
 
-test('Y3.3 重写段数超计划：合并不越过 160，超出如实记溢出不回滚', async () => {
-  const { plan, groups } = rewriteFixture();
-  const beforeCount = segmentWriter.splitParagraphs(groups[0].content).length;
-  // B2 被拆成 20 段（每段 90 字）：90+90=180，超过 160 的合并上限，
-  // 宁可记溢出也不把两段粘成 180 字的长段，更不整组回滚。
-  const runner = parsedRunner([
-    beatReply('B2', Array.from({ length: 20 }, () => '改'.repeat(90))),
-  ]);
-
-  const out = await segmentWriter.rewriteMissingGroups({
-    plan,
-    groups,
-    coverage: { covered: [], missing: ['B2'], weak: [] },
-    runSegment: runner,
-    callCount: 0,
-    maxCalls: 8,
-  });
-
-  assert.strictEqual(out.rewriteReverted.length, 0, '段数超出不再作为回滚理由');
-  assert.strictEqual(out.rewroteGroups, 1);
-  assert.strictEqual(out.groupDeltas[0].trimmed, 0, '90+90 超过合并上限，不许合');
-  assert.ok(out.groupDeltas[0].overflow > 0, '合不动的段数要记在 overflow 里');
-  const paragraphs = segmentWriter.splitParagraphs(groups[0].content);
-  assert.strictEqual(paragraphs.length, beforeCount + 15, '保留重写结果，不退回长段版本');
-});
-
-test('Y3.4 段数瘦不动：不再按段数回滚，超出记 overflow', async () => {
-  const { plan, groups } = rewriteFixture();
-  // 20 段 × 200 字：任意两段合并都超过 160 的合并上限，合不回容差。
-  const runner = parsedRunner([
-    beatReply('B2', Array.from({ length: 20 }, () => '长'.repeat(200))),
-  ]);
-
-  const out = await segmentWriter.rewriteMissingGroups({
-    plan,
-    groups,
-    coverage: { covered: [], missing: ['B2'], weak: [] },
-    runSegment: runner,
-    callCount: 0,
-    maxCalls: 8,
-  });
-
-  assert.strictEqual(out.rewriteReverted.length, 0, '段数不再触发回滚');
-  assert.strictEqual(out.rewroteGroups, 1);
-  assert.strictEqual(out.groupDeltas[0].trimmed, 0, '一段都合不动');
-  assert.ok(out.groupDeltas[0].overflow > 0);
-});
-
-test('Y3.5 expandRejected 区分「本拍没名额」与「新增段不合格」', async () => {
-  const plan = {
-    beats: [
-      { id: 'B1', paragraphs: 5, targetChars: 900 },
-      { id: 'B3', paragraphs: 5, targetChars: 900 },
-    ],
-  };
-  const groups = [
-    {
-      // B1 已有 7 段 = 计划 5 + 2，名额正好为 0。
-      index: 0,
-      beatIds: ['B1'],
-      beats: [{ id: 'B1', paragraphs: 5 }],
-      content: Array.from({ length: 7 }, () => '甲'.repeat(90)).join('\n\n'),
-    },
-    {
-      // B3 只有 5 段，还有 2 段名额，但模型给的段超了 140 字。
-      index: 1,
-      beatIds: ['B3'],
-      beats: [{ id: 'B3', paragraphs: 5 }],
-      content: Array.from({ length: 5 }, () => '乙'.repeat(90)).join('\n\n'),
-    },
-  ];
-  const calledBeats = [];
-  const runSegment = async (meta) => {
-    calledBeats.push(meta.group.beats.map((beat) => beat.id).join(','));
-    return {
-      content: '',
-      parsed: {
-        beats: meta.group.beats.map((beat) => ({
-          id: beat.id,
-          paragraphs: [beat.id === 'B1' ? '补'.repeat(90) : '长'.repeat(150)],
-        })),
-      },
-      finishReason: 'stop',
-    };
-  };
-
-  const out = await segmentWriter.expandMissingBeats({
-    plan,
-    groups,
-    expandShots: [
-      { id: 'B1', chars: 630, target: 900 },
-      { id: 'B3', chars: 450, target: 900 },
-    ],
-    runSegment,
-  });
-
-  const byBeat = new Map(out.expandRejected.map((row) => [row.beatId, row]));
-  assert.deepStrictEqual(
-    calledBeats.filter((ids) => ids.includes('B1')),
-    [],
-    'B1 名额为 0，连请求都不该发'
-  );
-  assert.strictEqual(byBeat.get('B1').blocked, 'no_capacity', 'B1 是本拍没名额');
-  assert.strictEqual(byBeat.get('B1').capacity, 0);
-  assert.match(byBeat.get('B1').problems.join(' '), /没有追加名额/);
-  assert.strictEqual(byBeat.get('B3').blocked, 'invalid', 'B3 是新增段超 140 字');
-  assert.ok(byBeat.get('B3').capacity > 0);
-});
-
-test('V2 扩写后重算：新掉到 85% 以下的拍补进第二遍', async () => {
-  const plan = expandablePlan();
-  const groups = [expandableGroup()];
-  let calls = 0;
-  const runSegment = async () => {
-    calls += 1;
-    const id = calls === 1 ? 'B1' : 'B2';
-    return {
-      content: '',
-      parsed: { beats: [{ id, paragraphs: Array.from({ length: 5 }, () => '补'.repeat(120)) }] },
-      finishReason: 'stop',
-    };
-  };
-
-  const out = await segmentWriter.expandMissingBeats({
-    plan,
-    groups,
-    expandShots: [{ id: 'B1', chars: 300, target: 700 }],
-    runSegment,
-    measureShots: () => ({
-      applicable: true,
-      beats: [
-        { id: 'B1', chars: 500, target: 700 },
-        { id: 'B2', chars: 300, target: 700 },
-      ],
-    }),
-  });
-
-  assert.strictEqual(out.callCount, 2, '补入的新不足拍要再扩一次');
-  assert.deepStrictEqual(out.supplement.map((shot) => shot.id), ['B2']);
-  assert.strictEqual(out.expanded.length, 2, '两遍各记一次扩写成功');
-});
-
-test('V2 补完仍不足：不再循环，记 underFilledShots', async () => {
-  const plan = expandablePlan();
-  const groups = [expandableGroup()];
-  const report = {
-    applicable: true,
-    beats: [
-      { id: 'B1', chars: 500, target: 700 },
-      { id: 'B2', chars: 300, target: 700 },
-    ],
-  };
-  const runSegment = async () => ({
-    content: '',
-    parsed: {
-      beats: [
-        { id: 'B1', paragraphs: Array.from({ length: 5 }, () => '补'.repeat(120)) },
-        { id: 'B2', paragraphs: Array.from({ length: 5 }, () => '补'.repeat(120)) },
-      ],
-    },
-    finishReason: 'stop',
-  });
-
-  const out = await segmentWriter.expandMissingBeats({
-    plan,
-    groups,
-    expandShots: [{ id: 'B1', chars: 300, target: 700 }],
-    runSegment,
-    measureShots: () => report,
-  });
-
-  assert.strictEqual(out.callCount, 2, '同一轮最多补一次，不能开第三遍');
-  const under = segmentWriter.underFilledShots(
-    plan,
-    report,
-    ['B1', 'B2']
-  );
-  assert.ok(
-    under.some((shot) => shot.beatId === 'B2'),
-    '补完仍不足的拍要记进 underFilledShots'
-  );
-});
-
-test('V3 扩写指令写明每段至少两句、不少于 90 字，并给示例', () => {
-  const plan = expandablePlan();
-  const groups = [expandableGroup()];
-  const instruction = segmentWriter.buildExpandInstruction({
-    group: groups[0],
-    groups,
-    beats: groups[0].beats,
-    shots: [
-      { id: 'B1', chars: 300, target: 700 },
-      { id: 'B2', chars: 300, target: 700 },
-    ],
-  });
-
-  assert.match(instruction, /只追加，不重写/);
-  assert.match(instruction, /只返回\*\*新增的段落\*\*/);
-  assert.match(instruction, /系统会把新增段落按顺序接在该拍末尾/);
-  assert.match(instruction, /每段 80–140 字（含标点）/);
-  assert.match(instruction, /本次最多再加 2 段/, '段数余量要按计划 ±2 算出来');
-  assert.match(instruction, /不要复制该拍原有正文/);
-  assert.match(instruction, /"action":"append"/);
-});
-
-test('V3 每次有段落被丢都记 expandRejected：attempt、段数、逐段段长、失败原因', async () => {
-  const plan = expandablePlan();
-  const groups = [expandableGroup()];
-  const runSegment = async () => ({
-    content: '',
-    parsed: { beats: [{ id: 'B2', paragraphs: ['长'.repeat(150), '长'.repeat(150)] }] },
-    finishReason: 'stop',
-  });
-
-  const out = await segmentWriter.expandMissingBeats({
-    plan,
-    groups,
-    expandShots: [{ id: 'B2', chars: 300, target: 700 }],
-    runSegment,
-  });
-
-  // 两次尝试各记一条，不再等「两次都被拒」才合并成一条。
-  assert.strictEqual(out.expandRejected.length, 2);
-  assert.deepStrictEqual(
-    out.expandRejected.map((row) => row.attempt),
-    [1, 2]
-  );
-  for (const row of out.expandRejected) {
-    assert.strictEqual(row.beatId, 'B2');
-    assert.strictEqual(row.paragraphCount, 2);
-    assert.deepStrictEqual(row.paragraphLengths, [150, 150]);
-    assert.strictEqual(row.dropped.length, 2);
-    assert.ok(row.problems.length > 0, '每次被拒都要带失败原因');
-  }
-});
-
-test('X3 单次被拒也留痕：第二次成功时仍能看到第一次的段长', async () => {
-  const plan = expandablePlan();
-  const groups = [expandableGroup()];
-  let attempts = 0;
-  const runSegment = async () => {
-    attempts += 1;
-    const paragraphs = attempts === 1
-      ? ['长'.repeat(150), '长'.repeat(150)]
-      : Array.from({ length: 5 }, () => '补'.repeat(120));
-    return { content: '', parsed: { beats: [{ id: 'B2', paragraphs }] }, finishReason: 'stop' };
-  };
-
-  const out = await segmentWriter.expandMissingBeats({
-    plan,
-    groups,
-    expandShots: [{ id: 'B2', chars: 300, target: 700 }],
-    runSegment,
-  });
-
-  assert.strictEqual(out.expanded.length, 1, '第二次合规应被接受');
-  const first = out.expandRejected.find((row) => row.attempt === 1);
-  assert.ok(first, '第一次的拒绝不能被抹掉');
-  assert.deepStrictEqual(first.paragraphLengths, [150, 150]);
-  // 追加式扩写里 150 字超过单段 140 的上限，只丢这两段；第二段为超段数上限被丢。
-  assert.match(first.problems.join(' '), /超过 140/);
-});
-
 /** 固定 100 字一段的正文，用来精确验证 80% 门槛。 */
 function fixedBody(count) {
   return Array.from({ length: count }, () => '字'.repeat(100)).join('\n\n');
 }
-
-test('续写门槛按组目标的 80%：70% 要续写，90% 不续写', () => {
-  const base = {
-    isLast: false,
-    continued: false,
-    targetChars: 1000,
-    targetParagraphs: 10,
-  };
-
-  assert.strictEqual(
-    segmentWriter.needsContinuation({ ...base, content: fixedBody(7) }),
-    true,
-    '700/1000 低于 80%，应当续写'
-  );
-  assert.strictEqual(
-    segmentWriter.needsContinuation({ ...base, content: fixedBody(9) }),
-    false,
-    '900/1000 达到 80%，不应续写'
-  );
-});
-
-test('组目标按计划段数分预算，合计落在范文纯汉字 4433 附近而不是越写越长', () => {
-  for (const paragraphsPerBeat of [6, 7]) {
-    const plan = makePlan(7, paragraphsPerBeat);
-    const groups = segmentWriter.planSegments(plan);
-    const total = groups.reduce((sum, g) => sum + g.targetChars, 0);
-    assert.ok(total >= 4200 && total <= 4600, `计划段数 ${paragraphsPerBeat * 7} 时组目标合计 ${total}`);
-    assert.ok(!('avgCharsPerParagraph' in groups[0]), '不再保留每段均值锚点');
-  }
-});
 
 test('拼接不重复前文：下一组重抄上一组尾段时只保留一份', async () => {
   const plan = makePlan(4, 10);
@@ -1034,7 +400,6 @@ test('中间组不出现收尾语气，最后一组才收束并埋钩子', async
   const plan = makePlan(4, 10);
   const runner = makeRunner([
     body('甲', 10, '就这样，这一天结束了。'),
-    body('甲续', 10),
     body('乙', 20, '照片背面写着主角的名字。'),
   ]);
 
@@ -1042,28 +407,10 @@ test('中间组不出现收尾语气，最后一组才收束并埋钩子', async
 
   assert.ok(!draft.content.includes('就这样'), '中间组的收尾语气必须清掉');
   assert.match(draft.content, /照片背面写着主角的名字/, '章末钩子要在最后一组');
+  assert.strictEqual(runner.seen.length, 2, '每组一次，写短了也不再续写');
   assert.strictEqual(runner.seen[0].group.index, 0);
   assert.match(runner.seen[0].instruction, /禁止出现「就这样」「从此」/);
-  assert.match(runner.seen[1].instruction, /接着写，不要重开/, '收尾语气命中后要续写');
-  assert.match(runner.seen[2].instruction, /可以收束本章/);
-});
-
-test('某组提前收尾只续写一次，续写后再短也不重试', async () => {
-  const plan = makePlan(4, 10);
-  const runner = makeRunner([
-    '他只写了两句。',
-    '又补了一句。',
-    body('乙', 20),
-  ]);
-
-  const draft = await segmentWriter.draftInSegments({ plan, runSegment: runner });
-
-  assert.strictEqual(runner.seen.length, 3, '第一组：起稿 + 一次续写；第二组起稿');
-  assert.strictEqual(draft.continuations, 1, '每组最多续写一次');
-  assert.strictEqual(runner.seen.filter((s) => s.kind === 'continuation').length, 1);
-  assert.match(runner.seen[1].instruction, /接着写，不要重开/);
-  assert.match(runner.seen[1].instruction, /不要重开/);
-  assert.match(draft.content, /又补了一句/);
+  assert.match(runner.seen[1].instruction, /可以收束本章/);
 });
 
 test('总调用超限时降级交付并打徽标，不无限重试', async () => {
@@ -1084,7 +431,7 @@ test('总调用超限时降级交付并打徽标，不无限重试', async () =>
   assert.match(segmentWriter.segmentBadge(draft.degraded), /调用次数达到上限/);
 });
 
-test('W1 预算表四类之和等于总上限，优先级固定', () => {
+test('W1 预算表三类之和等于总上限', () => {
   const budget = segmentWriter.SEGMENT_CALL_BUDGET;
   assert.strictEqual(
     Object.values(budget).reduce((sum, n) => sum + n, 0),
@@ -1093,17 +440,12 @@ test('W1 预算表四类之和等于总上限，优先级固定', () => {
   );
   assert.strictEqual(budget.draft, 4);
   assert.strictEqual(budget.rewrite, 2);
-  assert.strictEqual(budget.expand, 2);
+  assert.strictEqual(budget.reader, 2);
 });
 
-test('W1 三组起稿只拿 4 次：3 次初稿 + 最多 1 次续写，续写让位', async () => {
+test('W1 三组起稿只花 3 次初稿，写短了也不再续写', async () => {
   const plan = makePlan(8);
-  // 续写回复必须与初稿明显不同，否则会被「复述丢弃」判掉，测不到预算占用。
-  const continuationBody = Array.from(
-    { length: 8 },
-    (_, i) => `乙续第${i + 1}段：他在灯下把名录一页页翻过去，纸边卷起，指腹沾了一层薄灰。`
-  ).join('\n\n');
-  const runner = makeRunner([body('甲', 8), continuationBody, body('乙', 8), body('丙', 8)]);
+  const runner = makeRunner([body('甲', 2), body('乙', 2), body('丙', 2)]);
 
   const draft = await segmentWriter.draftInSegments({
     plan,
@@ -1112,93 +454,13 @@ test('W1 三组起稿只拿 4 次：3 次初稿 + 最多 1 次续写，续写让
   });
 
   assert.strictEqual(draft.groups.length, 3);
-  assert.strictEqual(draft.callCount, 4, '起稿阶段只能花 4 次');
-  assert.strictEqual(
-    draft.calls.filter((call) => call.kind === 'initial').length,
-    3,
-    '三组初稿必须都写到'
+  assert.strictEqual(draft.callCount, 3, '每组一次，写完就停');
+  assert.deepStrictEqual(
+    draft.calls.map((call) => call.kind),
+    ['initial', 'initial', 'initial'],
+    '不再有续写调用'
   );
-  assert.strictEqual(
-    draft.calls.filter((call) => call.kind === 'continuation').length,
-    1,
-    '续写最多一次'
-  );
-  assert.strictEqual(
-    draft.continuations + draft.continuationSkipped,
-    2,
-    '第一组续写后，另外两组要么让位要么已够长，不能多花调用'
-  );
-  assert.ok(draft.content.includes('丙第1段'), '续写不能挤掉第三组初稿');
-});
-
-test('起稿按拍收段但不越过 160：宁可记溢出也不把两段粘成长段', async () => {
-  // 2 组 × 2 拍，每拍计划 5 段。第一组给 20 段（每拍 10 段）。
-  // 每段约 150 字，两段合并 = 300 字，超过 160 的合并上限：不许合。
-  const plan = makePlan(4, 5);
-  const runner = makeRunner([body('甲', 20), body('乙', 10)]);
-
-  const draft = await segmentWriter.draftInSegments({ plan, runSegment: runner });
-
-  assert.strictEqual(segmentWriter.splitParagraphs(draft.groups[0].content).length, 20, '超上限就不合');
-  assert.strictEqual(segmentWriter.splitParagraphs(draft.groups[1].content).length, 10, '合规的组一个字不碰');
-  assert.strictEqual(draft.draftTrimmed, 0, '一段都没合，不许硬凑段数');
-  assert.ok(draft.draftOverflow.length > 0, '合不动的段数必须记溢出');
-
-  const lengths = segmentWriter.splitParagraphs(draft.content).map((p) => countWords(p));
-  assert.ok(lengths.every((n) => n <= 320), '合并不得造出 >320 的段');
-  let run = 0;
-  let longestShortRun = 0;
-  for (const n of lengths) {
-    run = n < 40 ? run + 1 : 0;
-    longestShortRun = Math.max(longestShortRun, run);
-  }
-  assert.ok(longestShortRun < 3, '合并不得造出连续 3 段 <40 字');
-});
-
-test('交付前段落节奏校正：210 字长段拆到段均区间，一个字不改', () => {
-  const sentence = `${'甲'.repeat(69)}。`;
-  const text = Array.from({ length: 6 }, () => `${sentence}${sentence}${sentence}`).join('\n\n');
-  const out = segmentWriter.rebalanceParagraphShape(text);
-
-  assert.ok(out.split > 0, '210 字段落必须被拆');
-  assert.strictEqual(out.merged, 0, '段均偏高时不许再合');
-  assert.ok(
-    out.meanAfter >= segmentWriter.SHAPE_MEAN_MIN && out.meanAfter <= segmentWriter.SHAPE_MEAN_MAX,
-    `段均要回到 ${segmentWriter.SHAPE_MEAN_MIN}–${segmentWriter.SHAPE_MEAN_MAX}，实际 ${out.meanAfter}`
-  );
-  // 只拆不加字：去掉空白后与原文逐字相同。
-  const strip = (value) => value.replace(/\s+/g, '');
-  assert.strictEqual(strip(out.content), strip(text), '拆段不得增删正文');
-});
-
-test('交付前段落节奏校正：150 字段落在句子边界拆成 100+50，不制造碎段', () => {
-  const sentence = `${'乙'.repeat(49)}。`;
-  const text = Array.from({ length: 4 }, () => `${sentence}${sentence}${sentence}`).join('\n\n');
-  const out = segmentWriter.rebalanceParagraphShape(text);
-
-  assert.ok(out.split > 0, '150 字段落在句号处拆开');
-  assert.ok(
-    out.meanAfter >= segmentWriter.SHAPE_MEAN_MIN && out.meanAfter <= segmentWriter.SHAPE_MEAN_MAX,
-    `段均要回到区间，实际 ${out.meanAfter}`
-  );
-  const lengths = segmentWriter.splitParagraphs(out.content).map((p) => countWords(p));
-  assert.ok(lengths.every((n) => n >= segmentWriter.SHAPE_SHORT_FRAGMENT_MAX), '不得拆出 <40 字的碎段');
-});
-
-test('起稿收段合不动时如实记账，不删字也不整组失败', async () => {
-  // 每段 200 字：任意两段合并都超 320，只能留在原地并记 overflow。
-  const plan = makePlan(4, 5);
-  const runner = makeRunner([
-    Array.from({ length: 20 }, (_, i) => `长${i}${'字'.repeat(199)}`).join('\n\n'),
-    body('乙', 10),
-  ]);
-
-  const draft = await segmentWriter.draftInSegments({ plan, runSegment: runner });
-
-  assert.strictEqual(segmentWriter.splitParagraphs(draft.groups[0].content).length, 20, '合不动就不删字');
-  assert.strictEqual(draft.draftTrimmed, 0);
-  assert.ok(draft.draftOverflow.length > 0, '合不动的拍要留痕');
-  assert.ok(draft.draftOverflow[0].overflow > 0);
+  assert.ok(draft.content.includes('丙第1段'));
 });
 
 test('W1 重写只吃自己的 2 次配额，剩余组记名并归因到 rewrite', async () => {
@@ -1229,113 +491,38 @@ test('W1 重写只吃自己的 2 次配额，剩余组记名并归因到 rewrite
   assert.deepStrictEqual(out.skippedGroups, [2], '第三组必须留名，不能静默跳过');
 });
 
-test('W1 两组起稿仍可各续写一次，不浪费配额', async () => {
-  const plan = makePlan(4);
-  const runner = makeRunner([body('甲', 8), body('乙', 8)]);
-
-  const draft = await segmentWriter.draftInSegments({
-    plan,
-    runSegment: runner,
-    maxCalls: segmentWriter.SEGMENT_CALL_BUDGET.draft,
-  });
-
-  assert.strictEqual(draft.groups.length, 2);
-  assert.strictEqual(draft.callCount, 4);
-  assert.strictEqual(draft.continuationSkipped, 0);
-});
-
 test('W1 预算记账按类别统计实际消耗，并带出耗尽类别', () => {
   const calls = [
     { kind: 'initial' },
     { kind: 'initial' },
     { kind: 'initial' },
-    { kind: 'continuation' },
     { kind: 'rewrite' },
     { kind: 'rewrite' },
-    { kind: 'expand' },
-    { kind: 'expand' },
+    { kind: 'reader' },
+    { kind: 'reader' },
   ];
   const out = segmentWriter.summarizeCallBudget(calls, {
-    exhaustedBy: 'expand',
+    exhaustedBy: 'rewrite',
     skippedGroups: [2],
   });
 
   assert.deepStrictEqual(out.byKind, {
     initial: 3,
-    continuation: 1,
     rewrite: 2,
-    expand: 2,
+    reader: 2,
   });
-  assert.strictEqual(out.used, 8);
-  assert.strictEqual(out.remaining, 0);
-  assert.strictEqual(out.exhaustedBy, 'expand');
+  assert.strictEqual(out.used, 7);
+  assert.strictEqual(out.remaining, 1);
+  assert.strictEqual(out.exhaustedBy, 'rewrite');
   assert.deepStrictEqual(out.skippedGroups, [2]);
   assert.strictEqual(out.limit, segmentWriter.MAX_SEGMENT_CALLS);
+  assert.deepStrictEqual(out.priority, ['initial', 'rewrite', 'reader']);
 });
 
 test('W1 预算耗尽徽标写明类别，不再统称分段起稿到上限', () => {
   assert.match(segmentWriter.segmentBadge('call_limit', 'rewrite'), /重写的调用预算用尽/);
-  assert.match(segmentWriter.segmentBadge('call_limit', 'expand'), /扩写的调用预算用尽/);
+  assert.match(segmentWriter.segmentBadge('call_limit', 'reader'), /读者审的调用预算用尽/);
   assert.match(segmentWriter.segmentBadge('call_limit'), /调用次数达到上限/);
-});
-
-test('W1 扩写名额不足时先覆盖每个组；写得太少的那次退名额', async () => {
-  const plan = {
-    beats: [
-      { id: 'B1', paragraphs: 5, targetChars: 700 },
-      { id: 'B2', paragraphs: 5, targetChars: 700 },
-      { id: 'B3', paragraphs: 5, targetChars: 700 },
-      { id: 'B4', paragraphs: 5, targetChars: 700 },
-    ],
-  };
-  const groups = [
-    {
-      index: 0,
-      beatIds: ['B1', 'B2'],
-      beats: [{ id: 'B1', paragraphs: 5 }, { id: 'B2', paragraphs: 5 }],
-      content: Array.from({ length: 10 }, () => '原'.repeat(60)).join('\n\n'),
-    },
-    {
-      index: 1,
-      beatIds: ['B3', 'B4'],
-      beats: [{ id: 'B3', paragraphs: 5 }, { id: 'B4', paragraphs: 5 }],
-      content: Array.from({ length: 10 }, () => '原'.repeat(60)).join('\n\n'),
-    },
-  ];
-  const seen = [];
-  const runSegment = async (meta) => {
-    seen.push(meta.group.index);
-    return {
-      content: '',
-      parsed: {
-        beats: meta.group.beats.map((beat) => ({
-          id: beat.id,
-          paragraphs: ['短'.repeat(30), '短'.repeat(30)],
-        })),
-      },
-      finishReason: 'stop',
-    };
-  };
-
-  const out = await segmentWriter.expandMissingBeats({
-    plan,
-    groups,
-    expandShots: [
-      { id: 'B1', chars: 300, target: 700 },
-      { id: 'B3', chars: 300, target: 700 },
-    ],
-    runSegment,
-    callCount: 0,
-    maxCalls: 2,
-  });
-
-  // 每次只加 60 字、远不到缺口一半，全部判无效并退名额；
-  // 于是两组按「先各组一遍、再各组补一遍」轮流来，不会 0,0 吃光。
-  assert.deepStrictEqual(seen, [0, 1, 0, 1], '两组必须交替拿到机会');
-  assert.strictEqual(out.calls.length, 4);
-  assert.strictEqual(out.refundedCalls, 4);
-  assert.strictEqual(out.callCount, 0, '无效调用不占预算');
-  assert.strictEqual(out.expanded.length, 0);
 });
 
 test('W2 形态违规按类型计数，总数与违规数组一致', () => {
@@ -1360,7 +547,7 @@ test('W2 形态违规按类型计数，总数与违规数组一致', () => {
   assert.strictEqual(shape.summary.avg, 1, '段均 81.4 低于 95.3');
   assert.strictEqual(
     Object.keys(shape.summary).sort().join(','),
-    'avg,corner_quote,count,dialogue_low,dialogue_ratio,dialogue_stack,fragment_ratio,generic_reference,imagery_density,quote_density,short_run,short_sentence,too_long,total'
+    'avg,corner_quote,count,dialogue_low,dialogue_ratio,dialogue_stack,fragment_ratio,generic_reference,imagery_density,quote_density,sentence_max,short_run,short_sentence,too_long,total'
   );
 });
 
@@ -1378,6 +565,41 @@ test('A1 短句比例超范文 1.5 倍触发形态违规，可进入重写', () 
   const delivery = segmentWriter.evaluateShapeDelivery(shape);
   assert.strictEqual(delivery.passed, false);
   assert.strictEqual(delivery.distributionOk, false);
+});
+
+test('段落清洗：只接回孤闭合引号，不合并正常对白段', () => {
+  const source = [
+    '杜衡说：“上月初的事，记不清日子了。',
+    '”司马朗点点头，没有追问。',
+    '“公子守得好。”杜衡放下碗。',
+    '司马朗没有接话，只看着门外。',
+  ].join('\n\n');
+  const actual = segmentWriter.joinOrphanClosingQuoteParagraphs(source);
+  const paragraphs = segmentWriter.splitParagraphs(actual);
+  assert.strictEqual(paragraphs.length, 3);
+  assert.match(paragraphs[0], /记不清日子了。”司马朗/);
+  assert.match(paragraphs[1], /^“公子守得好。”/);
+});
+
+test('A1 最长句超过上限时定点报违规，拆句后消除', () => {
+  const plan = makePlan(2, 15);
+  const longClause = '他站在门前看着远处的火把和车流';
+  const longSentence = `${longClause.repeat(8)}。`;
+  const text = Array.from({ length: 30 }, () => '他站在门楼下看着门外。')
+    .map((paragraph, index) => (index === 0 ? longSentence : paragraph))
+    .join('\n\n');
+  const shape = segmentWriter.checkParagraphShape(plan, text);
+  const row = shape.violations.find((item) => item.kind === 'sentence_max');
+
+  assert.ok(row, '超过 95 字的句子必须报出');
+  assert.ok(row.max > 95);
+  assert.strictEqual(row.limit, 95);
+  assert.ok(row.beatIds.length > 0);
+  assert.strictEqual(segmentWriter.evaluateShapeDelivery(shape).distributionOk, false);
+
+  const fixed = text.replace(longSentence, `${longClause.repeat(2)}。${longClause.repeat(2)}。`);
+  const after = segmentWriter.checkParagraphShape(plan, fixed);
+  assert.ok(!after.violations.some((item) => item.kind === 'sentence_max'));
 });
 
 test('A1 引号片段密度与对白占比各自有独立阈值', () => {
@@ -1401,78 +623,6 @@ test('A1 引号片段密度与对白占比各自有独立阈值', () => {
   assert.ok(
     talk.violations.find((item) => item.kind === 'dialogue_ratio').ratio >
       segmentWriter.DIALOGUE_RATIO_LIMIT
-  );
-});
-
-test('A5 全章不足 5000 时按缺口挑扩写拍，单拍刚好达标也要真扩', () => {
-  // 两拍各自 2360/2375，都过了单拍 85% 线，但全章只有 4735。
-  // 这里显式用 5000 作为 countWords 地板，只测缺口分配逻辑本身；
-  // 默认地板已改为范文实测 5047。
-  const plan = {
-    beats: [
-      { id: 'B1', targetChars: 2500 },
-      { id: 'B2', targetChars: 2500 },
-    ],
-  };
-  const report = {
-    beats: [
-      { id: 'B1', chars: 2360 },
-      { id: 'B2', chars: 2375 },
-    ],
-  };
-  const shots = segmentWriter.findChapterDeficitShots(plan, report, 5000);
-  assert.ok(shots.length > 0, '全章低于 5000 必须挑出扩写拍');
-  const headroom = shots.reduce((sum, shot) => sum + (shot.target - shot.chars), 0);
-  assert.ok(headroom >= 5000 - 4735, '挑出的拍要覆盖全章缺口');
-
-  // 各拍都已到目标、合计仍不足：兜底挑字数最多的一拍，把缺口记在它头上。
-  const fullPlan = {
-    beats: [
-      { id: 'B1', targetChars: 2400 },
-      { id: 'B2', targetChars: 2400 },
-    ],
-  };
-  const fullReport = {
-    beats: [
-      { id: 'B1', chars: 2400 },
-      { id: 'B2', chars: 2400 },
-    ],
-  };
-  const fallback = segmentWriter.findChapterDeficitShots(fullPlan, fullReport, 5000);
-  assert.strictEqual(fallback.length, 1, '配额本身不足也要真跑一次，不能凑不出拍就跳过');
-  assert.strictEqual(fallback[0].target, 2400 + 200);
-
-  // 已够 5000 不再扩写。
-  assert.deepStrictEqual(
-    segmentWriter.findChapterDeficitShots(plan, {
-      beats: [
-        { id: 'B1', chars: 2500 },
-        { id: 'B2', chars: 2500 },
-      ],
-      countTotal: 5330,
-    }, 5000),
-    []
-  );
-
-  // 5000 是含标点的 countWords：汉字 4735、含标点 5400 时已经够长，不应再扩。
-  assert.deepStrictEqual(
-    segmentWriter.findChapterDeficitShots(
-      { beats: [{ id: 'B1', targetChars: 2500 }, { id: 'B2', targetChars: 2500 }] },
-      { beats: [{ id: 'B1', chars: 2360 }, { id: 'B2', chars: 2375 }], countTotal: 5400 },
-      5000
-    ),
-    []
-  );
-
-  // 同样 4735 个汉字、含标点只有 4735 时仍不足，要扩。
-  assert.ok(
-    segmentWriter
-      .findChapterDeficitShots(
-        { beats: [{ id: 'B1', targetChars: 2500 }, { id: 'B2', targetChars: 2500 }] },
-        { beats: [{ id: 'B1', chars: 2360 }, { id: 'B2', chars: 2375 }], countTotal: 4735 },
-        5000
-      )
-      .length > 0
   );
 });
 
@@ -1522,75 +672,6 @@ test('A3 比喻堆叠与泛称指代各自有范文阈值', () => {
   assert.strictEqual(cleanShape.summary.generic_reference, 0);
 });
 
-test('A1 文字质感三项只拦新造出来的超限，原本超标的好转不被回滚', () => {
-  const cap = segmentWriter.SHORT_SENTENCE_RATIO_LIMIT;
-  const before = {
-    blocking: [{ kind: 'short_sentence', ratio: 40 }],
-    quality: {
-      limits: {
-        shortSentenceRatio: cap,
-        quotePerKilo: 12.2,
-        dialogueRatio: 27,
-        dialogueRatioMin: segmentWriter.DIALOGUE_RATIO_MIN,
-        imageryPerKilo: 2.1,
-        genericPerKilo: 1,
-      },
-    },
-    distribution: {},
-  };
-  const improved = {
-    blocking: [{ kind: 'short_sentence', ratio: 30 }],
-    quality: {
-      limits: {
-        shortSentenceRatio: cap,
-        quotePerKilo: 12.2,
-        dialogueRatio: 27,
-        dialogueRatioMin: segmentWriter.DIALOGUE_RATIO_MIN,
-        imageryPerKilo: 2.1,
-        genericPerKilo: 1,
-      },
-    },
-    distribution: {},
-  };
-  assert.deepStrictEqual(
-    segmentWriter.shapeAcceptProblems(before, improved, ['B1']),
-    [],
-    '从 40% 降到 30% 仍是好转，不拦'
-  );
-
-  const cleanBefore = {
-    blocking: [],
-    quality: {
-      limits: {
-        shortSentenceRatio: cap,
-        quotePerKilo: 12.2,
-        dialogueRatio: 27,
-        dialogueRatioMin: segmentWriter.DIALOGUE_RATIO_MIN,
-        imageryPerKilo: 2.1,
-        genericPerKilo: 1,
-      },
-    },
-    distribution: {},
-  };
-  const regressed = {
-    blocking: [{ kind: 'short_sentence', ratio: 25 }],
-    quality: {
-      limits: {
-        shortSentenceRatio: cap,
-        quotePerKilo: 12.2,
-        dialogueRatio: 27,
-        dialogueRatioMin: segmentWriter.DIALOGUE_RATIO_MIN,
-        imageryPerKilo: 2.1,
-        genericPerKilo: 1,
-      },
-    },
-    distribution: {},
-  };
-  const problems = segmentWriter.shapeAcceptProblems(cleanBefore, regressed, ['B1']);
-  assert.strictEqual(problems.length, 1);
-  assert.match(problems[0], /短句/);
-});
-
 test('X1 硬拦只有单段 >320：319 个汉字 + 2 个标点 = 321 字必须报', () => {
   const plan = makePlan(1, 1);
   const text = `${'字'.repeat(319)}，。`;
@@ -1622,7 +703,8 @@ test('X1 段均偏高只记数、不判失败；偏低的碎段仍算失败', ()
   const plan = makePlan(2, 3);
   const high = segmentWriter.checkParagraphShape(
     plan,
-    Array.from({ length: 6 }, () => '字'.repeat(160) + '“' + '话'.repeat(36) + '”').join('\n\n')
+    Array.from({ length: 6 }, () => '字'.repeat(160) + '“' + '话'.repeat(36) + '”').join('\n\n'),
+    NO_SENTENCE_MAX_PROFILE
   );
   assert.strictEqual(high.summary.avg, 1, '偏高要记数');
   const highDelivery = segmentWriter.evaluateShapeDelivery(high);
@@ -1750,63 +832,6 @@ test('不变项数值冲突只重写冲突拍所在组，指令点名期望值�
   assert.strictEqual(rewritten.groups[0].content, draft.groups[0].content, '未冲突的组不改写');
 });
 
-test('续写只补差额，不再按 105% 硬线裁剪正文', async () => {
-  const plan = makePlan(4);
-  const runner = makeRunner([
-    '只写了一句。',
-    body('续', 30),
-    body('乙', 4),
-  ]);
-
-  const draft = await segmentWriter.draftInSegments({ plan, runSegment: runner });
-
-  assert.match(runner.seen[1].instruction, /再补约 \d+ 个汉字/);
-  assert.match(runner.seen[1].instruction, /补到目标就停/);
-  assert.match(draft.content, /续第30段/, '续写正文不被代码裁掉，取舍交给写作侧');
-});
-
-test('续写指令只带最后一个场景的最后一段，不给整组正文', () => {
-  const plan = makePlan(4, 10);
-  const groups = segmentWriter.planSegments(plan);
-  const group = groups[0];
-  const first = '第一段写的是老周在工位边上敲缸子，说名单是上面定的。';
-  const middle = '第二段写的是陈默把核对表另存了一份，文件名加了日期。';
-  const last = '最后一段写到他伸手去够手机，屏幕朝下扣在桌面上。';
-  group.content = `${first}\n\n${middle}\n\n${last}`;
-
-  const instruction = segmentWriter.buildContinuationInstruction({
-    plan,
-    group,
-    groups,
-    tail: segmentWriter.continuationAnchor(group.content),
-    remainingChars: 300,
-  });
-
-  assert.match(instruction, new RegExp(last), '锚点要带最后一段');
-  assert.ok(!instruction.includes(first), '不能把第一段带进续写调用');
-  assert.ok(!instruction.includes(middle), '不能把中间段带进续写调用');
-  assert.match(instruction, /本组其他已写正文不提供/, '要明确只给锚点');
-  assert.match(instruction, /不要凭记忆复述/);
-  assert.match(instruction, /已经写了 \d+ 字/, '要写清已经写了多少、还差多少');
-});
-
-test('续写第一段若是复述已有段落，整段续写直接丢弃', async () => {
-  const plan = makePlan(4, 10);
-  const initial = '他在前台签完字，把访客牌挂在脖子上，电梯里只有他一个人。';
-  const runner = makeRunner([
-    `${initial}\n\n他只写了两段。`,
-    `${initial.replace('一个人', '一个人影')}\n\n新的续写段落：他推门进去，殿里只有一盏灯，灯芯爆了一下。`,
-    body('乙', 30),
-  ]);
-
-  const draft = await segmentWriter.draftInSegments({ plan, runSegment: runner });
-
-  assert.strictEqual(draft.continuationDropped, 1, '复述的续写要整段丢弃并记数');
-  assert.ok(!draft.content.includes('新的续写段落'), '丢弃是整段丢弃，不是删掉重复段后保留后半截');
-  assert.strictEqual(draft.content.split(initial).length - 1, 1, '原有正文保持一份，不被续写污染');
-  assert.strictEqual(draft.continuations, 0);
-});
-
 test('场景内无对白的相邻短段可以合并，含对白和跨场景一律不合并', () => {
   const first = '他把车票塞进外套内袋，拉上拉链，又按了按。';
   const second = '站台的风从隧道口灌进来，吹得广告牌边角啪啪响。';
@@ -1913,31 +938,27 @@ test('trimToChars 超限时保留原末段、记录删除段数；未超限时�
   assert.strictEqual(tiny.removedParagraphs, 3);
 });
 
-test('buildLengthCompressionInstruction 只选末段之前的长段，末段永不入选', () => {
-  const longBody = '他把同一件事反复解释了很多遍，房间里的人都没有说话。'.repeat(8);
-  const last = '章末钩子：信封里掉出半枚兵符。';
-  const paragraphs = [longBody, longBody, longBody, last];
-  const text = paragraphs.join('\n\n');
+test('trimToChars 保护结尾情节：先删中段铺陈，不先删最后两拍', () => {
+  const rows = [
+    '中段开头。',
+    '重复的铺陈一。',
+    '重复的铺陈二。',
+    '父亲归来，认出印信逾制。',
+    '真使者到场，带来一句新的问话。',
+  ];
+  const text = rows.join('\n\n');
+  const last = rows[rows.length - 1];
+  const ending = rows[rows.length - 2];
+  const cap = countWords([rows[0], ending, last].join('\n\n'));
 
-  const plan = segmentWriter.buildLengthCompressionInstruction(text, {
-    maxChapterChars: 300,
-  });
-  assert.ok(plan);
-  assert.ok(plan.excess > 0);
-  assert.ok(plan.targets.length >= 1);
-  assert.ok(plan.targets.every((row) => row.index < paragraphs.length - 1));
-  assert.match(plan.instruction, /最后一段.*原样保留/);
-  assert.doesNotMatch(plan.instruction, new RegExp(`【第 ${paragraphs.length - 1} 段】`));
+  const oldStyle = segmentWriter.trimToChars(text, cap);
+  assert.ok(!oldStyle.text.includes(ending), '对照：不保护时旧逻辑会先删掉倒数第二段');
 
-  // 未超限或只有一段时不需要压缩。
-  assert.strictEqual(
-    segmentWriter.buildLengthCompressionInstruction('短短一段。', { maxChapterChars: 300 }),
-    null
-  );
-  assert.strictEqual(
-    segmentWriter.buildLengthCompressionInstruction(last, { maxChapterChars: 1 }),
-    null
-  );
+  const capped = segmentWriter.trimToChars(text, cap, { protectTail: 1 });
+  assert.strictEqual(capped.trimmed, true);
+  assert.ok(capped.text.includes(ending), '父亲归来/真使者这类结尾情节要先保住');
+  assert.strictEqual(segmentWriter.splitParagraphs(capped.text).pop(), last, '末段始终保留');
+  assert.ok(!capped.text.includes(rows[2]), '应先删靠近结尾的中段铺陈');
 });
 
 // ---------------------------------------------------------------------------
@@ -2037,61 +1058,9 @@ test('段落形态：每拍段数超过计划 ±2 也要报，并定位到拍', 
   assert.deepStrictEqual(counts.map((row) => row.beatId).sort(), ['B1', 'B2']);
 });
 
-test('段落形态违规只重写违规拍所在组，指令给出段数与合并要求', async () => {
-  const plan = makePlan(4);
-  const draftRunner = makeRunner([body('甲', 8), body('乙', 8)]);
-  const draft = await segmentWriter.draftInSegments({ plan, runSegment: draftRunner });
-
-  const beforeGroup = draft.groups[0].content;
-  const rewriteRunner = makeRunner(['重写这一组：\n\n' + body('乙改', 8, '章末抬出一口箱子。')]);
-
-  const rewritten = await segmentWriter.rewriteMissingGroups({
-    plan,
-    groups: draft.groups,
-    coverage: { covered: [], missing: [], weak: [] },
-    shapeViolations: [
-      { beatId: 'B4', kind: 'count', expected: 3, actual: 9, tolerance: 2 },
-      { beatId: 'B4', kind: 'fragment_ratio', ratio: 42, limit: 38.9, count: 5, total: 12 },
-    ],
-    runSegment: rewriteRunner,
-    callCount: draft.callCount,
-    maxCalls: 8,
-  });
-
-  assert.strictEqual(rewriteRunner.seen.length, 1, '只重写违规拍所在组');
-  assert.strictEqual(rewriteRunner.seen[0].group.index, 1);
-  assert.match(rewriteRunner.seen[0].instruction, /B4：.*段落形态不合规/);
-  assert.match(rewriteRunner.seen[0].instruction, /实际 9 段，目标是 3±2 段/);
-  assert.match(rewriteRunner.seen[0].instruction, /40–79 字段占 42%（上限 38.9%）/);
-  assert.match(rewriteRunner.seen[0].instruction, /段长按范文分布（多数 80–140/);
-  assert.match(rewriteRunner.seen[0].instruction, /重写后本拍段数优先落在 \d+–\d+ 段/);
-  assert.match(rewriteRunner.seen[0].instruction, /超过 320 的长段才压缩/);
-  assert.match(rewriteRunner.seen[0].instruction, /先保本拍纯汉字目标，再调形状/);
-  assert.strictEqual(rewritten.groups[0].content, beforeGroup, '违规拍之外的组不能被改写');
-});
-
 // ---------------------------------------------------------------------------
 // Y3 验收放宽：扩写近失微补、重写按组留痕
 // ---------------------------------------------------------------------------
-
-test('Y3.1 扩写段只差 1–4 字到 80 时就地补一句，60–75 字仍拒绝', () => {
-  const paragraphs = [
-    '甲'.repeat(76),
-    '乙'.repeat(79),
-    '丙'.repeat(75),
-    '丁'.repeat(60),
-  ];
-
-  const patches = segmentWriter.microPatchNearMiss(paragraphs);
-
-  assert.deepStrictEqual(patches.map((row) => row.index), [0, 1], '只有 76 与 79 字两段补');
-  for (const row of patches) {
-    assert.ok(row.before >= 76 && row.before <= 79, '只处理 76–79 字的近失');
-    assert.ok(row.after >= segmentWriter.SHAPE_PARAGRAPH_MIN, '补后必须达到 80 字下限');
-  }
-  assert.strictEqual(countWords(paragraphs[2]), 75, '差 5 字不补，仍拒绝');
-  assert.strictEqual(countWords(paragraphs[3]), 60, '差 20 字不补，仍拒绝');
-});
 
 test('Y3.2 重写按组留痕：低于原稿 85% 的组进 rewriteReverted，正文回滚为原稿', async () => {
   const plan = makePlan(4);
@@ -2106,8 +1075,7 @@ test('Y3.2 重写按组留痕：低于原稿 85% 的组进 rewriteReverted，正
   const rewritten = await segmentWriter.rewriteMissingGroups({
     plan,
     groups: draft.groups,
-    coverage: { covered: [], missing: [], weak: [] },
-    shapeViolations: [{ beatId: 'B4', kind: 'count', expected: 3, actual: 9, tolerance: 2 }],
+    coverage: { covered: [], missing: ['B4'], weak: [] },
     runSegment: rewriteRunner,
     callCount: draft.callCount,
     maxCalls: 8,
@@ -2141,8 +1109,8 @@ test('P2 前情账本记录事件/道具/原话/时间地点/人物，并从第�
   const plan = ledgerPlan();
   const groups = segmentWriter.planSegments(plan);
   groups[0].content = [
-    '“把门关上，别让风进来。”陈默把技校证明塞进内袋，指节还在发抖。',
-    '第二天，雨停了。老周没有回答，只把炉子上的水壶挪开，壶底压着一张折过的旧报纸。',
+    '“把门关上，别让风进来。”陈默站在门楼下把技校证明塞进内袋，指节还在发抖。',
+    '第二天，雨停了。老周站在门洞里头没有回答，只把炉子上的水壶挪开，壶底压着一张折过的旧报纸。',
   ].join('\n\n');
 
   const ledger = segmentWriter.buildGroupLedger({
@@ -2157,6 +1125,11 @@ test('P2 前情账本记录事件/道具/原话/时间地点/人物，并从第�
   assert.deepStrictEqual(ledger.quotes, ['把门关上，别让风进来。']);
   assert.match(ledger.timePlace, /^第二天/, '要记住最近一次明确的时间/地点转场');
   assert.deepStrictEqual(ledger.present, ['陈默', '老周'], '在场人物只认最后一段里出现过的人名');
+  assert.deepStrictEqual(
+    ledger.positions,
+    [{ name: '陈默', place: '门楼下' }, { name: '老周', place: '门洞里头' }],
+    '要记住每个人最后明确出现的位置原词，供下一组接续'
+  );
   assert.strictEqual(
     segmentWriter.buildGroupLedger({ groups, groupIndex: 0, characters: ['陈默'] }),
     null,
@@ -2178,7 +1151,42 @@ test('P2 前情账本记录事件/道具/原话/时间地点/人物，并从第�
   assert.match(secondGroupCall.instruction, /## 前情账本/);
   assert.match(secondGroupCall.instruction, /已完成事件：/);
   assert.match(secondGroupCall.instruction, /当前时间地点：/);
+  assert.match(secondGroupCall.instruction, /人物位置：/);
+  assert.match(secondGroupCall.instruction, /要补一句可见的移动过程|不能直接出现在另一处/);
+  assert.match(secondGroupCall.instruction, /人物不能瞬移/);
   assert.match(secondGroupCall.instruction, /已经发生，不要重讲，也不要回到更早的时间点/);
+});
+
+test('位置账本：多人同句时只归同一小句，无法区分归属就不记', () => {
+  const plan = ledgerPlan();
+  const groups = segmentWriter.planSegments(plan);
+  groups[0].content = '司马朗站在门楼下，司马防往墙根看了一眼。';
+
+  const ledger = segmentWriter.buildGroupLedger({
+    groups,
+    groupIndex: 1,
+    characters: ['司马朗', '司马防'],
+  });
+  assert.deepStrictEqual(
+    ledger.positions,
+    [{ name: '司马朗', place: '门楼下' }, { name: '司马防', place: '墙根' }]
+  );
+
+  groups[0].content = '司马朗和司马防一起站在门楼下。';
+  const ambiguous = segmentWriter.buildGroupLedger({
+    groups,
+    groupIndex: 1,
+    characters: ['司马朗', '司马防'],
+  });
+  assert.deepStrictEqual(ambiguous.positions, [], '同一小句多个人物时不能把地点只归给其中一个');
+
+  groups[0].content = '“去门楼。”司马朗说。';
+  const spoken = segmentWriter.buildGroupLedger({
+    groups,
+    groupIndex: 1,
+    characters: ['司马朗'],
+  });
+  assert.deepStrictEqual(spoken.positions, [], '台词里要去的地点不是说话人当前位置');
 });
 
 test('P2 拼接后拦下重演：后一组开头复用前一组尾段整句，只点名该组该拍', () => {
@@ -2360,6 +1368,27 @@ test('P4 全章重演：换了几个字的整段重演按相似度报出来', ()
   assert.deepStrictEqual(repeat.beatIds, ['B1', 'B2']);
 });
 
+test('P4 相邻段逐字复制：即使只隔一段也按整段重演阻断', () => {
+  const duplicate =
+    '“父亲走时怎么交代的？”他合上簿子，问老苍头。老苍头把灯换了只手，说三更点一遍，五更再点一遍，簿子上要见字，旁的话一句也没有留下。司马朗点点头，沿着马道往墙上去。';
+  const rows = [
+    '司马朗站在垛口边，看着墙外的火把。',
+    duplicate,
+    duplicate,
+    '巡到北墙时，风忽然大了起来。',
+    '官道尽头出现一串火把，还有马的轮廓。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(),
+    body: chapterText(rows),
+  });
+  const hit = issues.find((issue) => issue.kind === 'repeat_paragraph');
+  assert.ok(hit);
+  assert.strictEqual(hit.against, 1);
+  assert.strictEqual(hit.paragraph, 2);
+  assert.strictEqual(hit.similarity, 1);
+});
+
 test('P4 全章时间倒序：席散之后又回到「当夜」要报出来', () => {
   const rows = [
     '清晨，陈默跟着引路的差役进了城门。',
@@ -2524,6 +1553,969 @@ test('P4 正常章节：顺叙、无复读对白与整段重演时不误报', ()
   assert.deepStrictEqual(issues, []);
 });
 
+// ---- 重复入场：已放行/已进场的人，不能无交代地再从门外进来 ----
+
+function entryRows({
+  first = '司马朗看见门外那皂衣人，说：“开侧门，只放他一个进来。”',
+  later = '门外忽然有人叩了三下铜环，正是方才那皂衣人。老苍头引他进来。',
+  between = ['司马防走到案前，翻开夜哨簿。', '司马朗站在案侧，把夜里的事说了一遍。'],
+} = {}) {
+  return [
+    '天光大亮，堡外一骑先到壕边，马上的人一身皂衣，仰头朝垛口喊话。',
+    '老苍头开了耳房的门，抬头等候司马朗的吩咐。',
+    first,
+    ...between,
+    later,
+    '司马防接过皂衣人递上的文书，低头看了两行。',
+    '司马朗站在一旁，没有插话。',
+    '院里的风从门缝里灌进来，吹得灯焰晃了晃。',
+    '司马防把文书合上，抬眼看向儿子。',
+    '司马朗明白，这件事还没有完。',
+  ];
+}
+
+test('重复入场：已下令放行的皂衣人，后文又在门外叩门并被引入，必须报出', () => {
+  const { issues, blocking } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(),
+    body: chapterText(entryRows()),
+    characters: ['司马朗', '司马防', '老苍头'],
+  });
+
+  const entry = issues.find((issue) => issue.kind === 'repeat_entry');
+  assert.ok(entry, '放行写在台词里、后文用「方才那皂衣人」回指，也要认出来');
+  assert.strictEqual(entry.blocking, true);
+  assert.strictEqual(entry.paragraph, 5, '后一次叩门在第 6 段');
+  assert.strictEqual(entry.against, 2, '放行命令在第 3 段');
+  assert.strictEqual(entry.name, '皂衣人');
+  assert.ok(blocking.includes(entry));
+});
+
+test('重复入场：有名有姓的人物已进门，后文又被门房通报求见，也要报出', () => {
+  const rows = entryRows({
+    first: '杜衡进门洞时低了一下头，抬手掸了掸袍角。',
+    later: '门房进来禀报，说杜衡在门外叩门求见。',
+  });
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(),
+    body: chapterText(rows),
+    characters: ['司马朗', '司马防', '杜衡', '老苍头'],
+  });
+
+  const entry = issues.find((issue) => issue.kind === 'repeat_entry');
+  assert.ok(entry, '同一人物已经进门，不能又在门外求见');
+  assert.strictEqual(entry.name, '杜衡');
+  assert.strictEqual(entry.paragraph, 5);
+});
+
+test('重复入场：已经回堡走到灯下的人，无离场又被写成再次进堡，必须报出', () => {
+  const rows = [
+    '天色泛白时，司马防翻身下马，径直走到灯下，伸手取过夜哨簿。',
+    '司马朗站在一旁，把夜里的事说了一遍。',
+    '司马防一页一页翻着，没有立刻开口。',
+    '门外的风从门缝里灌进来，灯焰晃了晃。',
+    '司马朗回答了印色和纸张的问题。',
+    '司马防把簿子合上，朝正院走去。',
+    '过了片刻，老苍头在楼下喊老爷回来了。',
+    '司马防进堡门时袍子上全是泥，他进门先向司马朗要夜哨簿。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(),
+    body: chapterText(rows),
+    characters: ['司马朗', '司马防', '老苍头'],
+  });
+  const hit = issues.find((issue) => issue.kind === 'repeat_entry');
+  assert.ok(hit, '同一清晨不能无离场再次回堡');
+  assert.strictEqual(hit.name, '司马防');
+  assert.strictEqual(hit.paragraph, 7);
+});
+
+test('重复入场：首次回堡与否定的「没进门洞」不误报', () => {
+  const rows = [
+    '西边道上传来马蹄声，司马朗走到门楼边。',
+    '哨卒喊：“家主回来了。”',
+    '司马防进堡门时袍子没换，泥点落在下摆上。',
+    '他进门先把马鞭递给堡丁，目光落在司马朗脸上。',
+    '司马朗迎上去，说起夜里的来客。',
+    '司马防没有答话，只伸手要夜哨簿。',
+    '杜衡没进门洞，只把符传从门槛外递进来。',
+    '司马朗接过符传，就着灯细看。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(),
+    body: chapterText(rows),
+    characters: ['司马朗', '司马防', '杜衡'],
+  });
+  assert.deepStrictEqual(
+    issues.filter((issue) => issue.kind === 'repeat_entry'),
+    []
+  );
+});
+
+test('人物位置：父亲明确未归后突然出现给警告，正常连夜回堡不报警', () => {
+  const rows = [
+    '司马朗说：“家父司马防赴郡城议事未归，堡里由我做主。”',
+    '杜衡在门洞里递上符传，司马朗接过验看。',
+    '司马朗询问获嘉路程，杜衡回答时顿了一下。',
+    '族人聚在门楼下争论是否开正门。',
+    '司马朗决定只送水粟，不开正门。',
+    '老苍头带人把水粟抬到渠口，流民在堡外领取。',
+    '司马朗回到门房，把今夜的人数和马匹写进夜哨簿。',
+    '司马防止住老苍头，自己走到门楼下，没有开门。',
+    '司马朗看见父亲的手在袖子里攥了一下。',
+  ];
+  const { warnings } = segmentWriter.detectChapterContinuityIssues({
+    body: chapterText(rows),
+    characters: ['司马朗', '司马防', '杜衡', '老苍头'],
+  });
+  assert.ok(warnings.some((issue) => issue.kind === 'location_jump'));
+
+  const returned = rows.slice(0, 7);
+  returned.push('天边泛白时，司马防连夜赶回，翻身下马后进了门洞。');
+  returned.push('司马防走到案前，翻开夜哨簿。');
+  const clean = segmentWriter.detectChapterContinuityIssues({
+    body: chapterText(returned),
+    characters: ['司马朗', '司马防', '杜衡', '老苍头'],
+  });
+  assert.deepStrictEqual(
+    clean.warnings.filter((issue) => issue.kind === 'location_jump'),
+    []
+  );
+});
+
+test('重复入场：叫家丁开前门不是司马朗自己再次进门', () => {
+  const rows = [
+    '司马朗站在门洞内侧，隔着门缝观察堡外的杜衡。',
+    '杜衡在门外报出姓名和来意。',
+    '司马朗继续询问获嘉情形，没有开门。',
+    '杜衡抬手朝身后的流民示意。',
+    '司马朗看了他一眼，回头叫守门家丁把前门洞的小门开一道缝。',
+    '司马朗说：“请杜从事进前门洞说话。”',
+    '杜衡侧身进了门洞，站在火把照得到的地方。',
+    '司马朗向他索要符传验看。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    body: chapterText(rows),
+    characters: ['司马朗', '杜衡'],
+  });
+  assert.deepStrictEqual(
+    issues.filter((issue) => issue.kind === 'repeat_entry'),
+    []
+  );
+});
+
+test('重复入场：中途明确离场、次日再来、换了来人、追记簿子都不误报', () => {
+  const cases = [
+    {
+      name: '离场后再回来',
+      rows: entryRows({
+        between: [
+          '司马防走到案前，翻开夜哨簿。',
+          '皂衣人告辞出堡，骑马沿官道离去。',
+        ],
+      }),
+    },
+    {
+      name: '次日再来',
+      rows: entryRows({
+        between: [
+          '司马防走到案前，翻开夜哨簿。',
+          '第二日清晨，门外又响起马蹄声。',
+        ],
+      }),
+    },
+    {
+      name: '另一个来人',
+      rows: entryRows({
+        later: '门外忽然又有人叩门，老苍头引另一名使者进来。',
+      }),
+    },
+    {
+      name: '簿子追记',
+      rows: entryRows({
+        first: '杜衡进门洞时低了一下头。',
+        later: '司马朗在簿上写道：亥时，自称司空府从事杜衡叩门求见。',
+      }),
+    },
+    {
+      name: '声音传进来不是人进来',
+      rows: entryRows({
+        first: '杜衡进门洞时低了一下头。',
+        later: '门缝外沉默片刻，杜衡的声音才传进来，仍是客气的。',
+      }),
+    },
+    {
+      name: '不许放人进来不是放行',
+      rows: entryRows({
+        first: '司马朗说：“从侧门小甬道出去送水，不许开门，不许放人进来。”',
+      }),
+    },
+  ];
+
+  for (const item of cases) {
+    const { issues } = segmentWriter.detectChapterContinuityIssues({
+      plan: chapterPlan(),
+      body: chapterText(item.rows),
+      characters: ['司马朗', '司马防', '杜衡', '老苍头'],
+    });
+    assert.deepStrictEqual(
+      issues.filter((issue) => issue.kind === 'repeat_entry'),
+      [],
+      `${item.name}：不应报重复入场`
+    );
+  }
+});
+
+test('重复入场进入修复指令：明确要求改成进场后的动作或补离场交代', () => {
+  const rows = entryRows();
+  const issue = { kind: 'repeat_entry', against: 2, paragraph: 5, blocking: true };
+  const out = segmentWriter.buildContinuityRevisionInstruction({
+    body: chapterText(rows),
+    issues: [issue],
+  });
+
+  assert.deepStrictEqual(out.indexes, [2, 5]);
+  assert.match(out.instruction, /已经进场的人/);
+  assert.match(out.instruction, /改成他进场之后的后续动作/);
+  assert.match(out.instruction, /离场、再次到场/);
+});
+
+// ---- 道具递接：已经递还/收好的东西，不能无交接回到原主手里 ----
+
+function propRows({
+  later = '司马朗把帛卷合上，指腹在印角上按了按。',
+  middle = ['杜衡把木匣放在膝上，没有再说话。', '门洞外传来流民的咳嗽声。'],
+} = {}) {
+  return [
+    '杜衡打开木匣，取出一卷帛，展开递过来。',
+    '司马朗接过符传，凑到灯下细看。',
+    '司马朗把帛卷好，递还给杜衡。',
+    '杜衡接过帛，慢慢卷回木匣里。',
+    ...middle,
+    later,
+    '司马朗抬起眼，没有立刻说话。',
+    '杜衡把木匣往怀里收了收。',
+    '炭盆里的炭塌了一块，火星子溅起来。',
+    '门外的风一直没有停。',
+  ];
+}
+
+test('道具递接：符传已经递还并被杜衡收起，司马朗又合上帛卷要报出', () => {
+  const { issues, blocking } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(),
+    body: chapterText(propRows()),
+    characters: ['司马朗', '杜衡'],
+  });
+
+  const prop = issues.find((issue) => issue.kind === 'prop_handoff');
+  assert.ok(prop, '帛卷是符传载体，递还后原主不能无交接再翻看');
+  assert.strictEqual(prop.blocking, true);
+  assert.strictEqual(prop.prop, '符传');
+  assert.strictEqual(prop.name, '司马朗');
+  assert.strictEqual(prop.against, 2);
+  assert.strictEqual(prop.paragraph, 6);
+  assert.ok(blocking.includes(prop));
+});
+
+test('道具递接：递还后「收入袖中」「从怀里取出」也算持有动作', () => {
+  const rows = [
+    '杜衡从怀里取出符传，递给司马朗。',
+    '司马朗接过木牍，凑到灯下细看。',
+    '司马朗把木牍递还给杜衡。',
+    '杜衡伸手来接，收进怀里。',
+    '门洞外传来流民的咳嗽声。',
+    '三叔公踩着门槛走进来，低声催促司马朗落笔。',
+    '司马朗把木牍往袖里收了收，说此事明日再议。',
+    '杜衡没有接话，只看着他。',
+    '杜衡从怀里取出那卷木牍，在手上掂了掂。',
+    '司马朗的手在袖子里捏到那卷木牍的边。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(),
+    body: chapterText(rows),
+    characters: ['司马朗', '杜衡', '三叔公'],
+  });
+  const hits = issues.filter((issue) => issue.kind === 'prop_handoff');
+  assert.ok(hits.some((issue) => issue.name === '司马朗' && issue.paragraph === 6));
+  assert.ok(!hits.some((issue) => issue.name === '杜衡' && issue.paragraph === 8), '当前持有人再取出不应误报');
+});
+
+test('道具递接：已归还并收入袖中，原主不能没有取回又递一次', () => {
+  const rows = [
+    '杜衡把符传递给司马朗。',
+    '司马朗接过符传，就着灯细看。',
+    '司马朗把符传递还给杜衡。',
+    '杜衡伸手接了，收回袖中。',
+    '门外的风一直没有停。',
+    '司马朗又把符传从小窗递出去。',
+    '杜衡伸手接住，没有说话。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(),
+    body: chapterText(rows),
+    characters: ['司马朗', '杜衡'],
+  });
+  const hit = issues.find((issue) => issue.kind === 'prop_handoff');
+  assert.ok(hit, '未取回就再次递出应报出');
+  assert.strictEqual(hit.name, '司马朗');
+  assert.strictEqual(hit.paragraph, 5);
+
+  const regained = rows.slice();
+  regained[5] = '司马朗说还要再看一眼，伸手把符传取回。';
+  regained[6] = '他看完后，再次把符传递还给杜衡。';
+  const second = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(),
+    body: chapterText(regained),
+    characters: ['司马朗', '杜衡'],
+  });
+  assert.deepStrictEqual(
+    second.issues.filter((issue) => issue.kind === 'prop_handoff'),
+    [],
+    '明确取回后再次递还不应误报'
+  );
+});
+
+test('道具递接：把话递回来、递眼神不是递交实物，不误报', () => {
+  const rows = [
+    '杜衡把符传递给司马朗，司马朗接过细看。',
+    '司马朗看完，把符传递还给杜衡。',
+    '杜衡收好符传，仍旧站在门边。',
+    '司马朗问他是否还有话说。',
+    '杜衡没有立刻回答。',
+    '他却把话递回来：“少主人当真不肯写这封荐书？”',
+    '司马朗摇了摇头。',
+    '门外的风还在吹。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(),
+    body: chapterText(rows),
+    characters: ['司马朗', '杜衡'],
+  });
+  assert.deepStrictEqual(
+    issues.filter((issue) => issue.kind === 'prop_handoff'),
+    []
+  );
+});
+
+test('道具递接：真使者新到的密封木牍可独立交接，但旧符无交接翻看仍报错', () => {
+  const rows = [
+    '杜衡把木牍递给司马朗，司马朗接过细看。',
+    '司马朗把木牍递还，杜衡伸两指接了，收回袖中。',
+    '司马防回堡后，司马朗向他禀报验符的经过。',
+    '司马防翻看夜哨簿，指出印色和印式的问题。',
+    '堡门外又起马蹄声，老苍头片刻后托着一枚封泥完好的木牍进来。',
+    '杜衡接过木牍，转呈司马防，司马防掰开封泥，展开木牍。',
+    '使者在门外等候回话。',
+    '司马防看完，抬头看向司马朗。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(),
+    body: chapterText(rows),
+    characters: ['司马朗', '杜衡', '司马防', '老苍头'],
+  });
+  assert.deepStrictEqual(
+    issues.filter((issue) => issue.kind === 'prop_handoff'),
+    []
+  );
+
+  const withOldReturn = [...rows];
+  withOldReturn.splice(2, 0, '杜衡也不催，司马朗却把符翻过来，指腹蹭过印背。');
+  const detected = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(),
+    body: chapterText(withOldReturn),
+    characters: ['司马朗', '杜衡', '司马防', '老苍头'],
+  });
+  assert.ok(
+    detected.issues.some((issue) => issue.kind === 'prop_handoff' && issue.name === '司马朗'),
+    '旧符已经退还后，司马朗不能无交接再翻一次'
+  );
+});
+
+test('道具材质：父亲问印色时，答语里的「纸面也平」也要与木牍核对', () => {
+  const rows = [
+    '杜衡递来一枚木牍符传，司马朗就着灯细看，印色鲜亮。',
+    '司马朗把木牍还给杜衡，杜衡收回袖中。',
+    '司马防天亮后回堡，接过夜哨簿翻看。',
+    '他指着记录问：“符传你亲手接的？印色如何？”司马朗答：“新。边角不见磨损，纸面也平。”',
+    '司马防把简片往桌上一扣，指出这符传不合私行规矩。',
+    '司空府使者随后到堡，带来一句要紧的话。',
+    '司马防回头看向司马朗，没有立刻答复。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(),
+    body: chapterText(rows),
+    characters: ['司马朗', '杜衡', '司马防'],
+  });
+  const hit = issues.find((issue) => issue.kind === 'prop_material');
+  assert.ok(hit);
+  assert.strictEqual(hit.paragraph, 3);
+  assert.match(hit.evidence, /纸面/);
+});
+
+test('道具状态：木牍夹板内夹帛、没有递还及新竹筒文书均不误报', () => {
+  const rows = [
+    '杜衡从袖中取出一件东西，是一枚木牍，两片木板合着，中间夹着帛。',
+    '他把帛抽出来一半，递到灯下，司马朗接过那半幅帛。',
+    '司马朗把帛放回木牍里，没递还，捏在手里问话。',
+    '他把木牍合上，仍旧捏着，没有立刻递回去。',
+    '杜衡伸手来取，手指搭上木牍一端，司马朗松手，杜衡收回袖中。',
+    '真使者随后骑马到来，从鞍边取下封了漆的竹筒。',
+    '司马防拆开竹筒，抽出里面的木牍，就着灯看完。',
+    '他把木牍递回给老苍头，回头看向司马朗。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(),
+    body: chapterText(rows),
+    characters: ['司马朗', '杜衡', '司马防', '老苍头'],
+  });
+  assert.deepStrictEqual(
+    issues.filter((issue) => ['prop_material', 'prop_handoff'].includes(issue.kind)),
+    []
+  );
+});
+
+test('材质与时间：同段明确纸质不与纸面冲突，下午研的墨不是时间倒回', () => {
+  const rows = [
+    '司马朗在夜里巡墙，发现一队流民接近堡门。',
+    '杜衡进入门洞，从袖中取出一卷物事递过来。',
+    '司马朗接在手里，是一方符传，纸质的，比木牍轻，朱砂浮在纸面上。',
+    '他翻过来看纸背，又看了很久才递回去。',
+    '杜衡收好符传，继续讨要荐书。',
+    '族人聚在门内争论，司马朗最终决定只送水粟。',
+    '他走到矮案边，案上摊着夜哨簿，墨是下午研的。',
+    '司马朗提笔记录今夜的人数、马匹和符传形制。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(),
+    body: chapterText(rows),
+    characters: ['司马朗', '杜衡'],
+  });
+  assert.deepStrictEqual(
+    issues.filter((issue) => ['prop_material', 'timeline'].includes(issue.kind)),
+    []
+  );
+});
+
+test('道具材质与持有：翻夜哨簿里的符传记录不等于再看实物', () => {
+  const rows = [
+    '杜衡从怀里取出一块木牍，递给司马朗。',
+    '司马朗看完木牍，把它递还给杜衡。',
+    '杜衡收好木牍，退到门洞一边。',
+    '司马防天亮后回堡，司马朗把夜哨簿递过去。',
+    '司马防一页一页翻，翻到符传那一栏，手指按在纸面上停住。',
+    '他念出簿子上的“印色新”，又问符传究竟看了几遍。',
+    '司马朗站在一旁回答，没有再去袖中取符传。',
+    '真正的使者随后到达，送来一封绢书。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(),
+    body: chapterText(rows),
+    characters: ['司马朗', '杜衡', '司马防'],
+  });
+  assert.deepStrictEqual(
+    issues.filter((issue) => ['prop_material', 'prop_handoff'].includes(issue.kind)),
+    []
+  );
+});
+
+test('道具材质：复述印色与纸角时也不能把绢符传变成纸', () => {
+  const rows = [
+    '杜衡把符传递过来，司马朗接在手里，看见绢角起毛。',
+    '司马朗把符传卷好，递还杜衡。',
+    '司马防回堡后翻看夜哨簿，问：“你说印色浮在绢面上，朱砂没吃进去？”',
+    '司马朗看着夜哨簿说：“是。纸角是旧的，印是新的。”',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(rows), characters: ['司马朗', '司马防', '杜衡'],
+  });
+  assert.ok(issues.some((x) => x.kind === 'prop_material'));
+});
+
+test('道具材质：明确更正“不是纸，是绢”不按材质冲突处理', () => {
+  const rows = [
+    '杜衡把符传递过来，司马朗接在手里。',
+    '司马朗说：“我原以为是纸，细看才知道不是纸，是绢。”',
+    '他把符传递还杜衡。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(rows), characters: ['司马朗', '杜衡'],
+  });
+  assert.deepStrictEqual(issues.filter((x) => x.kind === 'prop_material'), []);
+});
+
+test('道具材质：夜哨簿记录「验其符传，纸质厚」仍须与实物木牍一致', () => {
+  const rows = [
+    '杜衡把一方木牍递过来，司马朗接在手里，就着灯看。',
+    '司马朗看完木牍，把符传递还杜衡。',
+    '杜衡收好符传，退到门边。',
+    '司马朗坐在案后写夜哨簿，簿子上墨还未干。',
+    '他写道：验其符传，纸质厚，印色朱红。',
+    '司马防回堡后接过夜哨簿，一行一行看下去。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(),
+    body: chapterText(rows),
+    characters: ['司马朗', '杜衡', '司马防'],
+  });
+  assert.ok(
+    issues.some((issue) => issue.kind === 'prop_material'),
+    '簿子自身的纸可以另算，但记录中的符传载体不能改变'
+  );
+});
+
+test('道具持有：收入袖中的夜哨簿不能无交接回到案上', () => {
+  const rows = [
+    '司马朗把案上的夜哨簿折好，收回袖中，转身走向门洞内侧。',
+    '族中几位长辈已经站在那里，司马承拄着杖，要他开门。',
+    '司马朗拒绝开正门，只答应送水粟给堡外的人。',
+    '司马朗把案上的夜哨簿摊开，说要把今夜的事逐条记下。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(),
+    body: chapterText(rows),
+    characters: ['司马朗', '司马承'],
+  });
+  assert.ok(
+    issues.some((issue) => issue.kind === 'prop_handoff' && issue.prop === '夜哨簿'),
+    '簿子已收入袖中，再次摊在案上必须写明取回'
+  );
+});
+
+test('道具持有：未归还时，同一段连续验看不误报', () => {
+  const retained = [
+    '杜衡把符传递过来，司马朗接在手里，就着灯展开。',
+    '司马朗看完印色，把折好的符传捏在手里，没有马上还。',
+    '司马朗又把符传展开一角，看那方印的边栏。',
+  ];
+  const retainedReport = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(retained), characters: ['杜衡', '司马朗'],
+  });
+  assert.deepStrictEqual(retainedReport.issues.filter((x) => x.kind === 'prop_handoff'), []);
+});
+
+test('时代与称谓：在世父亲不能称先父，建安语境不写门下省', () => {
+  const rows = [
+    '建安五年，父亲赴郡城议事，司马朗留守堡中，按父亲定下的规矩巡夜。',
+    '杜衡说：“上月廿三，在司空府门下省领的符传。”',
+    '司马朗说：“堡门夜里不启，这是先父定下的规矩。”',
+    '天亮后司马防乘车回堡，接过夜哨簿查看。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(),
+    body: chapterText(rows),
+    characters: ['司马朗', '司马防', '杜衡'],
+  });
+  const wording = issues.filter((issue) => issue.kind === 'setting_wording');
+  assert.strictEqual(wording.length, 2);
+  assert.deepStrictEqual(wording.map((issue) => issue.paragraph).sort((a, b) => a - b), [1, 2]);
+  assert.ok(wording.every((issue) => issue.blocking));
+
+  const instruction = segmentWriter.buildContinuityRevisionInstruction({
+    body: chapterText(rows),
+    issues: wording,
+  });
+  assert.deepStrictEqual(instruction.indexes.sort((a, b) => a - b), [1, 2]);
+  assert.match(instruction.instruction, /先父/);
+  assert.match(instruction.instruction, /门下省/);
+});
+
+test('史实措辞：不把骑缝用印和府职业名写成绝对定制', () => {
+  const rows = [
+    '司马防翻看夜哨簿，问清符传上的印在何处。',
+    '司马防说：“司空府的符传，印该压在骑缝上，一半在官纸，一半在牒尾。”',
+    '他又说：“从事是州郡辟的，司空府里这一层，叫掾，不叫从事。”',
+    '司马朗听完没有说话。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(rows), characters: ['司马朗', '司马防'],
+  });
+  const wording = issues.filter((x) => x.kind === 'setting_wording');
+  assert.strictEqual(wording.length, 2);
+  assert.ok(wording.every((x) => x.blocking));
+});
+
+test('史实措辞：不知道印的大小，不能用“照你说的大一圈”作判断', () => {
+  const rows = [
+    '司马朗在门洞里核对夜哨簿，灯芯爆了一下。',
+    '司马朗说：“印多大，我说不上来，当时只想着别让人看出我在数。”',
+    '司马防说：“若照你说的比常制大出一圈，要么是假传，要么是有人让你认下它。”',
+    '门外的风停了，父子俩都没有再说话。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(rows), characters: ['司马朗', '司马防'],
+  });
+  assert.ok(issues.some((x) => x.kind === 'setting_wording' && /印的大小/.test(x.message)));
+});
+
+test('道具材质：符传回答省略名词时，后文纸面仍与前文帛质冲突', () => {
+  const rows = [
+    '杜衡从怀里取出一卷帛符传，司马朗接过，看见印色很新。',
+    '司马朗看完，把帛卷递还给杜衡。',
+    '杜衡收好符传，退回门洞。',
+    '司马防天亮后回堡，接过司马朗递来的夜哨簿。',
+    '司马防问：“符传什么样？”',
+    '司马朗答：“帛的，二尺不到，朱印。”',
+    '司马防又问：“印在何处？”',
+    '司马朗答：“骑缝，压在年月日上。”他顿了顿，又补一句，“印色很新，纸面摸着还有潮气，角上没有磨痕。”',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(),
+    body: chapterText(rows),
+    characters: ['司马朗', '杜衡', '司马防'],
+  });
+  const material = issues.filter((issue) => issue.kind === 'prop_material');
+  assert.strictEqual(material.length, 1);
+  assert.match(material[0].evidence, /纸面/);
+  assert.strictEqual(material[0].blocking, true);
+});
+
+test('道具材质：新到使者另呈木牍，不与上一位来客的纸符传混为一件', () => {
+  const rows = [
+    '杜衡从怀里取出一封纸符传，司马朗接过，看见纸面很新。',
+    '司马朗把纸符传递还，杜衡收好。',
+    '司马防回堡后翻看夜哨簿，指出符传印色不对。',
+    '天亮以后，众人仍在门洞里说话。',
+    '晌午前，南边来了一骑，一个穿皂色吏服的人到壕边停下。',
+    '那人从怀里取出一枚木牍，双手举过头顶，说这是司空府的口信。',
+    '司马防让人放下吊桥，木牍递进门洞。',
+    '司马朗看见父亲翻开木牍，神情凝重。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(),
+    body: chapterText(rows),
+    characters: ['司马朗', '杜衡', '司马防'],
+  });
+  assert.deepStrictEqual(
+    issues.filter((issue) => issue.kind === 'prop_material'),
+    []
+  );
+});
+
+test('道具递接：他把那卷帛递回后，下一段不能再递一次', () => {
+  const rows = [
+    '杜衡取出帛符传，递给司马朗。',
+    '司马朗接在手里，就着火把看，又问了获嘉路程。',
+    '司马朗没有再追。他把那卷帛在手里掂了掂，递回去。杜衡接了，收进袖中。',
+    '司马朗把帛卷递回去，转身往门里走。',
+    '族中长辈已经站在门槛内侧。',
+    '司马朗向众人说明不能开正门。',
+    '老苍头把当夜情形写进夜哨簿。',
+    '司马防天亮后回堡看簿。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    body: chapterText(rows),
+    characters: ['司马朗', '杜衡', '司马防'],
+  });
+  const hit = issues.find((issue) => issue.kind === 'prop_handoff');
+  assert.ok(hit);
+  assert.strictEqual(hit.against, 2);
+  assert.strictEqual(hit.paragraph, 3);
+});
+
+test('道具递接：明确另领且并非同一件的新符传不沿旧链误报', () => {
+  const rows = [
+    '杜衡取出帛符传，司马朗接过验看。',
+    '司马朗把帛符传递还，杜衡收回袖中。',
+    '司马防回堡翻看夜哨簿，指出印式逾制。',
+    '门外又有使者到场，众人随司马防登上门楼。',
+    '王则进门洞，从怀中取出一卷符传，双手呈上。',
+    '那是他出府时另领的一卷，与昨夜杜衡所持并非同一件。',
+    '司马防接过来，就着门口的光验看印色。',
+    '王则随后转达了司空府的问话。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    body: chapterText(rows),
+    characters: ['司马朗', '杜衡', '司马防', '王则'],
+  });
+  assert.deepStrictEqual(
+    issues.filter((issue) => issue.kind === 'prop_handoff'),
+    []
+  );
+});
+
+test('连续性数量：同一夜哨簿先记马四匹，后念马六匹必须报出', () => {
+  const rows = [
+    '司马朗等人在门楼上观察来敌。',
+    '老苍头把夜哨簿摊在石墩上，落笔写下「马四匹」。',
+    '杜衡在门洞里递交符传，司马朗接过细看。',
+    '族人聚在门外争论是否开门。',
+    '司马朗翻开夜哨簿，就着火把念道：「骑马者四，马六匹。」',
+    '众人听完都没有说话。',
+    '司马防天亮时回到堡中。',
+    '使者随后到堡，送来一封书信。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(),
+    body: chapterText(rows),
+  });
+  const hit = issues.find((issue) => issue.kind === 'count_mismatch');
+  assert.ok(hit);
+  assert.strictEqual(hit.against, 1);
+  assert.strictEqual(hit.paragraph, 4);
+  assert.strictEqual(hit.fromCount, 4);
+  assert.strictEqual(hit.toCount, 6);
+});
+
+test('连续性数量：不确定的观察和后来新增马匹不误报', () => {
+  const rows = [
+    '老苍头眯着眼说：「四匹，许是五匹，有一匹给挡着了。」',
+    '司马朗继续盯着门外的火把。',
+    '老苍头把夜哨簿摊在石墩上，先写下马四匹。',
+    '远处又传来马蹄声，两骑赶到流民队伍后面。',
+    '司马朗后来翻开夜哨簿，把新增两骑和马六匹一并补上。',
+    '族人仍在争论开门的事。',
+    '司马防天亮时回到堡中。',
+    '使者随后到堡，送来一封书信。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(),
+    body: chapterText(rows),
+  });
+  assert.deepStrictEqual(
+    issues.filter((issue) => issue.kind === 'count_mismatch'),
+    []
+  );
+});
+
+test('道具递接：交给老苍头记档后，司马朗不能又从自己袖中取出同一绢传', () => {
+  const rows = [
+    '杜衡从袖中取出一卷帛，递给司马朗。',
+    '司马朗接过帛，展开细看，绢面很新。',
+    '司马朗把帛递给老苍头，说：“记档。”',
+    '老苍头接过帛，就着石墩铺开簿子。',
+    '杜衡站在门洞里，没有再催。',
+    '司马防回堡后问起符传。',
+    '司马朗从袖中取出那片绢，摊在石阶上。',
+    '司马防蹲下身，就着灯看印。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(),
+    body: chapterText(rows),
+    characters: ['司马朗', '杜衡', '司马防', '老苍头'],
+  });
+  const hit = issues.find((issue) => issue.kind === 'prop_handoff');
+  assert.ok(hit, '已交给老苍头的绢传不能无交接回到司马朗袖中');
+  assert.strictEqual(hit.paragraph, 6);
+  assert.strictEqual(hit.name, '司马朗');
+});
+
+test('道具递接：另一位使者呈来的新符传不沿用上一位来客的状态', () => {
+  const rows = [
+    '杜衡把符传递给司马朗，司马朗看后又递还给他。',
+    '杜衡收回符传，站在门洞里。',
+    '天光渐亮时，堡外又响起马蹄声。',
+    '哨卒通报：“门外一人递符传，自称司空府使者。”',
+    '那人双手把符传捧起来。',
+    '司马防伸手接过新符传，翻到背面细看。',
+    '司马防看完，把符传递回去。',
+    '使者站在门外，没有立刻开口。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(),
+    body: chapterText(rows),
+    characters: ['司马朗', '杜衡', '司马防'],
+  });
+  assert.deepStrictEqual(
+    issues.filter((issue) => issue.kind === 'prop_handoff'),
+    [],
+    '另一件符传应有独立交接链'
+  );
+});
+
+test('道具递接：未入人物卡的族人把当前持有的符传收走也要报出', () => {
+  const rows = [
+    '杜衡从袖中取出符传，递了过来。',
+    '司马朗就着灯凑近看竹简。',
+    '司马朗把竹简转了个方向，查看边角。',
+    '杜衡站在门边，没有催促。',
+    '司马朗问他一路上的渡口情形。',
+    '杜衡答了两句，仍旧看着他。',
+    '司马通把符传往袖里收，隔着衣袖按了一下。',
+    '随后杜衡又从袖中取出那卷符传。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(),
+    body: chapterText(rows),
+    // 刻意不放司马通：正文临时起名的配角也要识别明确的「把」字句。
+    characters: ['司马朗', '杜衡'],
+  });
+  const hit = issues.find((issue) => issue.kind === 'prop_handoff');
+  assert.ok(hit);
+  assert.strictEqual(hit.name, '司马通');
+  assert.strictEqual(hit.paragraph, 6);
+});
+
+test('道具递接：原主再次接过、当前持有人继续翻看、簿上记录都不误报', () => {
+  const cases = [
+    {
+      name: '明确再次接过',
+      rows: propRows({
+        later: '司马朗伸手说：“再给我看一眼。”杜衡把符传递过去，司马朗接过帛卷合上。',
+      }),
+    },
+    {
+      name: '当前持有人继续翻看',
+      rows: propRows({
+        later: '杜衡把帛卷展开，又低头看了一遍。',
+      }),
+    },
+    {
+      name: '刚递还又明确拿回',
+      rows: [
+        '司马防把夜哨簿合上，递还给司马朗。',
+        '司马朗接过簿子，退到案边。',
+        '门外响起一阵马蹄声。',
+        '老苍头举起灯，朝堡门方向看。',
+        '司马防没有立刻答话。',
+        '司马防把刚递还儿子的夜哨簿又拿回来，合上。',
+        '司马朗站在一旁，没有出声。',
+        '来人在门外站定。',
+      ],
+    },
+    {
+      name: '翻的是簿上关于符传的记录',
+      rows: [
+        '司马朗把夜哨簿递给司马防。',
+        '司马防接过簿子，一页一页翻看。',
+        '司马朗站在案侧，没有出声。',
+        '司马防翻到记符传的那一行，手指停住。',
+        '院里的风从门缝里灌进来。',
+        '司马朗等着父亲开口。',
+        '司马防把簿子合上，抬眼看他。',
+        '灯芯爆了一下，屋子里暗了暗。',
+      ],
+    },
+    {
+      name: '同一人连续合上、翻回簿子',
+      rows: [
+        '司马朗在案前合上夜哨簿。',
+        '司马防走进门洞，径直来到案前。',
+        '司马防把夜哨簿拿起来翻，一页一页翻得很慢。',
+        '司马朗站在一旁，把夜里的事说了一遍。',
+        '司马防把簿子放平，手指点在那一行字上。',
+        '他把簿子合上一半，抬眼看儿子。',
+        '司马防把那半页翻回去，重新看水粟那一笔。',
+        '司马朗没有辩解。',
+      ],
+    },
+  ];
+
+  for (const item of cases) {
+    const { issues } = segmentWriter.detectChapterContinuityIssues({
+      plan: chapterPlan(),
+      body: chapterText(item.rows),
+      characters: ['司马朗', '司马防', '杜衡'],
+    });
+    assert.deepStrictEqual(
+      issues.filter((issue) => issue.kind === 'prop_handoff'),
+      [],
+      `${item.name}：不应报道具递接矛盾`
+    );
+  }
+});
+
+test('道具材质：符传先写成木牍、后文又写成纸，必须报出', () => {
+  const rows = [
+    '杜衡打开木匣，取出符传递过来。',
+    '司马朗接过符传，就着灯细看。',
+    '符传是两片木牍合起来的，绳结打得很讲究。',
+    '他用拇指在印色上蹭了一下。',
+    '杜衡看着他，没有说话。',
+    '司马朗问：“这符传是哪一曹办的？”',
+    '杜衡答了，声音仍旧平稳。',
+    '后来司马朗向父亲复述，纸色、篆字、边角揉旧的痕迹都说了。',
+    '司马防听到一半，忽然抬眼。',
+    '门外的风还没有停。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(),
+    body: chapterText(rows),
+    characters: ['司马朗', '司马防', '杜衡'],
+  });
+  const material = issues.find((issue) => issue.kind === 'prop_material');
+  assert.ok(material, '木牍不能无解释变成纸');
+  assert.strictEqual(material.paragraph, 7);
+  assert.strictEqual(material.material, '纸');
+});
+
+test('道具材质：向父亲复述形制时说错载体也要报出', () => {
+  const rows = [
+    '杜衡从袖中取出一卷帛，双手递过来。',
+    '司马朗接过帛卷，就着灯细看，帛面很新。',
+    '司马朗把帛卷递还，杜衡收回袖中。',
+    '后来司马防问起符传的形制。',
+    '司马朗答道：“木牍，长一尺，青绦系腰，正面朱印。”',
+    '司马防听完，手指在桌面上敲了一下。',
+    '门外的天光一点点亮起来。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(),
+    body: chapterText(rows),
+    characters: ['司马朗', '司马防', '杜衡'],
+  });
+  const hit = issues.find((issue) => issue.kind === 'prop_material');
+  assert.ok(hit, '对白里把帛说成木牍也应阻断');
+  assert.strictEqual(hit.paragraph, 4);
+});
+
+test('道具材质：疑问、更正与另一件道具的对白不误报', () => {
+  const rows = [
+    '司马朗接过符传，看见它是两片木牍合起来的。',
+    '他问：“难道是纸的？”杜衡摇头，没有回答。',
+    '司马朗又说：“原来是木牍，不是纸。”',
+    '司马防问：“若是帛的，又该如何？”',
+    '杜衡仍旧站在门边。',
+    '后来使者呈上另一枚纸符传，司马防接了过来。',
+    '天光从门缝里照进来。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(),
+    body: chapterText(rows),
+    characters: ['司马朗', '司马防', '杜衡'],
+  });
+  assert.deepStrictEqual(
+    issues.filter((issue) => issue.kind === 'prop_material'),
+    []
+  );
+});
+
+test('道具材质：夜哨簿的纸、明确另一件或无法确认的材质不误报', () => {
+  const cases = [
+    [
+      '司马朗接过符传，看见符传是两片木牍合起来的。',
+      '他把符传递还给杜衡。',
+      '司马朗走到案前，翻开夜哨簿。',
+      '案上摊着夜哨簿，灯挪过来，纸面泛黄。',
+      '他把符传的尺寸与印色写下去。',
+      '杜衡在一旁看着，没有催促。',
+      '门外的风从门缝里灌进来。',
+      '司马朗写完最后一笔，合上簿子。',
+    ],
+    [
+      '司马朗接过符传，看见符传是两片木牍合起来的。',
+      '他把符传递还给杜衡。',
+      '后来使者又呈上另一枚符传，是纸的。',
+      '司马防接过那枚纸符传，低头细看。',
+      '这一次没有人说话。',
+      '灯焰晃了一下。',
+      '司马朗站在父亲身后。',
+      '天色已经大亮。',
+    ],
+  ];
+
+  for (const rows of cases) {
+    const { issues } = segmentWriter.detectChapterContinuityIssues({
+      plan: chapterPlan(),
+      body: chapterText(rows),
+      characters: ['司马朗', '司马防', '杜衡'],
+    });
+    assert.deepStrictEqual(
+      issues.filter((issue) => issue.kind === 'prop_material'),
+      [],
+      '簿子纸张或另一件符传不应算成同一件道具变色'
+    );
+  }
+});
+
 test('P4 全章问题进入重写指令：点明段号并给出全章改写要求', async () => {
   const { plan, groups } = rewriteFixture();
   const runner = parsedRunner([
@@ -2568,89 +2560,110 @@ test('P4 全章问题进入重写指令：点明段号并给出全章改写要�
   assert.ok(out.calls[0].reasons.includes('continuity'));
 });
 
+test('P4 交付前修复：删除后出现的整段重演，保留第一次出现的段落', () => {
+  const first =
+    '陈默把技校证明折好塞进内袋，抬头看见老周正把门帘掀开一条缝，炉膛里的火已经压成一层暗红，屋里只剩下收音机的电流声。雨还没有停。';
+  const second =
+    '陈默把技校证明折好塞进内袋，抬头看见老周正把门帘掀开一条缝，炉膛里的火已经压成一层暗红色，屋里只剩下收音机的电流声。雨还没有停。';
+  const rows = [
+    first,
+    '老周没有回头，只把炉钩子立在墙边。',
+    '陈默在门槛外站了一会儿，雨气顺着门缝钻进来。',
+    '巷子里的灯一盏一盏亮起来。',
+    '老周终于开口，说的却是别的。',
+    second,
+    '陈默没有接话，只把手放在火边烤了烤。',
+    '屋外的雨声慢慢小了。',
+    '老周把门帘重新放下。',
+    '陈默起身要走，又停住。',
+    '两个人隔着炉子站了一会儿。',
+    '最后是陈默先转身，门在身后轻轻合上。',
+  ];
+
+  const out = segmentWriter.removeRepeatedParagraphs({
+    plan: chapterPlan(),
+    body: chapterText(rows),
+  });
+
+  assert.strictEqual(out.removed.length, 1);
+  assert.strictEqual(out.removed[0].paragraph, 5);
+  assert.strictEqual(out.removed[0].text, second);
+  assert.ok(out.text.startsWith(first));
+  assert.ok(out.text.includes('最后是陈默先转身'));
+  assert.deepStrictEqual(out.report.blocking, []);
+});
+
+test('P4 删段同步分组：相同段落出现两次时只删后一份', () => {
+  const repeated = '同一段文字在章内出现了两次，后一份才是需要移除的重演。';
+  const groups = [
+    { index: 0, beatIds: ['B1'], content: `开头第一段。\n\n${repeated}` },
+    { index: 1, beatIds: ['B2'], content: `${repeated}\n\n章末钩子。` },
+  ];
+
+  const out = segmentWriter.removeParagraphsFromGroups(groups, [
+    { text: repeated, beatId: 'B2' },
+  ]);
+  assert.match(out[0].content, /同一段文字/);
+  assert.doesNotMatch(out[1].content, /同一段文字/);
+  assert.match(out[1].content, /章末钩子/);
+});
+
+test('P4 交付前修复：重复段位于末段或属于作者原文时不直接删除', () => {
+  const first =
+    '陈默把技校证明折好塞进内袋，抬头看见老周正把门帘掀开一条缝，炉膛里的火已经压成一层暗红，屋里只剩下收音机的电流声。雨还没有停。';
+  const last =
+    '陈默把技校证明折好塞进内袋，抬头看见老周正把门帘掀开一条缝，炉膛里的火已经压成一层暗红色，屋里只剩下收音机的电流声。雨还没有停。';
+  const middle = Array.from({ length: 9 }, (_, index) => `这是互不相同的过渡段落${index}，他沿着廊下慢慢往前走，听见远处传来的雨声。`);
+  const rows = [first, ...middle, last];
+
+  const keepLast = segmentWriter.removeRepeatedParagraphs({
+    plan: chapterPlan(),
+    body: chapterText(rows),
+  });
+  assert.strictEqual(keepLast.removed.length, 0, '末段可能是章末钩子，不能删');
+  assert.strictEqual(keepLast.deferred.length, 1);
+
+  const protectedMiddle = [first, ...middle];
+  protectedMiddle.splice(5, 0, last);
+  const keepUserText = segmentWriter.removeRepeatedParagraphs({
+    plan: chapterPlan(),
+    body: chapterText(protectedMiddle),
+    protectedText: last,
+  });
+  assert.strictEqual(keepUserText.removed.length, 0, '作者已有正文不能被静默删除');
+  assert.strictEqual(keepUserText.deferred.length, 1);
+});
+
+test('P4 交付前修复指令：同时给出冲突两侧原文、段号与可改段号', () => {
+  const rows = Array.from({ length: 8 }, (_, index) => `第${index}段正文，写他在屋里等待门外的消息。`);
+  const issue = { kind: 'repeat_quote', against: 1, paragraph: 5, blocking: true };
+  const out = segmentWriter.buildContinuityRevisionInstruction({
+    body: chapterText(rows),
+    issues: [issue],
+  });
+
+  assert.deepStrictEqual(out.indexes, [1, 5]);
+  assert.match(out.instruction, /前文第 1 段/);
+  assert.match(out.instruction, /后文第 5 段/);
+  assert.match(out.instruction, new RegExp(rows[1]));
+  assert.match(out.instruction, new RegExp(rows[5]));
+  assert.match(out.instruction, /只能来自这些段号：1、5/);
+});
+
+test('P4 修改后复检：只报新增阻断，原有问题不重复算作新增', () => {
+  const before = [{ kind: 'repeat_quote', against: 1, paragraph: 5 }];
+  const after = [
+    { kind: 'repeat_quote', against: 1, paragraph: 5 },
+    { kind: 'timeline', against: 7, paragraph: 9 },
+  ];
+
+  const introduced = segmentWriter.diffContinuityIssues(before, after);
+  assert.deepStrictEqual(introduced, [after[1]]);
+});
+
 // ---------------------------------------------------------------------------
 // 具名地点与形态类重写优先级
 // ---------------------------------------------------------------------------
-
-test('具名地点写进起稿与重写指令：地点/官署首次出现用全称', () => {
-  const plan = makePlan(4);
-  const groups = segmentWriter.planSegments(plan);
-  const instruction = segmentWriter.buildSegmentInstruction({
-    plan,
-    group: groups[0],
-    groups,
-    tail: '',
-  });
-  assert.match(instruction, /地点与官署首次出现用具体名称/);
-  assert.match(instruction, /本章具名地点与官署/);
-  assert.match(instruction, /本章具名人物/);
-  assert.match(instruction, /不要用「那座官署」/);
-});
-
-test('W1 重写配额不够时形态组优先保留，不被缺拍组全部占走', async () => {
-  // 8 拍分 3 组：B1–B3 / B4–B6 / B7–B8。缺拍在组 0、组 1，比喻违规在组 2；
-  // 重写只剩 2 次，按组序会先吃掉组 0、组 1，组 2 的比喻永远轮不到。
-  const plan = makePlan(8);
-  const groups = segmentWriter.planSegments(plan);
-  groups.forEach((group) => {
-    group.content = body(`原${group.index}`, 8);
-  });
-  const runner = parsedRunner([
-    beatReply('B1', Array.from({ length: 3 }, () => '改'.repeat(180))),
-    beatReply('B7', Array.from({ length: 3 }, () => '改'.repeat(180))),
-  ]);
-
-  const out = await segmentWriter.rewriteMissingGroups({
-    plan,
-    groups,
-    coverage: { covered: [], missing: ['B1', 'B4'], weak: [] },
-    shapeViolations: [
-      { beatId: 'B7', kind: 'imagery_density', perKilo: 2.37, limit: 2.1, sample: '像雾一样' },
-    ],
-    priorityIds: ['B7'],
-    runSegment: runner,
-    callCount: segmentWriter.SEGMENT_CALL_BUDGET.draft,
-    maxCalls: segmentWriter.SEGMENT_CALL_BUDGET.draft + segmentWriter.SEGMENT_CALL_BUDGET.rewrite,
-  });
-
-  assert.deepStrictEqual(
-    runner.seen.map((meta) => meta.group.index),
-    [0, 2],
-    '缺拍组与形态组各保留一次，形态组不再被挤掉'
-  );
-  assert.deepStrictEqual(out.rewriteAllocation.priorityGroups, [2]);
-  assert.deepStrictEqual(out.rewriteAllocation.keptGroups, [0, 2]);
-  assert.deepStrictEqual(out.rewriteAllocation.droppedGroups, [1], '被挤掉的组必须记账');
-  assert.deepStrictEqual(out.skippedGroups, [1]);
-  assert.strictEqual(out.budgetExhaustedBy, 'rewrite');
-  assert.match(runner.seen[1].instruction, /B7/);
-  assert.match(runner.seen[1].instruction, /比喻/);
-});
-
-test('W1 没有形态优先项时仍按组序先到先得（旧行为不变）', async () => {
-  const plan = makePlan(8);
-  const groups = segmentWriter.planSegments(plan);
-  groups.forEach((group) => {
-    group.content = body(`原${group.index}`, 8);
-  });
-  const runner = parsedRunner([
-    beatReply('B1', Array.from({ length: 3 }, () => '改'.repeat(180))),
-    beatReply('B4', Array.from({ length: 3 }, () => '改'.repeat(180))),
-  ]);
-
-  const out = await segmentWriter.rewriteMissingGroups({
-    plan,
-    groups,
-    coverage: { covered: [], missing: ['B1', 'B4', 'B7'], weak: [] },
-    runSegment: runner,
-    callCount: segmentWriter.SEGMENT_CALL_BUDGET.draft,
-    maxCalls: segmentWriter.SEGMENT_CALL_BUDGET.draft + segmentWriter.SEGMENT_CALL_BUDGET.rewrite,
-  });
-
-  assert.deepStrictEqual(runner.seen.map((meta) => meta.group.index), [0, 1]);
-  assert.strictEqual(out.rewriteAllocation, null, '没有形态优先项时不做额外分配');
-  assert.deepStrictEqual(out.skippedGroups, [2]);
-});
 
 // ---------------------------------------------------------------------------
 // 对白下限：比例必须落成可执行的汉字数
@@ -2677,52 +2690,6 @@ test('对白下限折算成汉字缺口，写手拿到的是字数不是形容�
   assert.ok(row.deficitChars > 100);
 });
 
-test('起稿、续写、整组重写指令都带本组对白配额', () => {
-  const plan = makePlan(4);
-  const groups = segmentWriter.planSegments(plan);
-  const segment = segmentWriter.buildSegmentInstruction({
-    plan,
-    group: groups[0],
-    groups,
-    tail: '',
-  });
-  const continuation = segmentWriter.buildContinuationInstruction({
-    plan,
-    group: groups[0],
-    groups,
-    tail: '甲。',
-    remainingChars: 500,
-  });
-  for (const instruction of [segment, continuation]) {
-    assert.match(instruction, /本组对白配额/);
-    assert.match(instruction, /至少要有 \d+ 个汉字写在直接引语里/);
-  }
-});
-
-test('重写指令把对白缺口写成汉字数，并给出本拍最低引语字数', () => {
-  const plan = makePlan(4);
-  plan.beats[0].targetChars = 1200;
-  const groups = segmentWriter.planSegments(plan);
-  const row = {
-    beatId: plan.beats[0].id,
-    kind: 'dialogue_low',
-    ratio: 7.85,
-    limit: segmentWriter.DIALOGUE_RATIO_MIN,
-    totalChars: 5500,
-    dialogueChars: 432,
-    deficitChars: 380,
-  };
-  const instruction = segmentWriter.buildBeatRewriteInstruction({
-    plan,
-    group: groups[0],
-    groups,
-    problemIds: [],
-    shapeViolations: [row],
-  });
-  assert.match(instruction, /还差约 380 个汉字/);
-  assert.match(instruction, /本拍至少写 216 个汉字在直接引语里/, '1200 × 18% ≈ 216');
-});
-
 // ---------------------------------------------------------------------------
 // 全章密度类违规：展开到所有含标记的拍
 // ---------------------------------------------------------------------------
@@ -2746,58 +2713,6 @@ test('全章比喻超限时，所有含比喻的拍都进违规清单', () => {
   );
 });
 
-test('W1 配额不足时：覆盖类保 1 组，形态类先挑标记最密的组', async () => {
-  const plan = makePlan(8);
-  const groups = segmentWriter.planSegments(plan);
-  groups.forEach((group) => {
-    group.content = body(`原${group.index}`, 8);
-  });
-  const reply = {
-    action: 'rewrite',
-    beats: [
-      { id: 'B4', paragraphs: Array.from({ length: 3 }, () => '改'.repeat(180)) },
-      { id: 'B5', paragraphs: Array.from({ length: 3 }, () => '改'.repeat(180)) },
-    ],
-  };
-  const runner = parsedRunner([
-    beatReply('B2', Array.from({ length: 3 }, () => '改'.repeat(180))),
-    reply,
-  ]);
-
-  const out = await segmentWriter.rewriteMissingGroups({
-    plan,
-    groups,
-    coverage: { covered: [], missing: ['B2'], weak: [] },
-    shapeViolations: [
-      {
-        kind: 'imagery_density',
-        beatId: 'B4',
-        beatIds: ['B4', 'B5', 'B7'],
-        perKilo: 3.44,
-        limit: 2.1,
-        sample: '瓦上的雪像一层盐',
-      },
-    ],
-    priorityIds: ['B4', 'B5', 'B7'],
-    runSegment: runner,
-    callCount: 4,
-    maxCalls: 6,
-  });
-
-  assert.deepStrictEqual(
-    out.rewriteAllocation.keptGroups,
-    [0, 1],
-    '覆盖组（B2）保 1 组，形态类选标记更密的组 1（B4+B5）'
-  );
-  assert.deepStrictEqual(out.rewriteAllocation.priorityGroups, [1]);
-  assert.deepStrictEqual(out.rewriteAllocation.droppedGroups, [2], '标记较少的组 2 让位');
-  assert.deepStrictEqual(out.skippedGroups, [2]);
-  assert.deepStrictEqual(runner.seen.map((meta) => meta.group.index), [0, 1]);
-  assert.match(runner.seen[1].instruction, /B4/);
-  assert.match(runner.seen[1].instruction, /B5/);
-  assert.match(runner.seen[1].instruction, /比喻/);
-});
-
 // ---------------------------------------------------------------------------
 // 形态验收必须拿到阈值
 // ---------------------------------------------------------------------------
@@ -2809,28 +2724,6 @@ test('形态验收带着阈值：对白下限与比喻上限不是 0', () => {
   );
   assert.strictEqual(delivery.quality.limits.dialogueRatioMin, segmentWriter.DIALOGUE_RATIO_MIN);
   assert.strictEqual(delivery.quality.limits.imageryPerKilo, segmentWriter.IMAGERY_LIMIT);
-});
-
-test('对白补得更低必须被判成问题；补高了但没到下限不拦', () => {
-  const limits = { dialogueRatioMin: segmentWriter.DIALOGUE_RATIO_MIN };
-  const low = (ratio) => ({
-    blocking: [{ kind: 'dialogue_low', ratio }],
-    quality: { limits },
-  });
-  const worse = segmentWriter.shapeAcceptProblems(low(10), low(5), ['B1']);
-  assert.match(worse.join('；'), /对白占比 5%（下限 14\.4%）/);
-  const better = segmentWriter.shapeAcceptProblems(low(7), low(10), ['B1']);
-  assert.deepStrictEqual(better, [], '补高了就该保留，不能因为没有一次到位而回滚');
-});
-
-test('比喻超限按实测上限 2.1 判定，不再写「上限 0」', () => {
-  const limits = { imageryPerKilo: segmentWriter.IMAGERY_LIMIT };
-  const shape = (perKilo) => ({
-    blocking: [{ kind: 'imagery_density', perKilo }],
-    quality: { limits },
-  });
-  const problems = segmentWriter.shapeAcceptProblems(shape(2.0), shape(2.5), ['B1']);
-  assert.match(problems.join('；'), /比喻密度 2\.5 处\/千字（上限 2\.1 处\/千字）/);
 });
 
 // ---------------------------------------------------------------------------
@@ -2912,4 +2805,1012 @@ test('第 1 组因形态重写时仍带开头契约，后续组不带', () => {
     problemIds: [groups[1].beatIds[0]],
   });
   assert.doesNotMatch(second, /开头契约/);
+});
+
+test('人物经历、兄弟排行与簿册符传持有：阻断无据制度措辞和无交接回跳', () => {
+  const rows = [
+    '司马朗把夜哨簿双手递给司马防。',
+    '司马防翻了两页，把簿子递还给他，司马朗伸手接过。',
+    '司马朗说：“符传的形制，我当年在京兆见过几回。”',
+    '司马防说：“我当年在京兆也见过几回，可以帮你核对。”',
+    '司马防又说：“西曹不掌这个，边栏是有尺寸的，职名与差遣也须相称。”',
+    '司马防还说：“那符传的行款逾了制，文书上的自称不是寻常差使该有的写法。”',
+    '过了片刻，司马防把夜哨簿摊在膝头，又从头翻看。',
+    '司马懿说：“二哥，那几匹马的鞍子比人新。”',
+    '司马防又说：“符传由驿传验过，自有当地亭部引接，哪有揣着符传挨门讨荐书的。”',
+    '杜衡把符传收回袖中，转身退到门外。',
+    '真使者的文书与杜衡那份摆在一处，印色一旧一新。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(rows), characters: ['司马朗', '司马懿', '司马防', '杜衡'],
+  });
+  assert.ok(issues.some((x) => x.kind === 'setting_wording' && x.paragraph === 2 && /京兆/.test(x.message)));
+  assert.ok(issues.some((x) => x.kind === 'setting_wording' && x.paragraph === 7 && /二哥/.test(x.message)));
+  assert.ok(issues.some((x) => x.kind === 'setting_wording' && x.paragraph === 8 && /驿传/.test(x.message)));
+  assert.ok(!issues.some((x) => x.kind === 'setting_wording' && x.paragraph === 3 && /京兆/.test(x.message)));
+  assert.ok(issues.some((x) => x.kind === 'setting_wording' && x.paragraph === 4));
+  assert.ok(issues.some((x) => x.kind === 'setting_wording' && x.paragraph === 5 && /行款/.test(x.message)));
+  assert.ok(issues.some((x) => x.kind === 'prop_handoff' && x.paragraph === 6));
+  assert.ok(issues.some((x) => x.kind === 'prop_handoff' && x.paragraph === 10 && x.prop === '符传'));
+});
+
+test('符传递回后对方同段接过不算重复递交，中缝骑缝印式不能写成朝廷定制', () => {
+  const rows = [
+    '杜衡从袖中取出符传，递给司马朗。',
+    '司马朗接过符传，就着火把翻看印色和名押。',
+    '杜衡说：“这符传您收着，等司马公回来再看。”',
+    '他把符传递了回去。杜衡伸手接过，慢慢收回袖里。',
+    '司马防后来说：“朝廷符传，司空印压的是中缝，四角有骑缝的半印，不是从尚书台一路发下来的。”',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(rows), characters: ['司马朗', '司马防', '杜衡'],
+  });
+  assert.ok(!issues.some((x) => x.kind === 'prop_handoff' && x.paragraph === 3));
+  assert.ok(issues.some((x) => x.kind === 'setting_wording' && x.paragraph === 4 && /中缝/.test(x.message)));
+});
+
+test('时间与材质：三更后不能把刚发生的事记成戌亥时，木牍符传不能按纸纹比较', () => {
+  const rows = [
+    '老苍头说三更刚过，司马朗继续在墙头守着。',
+    '杜衡从袖中取出一片木牍，说是符传，司马朗接过查看。',
+    '司马朗把木牍还给杜衡，随后回屋翻开哨簿。',
+    '他在簿上写道：戌时三刻，东南有火光移动；亥时，流民至堡门。',
+    '司马防合上哨簿，说：“我见过的旧传，印都是压在字上的，印色会洇进纸纹里。”',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(rows), characters: ['司马朗', '司马防', '杜衡'],
+  });
+  assert.ok(issues.some((x) => x.kind === 'timeline' && x.paragraph === 3));
+  assert.ok(issues.some((x) => x.kind === 'prop_material' && x.paragraph === 4));
+  assert.ok(issues.some((x) => x.kind === 'setting_wording' && x.paragraph === 4 && /压在字上/.test(x.message)));
+});
+
+test('材质与新道具：纸卷不能下一段变木牍，里正旧传和使者新帛传不沿旧链误报', () => {
+  const rows = [
+    '杜衡从怀中取出一卷文书，里头是纸卷，递到司马朗面前。',
+    '司马朗却把两片木牍翻开，就着火把看上面的字和印。',
+    '后来司马朗说，去年征夫时里正拿过一份旧传，纸边卷毛，印色发暗。',
+    '真使者进门，从怀中取出一卷帛传，双手递给司马防。',
+    '司马防伸手接过，把那卷帛传翻到钤印处，就灯照了照。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(rows), characters: ['司马朗', '司马防', '杜衡'],
+  });
+  assert.ok(issues.some((x) => x.kind === 'prop_material' && x.paragraph === 1));
+  assert.ok(!issues.some((x) => x.kind === 'prop_material' && x.paragraph === 2));
+  assert.ok(!issues.some((x) => x.kind === 'prop_handoff' && x.paragraph === 4));
+});
+
+test('空间连续：杜衡已进前门洞后不能无退出交代又站回门槛外', () => {
+  const rows = [
+    '杜衡侧身进来，站在门洞里，把符传递给司马朗。',
+    '司马朗接过符传，就着火把翻看。',
+    '族人聚到门洞内侧，催司马朗给一句准话。',
+    '杜衡站在门槛外，不进来，也不走。',
+    '司马朗说：“杜从事一个人已经进了前门洞，就还在此处说话。”',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(rows), characters: ['司马朗', '杜衡'],
+  });
+  assert.ok(issues.some((x) => x.kind === 'space_continuity' && x.paragraph === 3));
+});
+
+test('成年司马懿、司空府从事名目与突然出现的符传描样应被阻断', () => {
+  const rows = [
+    '人群后头挤过来一个半大的身影，是司马懿，仰着脸说要看来人。',
+    '杜衡低头进了门洞，在门房坐下，后来又在门外催水。',
+    '司马防说：“司空府里没这个名目，从事是州郡的称法。”',
+    '他把簿子翻开，翻到夹着符传描样的那一页。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(rows), characters: ['司马朗', '司马懿', '司马防', '杜衡'],
+  });
+  assert.ok(issues.some((x) => x.kind === 'setting_wording' && x.paragraph === 0 && /成年/.test(x.message)));
+  assert.ok(issues.some((x) => x.kind === 'setting_wording' && x.paragraph === 2 && /名目/.test(x.message)));
+  assert.ok(issues.some((x) => x.kind === 'prop_handoff' && x.paragraph === 3 && x.prop === '符传描样'));
+});
+
+test('身份与空间：杜衡进洞后不能又在门外站着，后到使者不能再次自称杜衡', () => {
+  const rows = [
+    '杜衡迈步进来，站在门洞里，身后的人被拦在官道边。',
+    '司马朗翻开夜哨簿，让族人有异议就画字。',
+    '杜衡在门外站着，说司马氏闭门不纳，担不起责任。',
+    '随后他抬脚跨过门槛，走进侧屋。',
+    '又一名马上人到了堡外，扬声说：“司空府从事杜衡，奉府檄调河内兵曹。”',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(rows), characters: ['司马朗', '杜衡'],
+  });
+  assert.ok(issues.some((x) => x.kind === 'space_continuity' && x.paragraph === 2));
+  assert.ok(issues.some((x) => x.kind === 'identity_conflict' && x.paragraph === 4));
+});
+
+test('同一批流民人数不能无更正从六七十缩成四十余，族人也不能从内院直接站回门外', () => {
+  const rows = [
+    '杜衡说这六七十口人里有老有小，只求在门洞里避风。',
+    '司马朗没有答应开正门，只继续盘问符传和来路。',
+    '族人从东边廊下过来，为首的族叔站在门槛外朝门外努嘴。',
+    '司马朗与杜衡在门洞内说话，没有留意族叔何时出去。',
+    '后来司马朗在夜哨簿上写：来者约四十余口，骑马者五。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(rows), characters: ['司马朗', '杜衡', '族叔'],
+  });
+  assert.ok(issues.some((x) => x.kind === 'space_continuity' && x.paragraph === 2));
+  assert.ok(issues.some((x) => x.kind === 'fact_continuity' && x.paragraph === 4));
+});
+
+test('同一本夜哨簿不能从纸页无交代变成竹简', () => {
+  const rows = [
+    '司马朗翻开夜哨簿，指腹压着纸面上未干的墨痕。',
+    '老苍头接过簿子，把今夜人数和马匹逐项记下。',
+    '司马防回堡后伸手要簿，司马朗把夜哨簿递过去。',
+    '司马防手指压着竹简，把简举到门口的光下细看。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(rows), characters: ['司马朗', '司马防', '老苍头'],
+  });
+  assert.ok(issues.some((x) => x.kind === 'prop_material' && x.paragraph === 3));
+});
+
+test('符传还给杜衡后司马朗不能无交接收回，抄录简牍交给老苍头后也不能自动回袖', () => {
+  const rows = [
+    '司马朗验过符传，和杜衡继续问答。',
+    '司马朗把符传还回去，杜衡接过符传。',
+    '司马朗把抄录的简牍递给老苍头收好，老苍头应下。',
+    '司马朗问了路线和荐书，族人还在争论。',
+    '司马朗把符传收回袖中，又从袖中取出抄录的简牍。',
+    '天亮后司马防回堡，司马朗从怀里取出简卷递过去。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(rows), characters: ['司马朗', '杜衡', '老苍头'],
+  });
+  assert.ok(issues.some((x) => x.kind === 'prop_handoff' && x.prop === '符传' && x.paragraph === 4));
+  assert.ok(issues.some((x) => x.kind === 'prop_handoff' && x.prop === '抄录简牍'));
+});
+
+test('已经决定不开门并送水粟后，不能换措辞再次决定和重新安排分发', () => {
+  const rows = [
+    '司马朗说开正门不行，水粟这就送出去，先安置墙外流民。',
+    '族人争论片刻，杜衡继续催促荐书。',
+    '司马朗说：“正门今日不开。”又命人按人头算粟，一家一家来。',
+    '老苍头按吩咐把水粟送到墙外，流民依次领取。',
+    '司马朗随后又安排一人两升、孩子减半，让两个嗓门大的在墙头喊。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(rows), characters: ['司马朗', '杜衡', '老苍头'],
+  });
+  assert.ok(issues.some((x) => x.kind === 'repeat_paragraph' && x.paragraph === 2));
+  assert.ok(issues.some((x) => x.kind === 'repeat_paragraph' && x.paragraph === 4));
+  assert.ok(!issues.some((x) => x.kind === 'repeat_paragraph' && x.paragraph === 3));
+});
+
+test('复述来客口供不能把城东的修仁里改成修仁坊，叙述也不能把虚报人数当实数', () => {
+  const rows = [
+    '杜衡答道：“城西修仁里的，里正姓张。”司马朗记得修仁里在城东。',
+    '司马朗没有当场揭穿，只继续问来路和口数。',
+    '墙外蹲坐的有三百来口，孩子在妇人怀里哭。',
+    '司马防回堡后问起盘问结果。',
+    '司马朗说：“他把里名说成了修仁坊。”又说墙根坐下的不到两百。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(rows), characters: ['司马朗', '杜衡', '司马防'],
+  });
+  assert.ok(issues.some((x) => x.kind === 'fact_continuity' && x.paragraph === 4));
+  assert.ok(issues.some((x) => x.kind === 'fact_continuity' && x.paragraph === 2));
+});
+
+test('杜衡进入门洞后不能又隔着门板或闩缝从门外来问答和递物', () => {
+  const rows = [
+    '司马朗让杜衡一个人进前门洞说话，杜衡进了门洞，站在门闩外头三步远。',
+    '两人当面问过符传和荐书，司马朗没有答应。',
+    '杜衡的声音隔着门板和铁钉传进来，像是仍在堡外。',
+    '司马朗隔着闩缝说荐书做不得主，又从闩下缝隙把布袋递给外面的人。',
+    '司马朗让老苍头把今夜的事记入夜哨簿。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(rows), characters: ['司马朗', '杜衡'],
+  });
+  assert.ok(issues.some((x) => x.kind === 'space_continuity' && x.paragraph === 2));
+  assert.ok(issues.some((x) => x.kind === 'space_continuity' && x.paragraph === 3));
+});
+
+test('台词里说「让我在门外等」是安排或假设，不是站位，不能当空间矛盾拦下', () => {
+  const rows = [
+    '杜衡侧身进来，站在门洞里，把符传递给司马朗。',
+    '司马朗接过符传，就着灯翻看，没有当场答应。',
+    '门洞外传来一声马嘶，很短，被人勒住了。司马朗没接荐书的话，只说：“从事要歇脚，堡外墙根底下已经安排下了。”杜衡看着他，笑意还在，眼睛却定了一定：“少主人这话，是让我在门外等司马公回来？”',
+    '司马朗把前门洞的侧门掩上，插好横闩，从门楼底下退出来。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(rows), characters: ['司马朗', '杜衡'],
+  });
+  assert.ok(
+    !issues.some((x) => x.kind === 'space_continuity'),
+    `台词里的假设不该算站位矛盾：${JSON.stringify(issues.filter((x) => x.kind === 'space_continuity'))}`
+  );
+
+  // 叙述层写明他又站回门外，仍然要拦。
+  const moved = rows.slice();
+  moved[2] = '杜衡站在门槛外，不进来，也不走。';
+  const blocked = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(moved), characters: ['司马朗', '杜衡'],
+  });
+  assert.ok(blocked.issues.some((x) => x.kind === 'space_continuity' && x.paragraph === 2));
+});
+
+test('真使者另取的一卷符传与杜衡那一卷明写不同，不能当同一件判递接矛盾', () => {
+  const rows = [
+    '杜衡从袖中取出符传，递给司马朗验看。',
+    '司马朗看过印色，把符传递还给杜衡。',
+    '杜衡接过符传，卷起来塞回袖中。',
+    '天亮后堡门外又来一人，自称司空府掾属。',
+    '司马朗朝下问：“尊驾既是司空府的人，可有符传？”那人从袖中取出一卷，系在绳上吊上去，司马朗接住，展开就着火。',
+    '这一卷是帛的，比昨夜杜衡那一卷窄些，字也密。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(rows), characters: ['司马朗', '杜衡'],
+  });
+  assert.ok(
+    !issues.some((x) => x.kind === 'prop_handoff'),
+    `明写两卷不是同一件，不该判递接矛盾：${JSON.stringify(issues.filter((x) => x.kind === 'prop_handoff'))}`
+  );
+});
+
+test('结尾不能重复派使者追问站队，也不能无依据宣布这回才是真的', () => {
+  const rows = [
+    '第一名西曹掾到场，问司马家打算站在哪一边。',
+    '司马防接过木牍，没有回答，只低头看印。',
+    '父子二人讨论印色和文书字样，仍未作出答复。',
+    '门外又有人叩门，司马防说：“这回是真的，真的一来，假的就走不远了。”',
+    '第二名使者又问：“司马氏打算站在哪一边？”',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(rows), characters: ['司马朗', '司马防'],
+  });
+  assert.ok(issues.some((x) => x.kind === 'identity_conflict' && x.paragraph === 3));
+  assert.ok(issues.some((x) => x.kind === 'repeat_entry' && x.paragraph === 4));
+});
+
+test('前后问答：已说明渡口摆渡，不能在后文改成叫不上名', () => {
+  const rows = [
+    '杜衡说走城南官道，过了渡口，又说渡口还摆渡，只是船少，等了大半日。',
+    '司马朗当时没有追问，只把印色记在心里。',
+    '司马朗后来对族人说：“获嘉城南的路他记不清，渡口也叫不上名。”',
+    '族人听后没有再催着开门。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(rows), characters: ['司马朗', '杜衡'],
+  });
+  assert.ok(issues.some((x) => x.kind === 'timeline' && x.paragraph === 2));
+});
+
+test('簿册记录：另一人无交接落笔要阻断，明确递接后放行', () => {
+  const bad = [
+    '司马朗把夜哨簿摊在左手掌上，右手拇指压住那页纸。',
+    '老苍头应了一声，蹲下身，就着灯光，一笔一笔往簿子上落。',
+    '司马朗接过簿子，递给司马防翻看。',
+    '司马防看完，把簿子递还给司马朗。',
+  ];
+  const badReport = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(bad), characters: ['司马朗', '司马防', '老苍头'],
+  });
+  assert.ok(badReport.issues.some((x) => x.kind === 'prop_handoff' && x.paragraph === 1));
+  const good = [
+    '司马朗把夜哨簿摊在左手掌上，递给老苍头记录。',
+    '老苍头接过簿子，蹲下身，就着灯光，一笔一笔往簿子上落。',
+    '司马朗等他写完，把簿子收回手中。',
+    '司马防回堡后，司马朗把夜哨簿递上去。',
+  ];
+  const goodReport = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(good), characters: ['司马朗', '司马防', '老苍头'],
+  });
+  assert.deepStrictEqual(goodReport.issues.filter((x) => x.kind === 'prop_handoff'), []);
+});
+
+test('人物设定与材质：司马懿年龄、掾属任衔和纸帛回指要阻断', () => {
+  const rows = [
+    '司马朗在门洞里盘问杜衡，司马懿从人后头挤上来。',
+    '他才十五六岁，眼睛一直盯着门外的马匹。',
+    '司马朗接过木牍，就着灯看印色，又把符传还给杜衡。',
+    '司马防说：“印泥吃进纸里会发暗，这一枚却新得很。”',
+    '司马防又说：“假司马是军中职，司空府征辟的掾属，从来不用这个衔。”',
+    '司马防还说：“司空府出来的符传，绳结是单扣，双扣是别处旧例。”',
+    '司马防又道：“司空府的印该落在哪一处、边栏该是什么成色，都有定例。”',
+    '真使者递入一卷帛书，司马防展开，那张纸边在灯下微微地抖。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(rows), characters: ['司马朗', '司马懿', '司马防'],
+  });
+  const kinds = issues.filter((x) => x.blocking).map((x) => `${x.kind}:${x.paragraph}`);
+  assert.ok(kinds.includes('setting_wording:1'), kinds.join(','));
+  assert.ok(kinds.includes('setting_wording:4'), kinds.join(','));
+  assert.ok(kinds.includes('setting_wording:5'), kinds.join(','));
+  assert.ok(kinds.includes('setting_wording:6'), kinds.join(','));
+  assert.ok(kinds.includes('prop_material:3'), kinds.join(','));
+  assert.ok(kinds.includes('prop_material:7'), kinds.join(','));
+});
+
+test('道具持有：父亲往怀里塞回簿子，儿子接过不算重复接手', () => {
+  const rows = [
+    '司马朗从匣中取出夜哨簿，递给司马防翻看。',
+    '司马防看完最后一页，把簿子合上，仍拿在手里。',
+    '司马防把簿子往他怀里一塞，说：“收好。”',
+    '司马朗双手接过簿子，指腹在封皮上压了一道印子。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(rows), characters: ['司马朗', '司马防'],
+  });
+  assert.deepStrictEqual(issues.filter((x) => x.kind === 'prop_handoff'), []);
+});
+
+test('时间与关键道具：今日序数冲突、符传留石台后来客离开要阻断', () => {
+  const rows = [
+    '司马朗巡完北墙，心想父亲外出，今日已是第十一日。',
+    '杜衡把符传递过来，司马朗接过看了看。',
+    '司马朗把符传放在石台上，没有递回去。',
+    '他继续询问获嘉渡口的情形，杜衡一一答了。',
+    '老苍头说：“父亲走时说三日，今日是第二日。”',
+    '杜衡转身走出门洞，上马离开，符传仍留在石台上。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(rows), characters: ['司马朗', '杜衡'],
+  });
+  assert.ok(issues.some((x) => x.kind === 'setting_wording' && /今日第/.test(x.message)));
+  assert.ok(issues.some((x) => x.kind === 'prop_handoff' && x.prop === '符传'));
+});
+
+test('杜衡入场后不能写“走后”，成年司马懿和私辟等级断言要阻断', () => {
+  const rows = [
+    '杜衡侧身进了前门洞，站在灯下递上符传。',
+    '司马朗接过符传，问他从哪条路来。',
+    '杜衡走后，司马懿才凑到司马朗耳边说话。',
+    '杜衡仍站在门洞里，又开口讨要荐书。',
+    '司马懿身量还没长足，靠在门边听他们说话。',
+    '司马防说：“司空府私辟的掾属，用不到这样的传。”',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(rows), characters: ['司马朗', '司马懿', '司马防', '杜衡'],
+  });
+  assert.ok(issues.some((x) => x.kind === 'space_continuity' && x.paragraph === 2));
+  assert.ok(issues.some((x) => x.kind === 'setting_wording' && x.paragraph === 4));
+  assert.ok(issues.some((x) => x.kind === 'setting_wording' && x.paragraph === 5));
+});
+
+test('夜哨簿递还老苍头后，司马防无再次交接不能直接按住', () => {
+  const base = [
+    '司马朗把夜哨簿递给司马防，司马防翻到末页。',
+    '司马防看完，把夜哨簿递回给老苍头。',
+    '老苍头接过簿子，退到灯影里。',
+    '司马防转过身，继续询问杜衡的事。',
+    '司马防的手在夜哨簿上按了一下，又问起符传。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(base), characters: ['司马朗', '司马防', '老苍头'],
+  });
+  assert.ok(issues.some((x) => x.kind === 'prop_handoff' && x.prop === '夜哨簿' && x.paragraph === 4));
+
+  const handedAgain = base.slice();
+  handedAgain[3] = '老苍头又把夜哨簿递上，司马防接过，转身询问杜衡的事。';
+  const again = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(handedAgain), characters: ['司马朗', '司马防', '老苍头'],
+  });
+  assert.ok(!again.issues.some((x) => x.kind === 'prop_handoff' && x.prop === '夜哨簿' && x.paragraph === 4));
+});
+
+test('掾属职事格式不能写成定例，前门洞规则前后不能无说明反转', () => {
+  const rows = [
+    '老苍头说：“验过符传，许其入前门洞，不许越内墙一步。”',
+    '杜衡进入门洞，递上符传，司马朗就着灯翻看。',
+    '司马朗记得父亲说过，掾属名号写进传里，例该与所领职事一并写明。',
+    '后来老苍头又说：“夜半以后，外人进不得门洞，只可在门外递话。”',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(rows), characters: ['司马朗', '杜衡', '老苍头'],
+  });
+  assert.ok(issues.some((x) => x.kind === 'setting_wording' && x.paragraph === 2));
+  assert.ok(issues.some((x) => x.kind === 'fact_continuity' && x.paragraph === 3));
+
+  const changed = rows.slice();
+  changed[3] = '老苍头补充说：“今夜特例，规矩改了，外人只可在门外递话。”';
+  const good = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(changed), characters: ['司马朗', '杜衡', '老苍头'],
+  });
+  assert.ok(!good.issues.some((x) => x.kind === 'fact_continuity' && x.paragraph === 3));
+});
+
+test('逾制不能直接坐实，杜衡入门后不能无退出又在门洞外说话', () => {
+  const rows = [
+    '杜衡侧身进了门洞，站在灯下递上符传。',
+    '司马朗接过纸卷，问他从获嘉走哪条路来。',
+    '杜衡在门洞外说：“郎君若肯开正门，就灯下验。”',
+    '司马防后来翻看夜哨簿，说：“印色新、印位偏，这就是逾制。”',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(rows), characters: ['司马朗', '司马防', '杜衡'],
+  });
+  assert.ok(issues.some((x) => x.kind === 'space_continuity' && x.paragraph === 2));
+  assert.ok(issues.some((x) => x.kind === 'setting_wording' && x.paragraph === 3));
+
+  const careful = rows.slice(0, 3).concat([
+    '司马防说：“这与我见过的旧样不同，疑是逾制；是否真是如此，还得取旧传核对。”',
+  ]);
+  const good = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(careful), characters: ['司马朗', '司马防', '杜衡'],
+  });
+  assert.ok(!good.issues.some((x) => x.kind === 'setting_wording' && x.paragraph === 3));
+});
+
+test('n95 私辟身份与朝廷符传不能互斥，旧传骑缝也不能写成通例', () => {
+  const rows = [
+    '杜衡把帛传递给司马朗，司马朗接过来看了印色和纸背。',
+    '司马防回堡后翻看夜哨簿，问清杜衡的自称和路线。',
+    '司马防说：“他是府里自辟的掾属，又带着朝廷的符传，这两样凑在一处就不对。”',
+    '他接着说：“我在京兆见过的传，印都压在骑缝上，没有这样的。”',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(rows), characters: ['司马朗', '司马防', '杜衡'],
+  });
+  assert.ok(issues.filter((x) => x.kind === 'setting_wording' && x.paragraph === 2).length >= 1);
+  assert.ok(issues.some((x) => x.kind === 'setting_wording' && x.paragraph === 3));
+
+  const careful = rows.slice(0, 2).concat([
+    '司马防说：“我见过的一件旧传，印色沉在帛里；这件印色浮着，与旧样不同。是否逾制，还得取旧传核对。”',
+  ]);
+  const good = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(careful), characters: ['司马朗', '司马防', '杜衡'],
+  });
+  assert.ok(!good.issues.some((x) => x.kind === 'setting_wording' && x.paragraph === 2));
+});
+
+test('n93 私辟与朝廷符传互斥及重复跨门限要阻断，明确出洞后放行', () => {
+  const rows = [
+    '杜衡从那道缝里进来，向司马朗拱手，说想讨一封荐书。',
+    '司马朗接过符传，就着火光翻看，又问他路上走了几日。',
+    '杜衡还站在洞内那道门槛外，司马朗再次请他进门洞。',
+    '杜衡抬脚跨过门限，接过水碗喝了一口。',
+    '司马防说：“私辟用名刺文书，朝廷符传须有司空印玺，这两样东西从来不走一条路。”',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(rows), characters: ['司马朗', '司马防', '杜衡'],
+  });
+  assert.ok(issues.some((x) => x.kind === 'space_continuity' && x.paragraph === 2));
+  assert.ok(issues.some((x) => x.kind === 'space_continuity' && x.paragraph === 3));
+  assert.ok(issues.some((x) => x.kind === 'setting_wording' && x.paragraph === 4));
+
+  const exited = rows.slice(0, 4);
+  exited[2] = '杜衡喝完水，转身出洞，翻身上马，带着随从沿官道离开。';
+  exited[3] = '司马朗看着他们走远，回头吩咐老苍头把夜哨簿取来。';
+  const good = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(exited), characters: ['司马朗', '杜衡', '老苍头'],
+  });
+  assert.ok(!good.issues.some((x) => x.kind === 'space_continuity' && x.paragraph >= 2));
+});
+
+test('杜衡曾进入前门洞，退场后也不能被追述成一夜没进来', () => {
+  const rows = [
+    '杜衡进门洞时拱手行礼，说自己是司空府从事。',
+    '司马朗接过符传，就着灯翻看，又问他几时领的传。',
+    '杜衡退到门洞外的石阶上坐下，说愿意等天亮。',
+    '司马防回堡后问来人在哪，司马朗说：“在壕外，一夜没进来。”',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(rows), characters: ['司马朗', '司马防', '杜衡'],
+  });
+  assert.ok(issues.some((x) => x.kind === 'space_continuity' && x.paragraph === 3));
+
+  const inner = rows.slice();
+  inner[3] = '司马朗说：“在壕外，未进内墙，一直在前门洞外。”';
+  const good = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(inner), characters: ['司马朗', '司马防', '杜衡'],
+  });
+  assert.ok(!good.issues.some((x) => x.kind === 'space_continuity' && x.paragraph === 3));
+});
+
+test('符传交接：老苍头已接过后，杜衡不能无退还又从袖中首次取出', () => {
+  const base = [
+    '杜衡进入门洞，从袖中取出符传。',
+    '老苍头先伸手接了，凑近灯笼翻看，又递进门槛。',
+    '杜衡解着袖口系带，说司空府征辟掾属走的是私辟路子。',
+    '杜衡从袖中抽出一卷纸，两指捏着递向司马朗。',
+    '司马朗展开纸卷，看印色和纸角。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(base), characters: ['司马朗', '杜衡', '老苍头'],
+  });
+  assert.ok(issues.some((x) => x.kind === 'prop_handoff' && x.prop === '符传' && x.paragraph === 3));
+
+  const returned = base.slice();
+  returned[2] = '老苍头把符传递还杜衡，杜衡接过后解着袖口系带。';
+  const good = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(returned), characters: ['司马朗', '杜衡', '老苍头'],
+  });
+  assert.ok(!good.issues.some((x) => x.kind === 'prop_handoff' && x.paragraph === 3));
+});
+
+test('n99 已呈阅簿册再合上不误报，出门后转身取物不判重复入门', () => {
+  const rows = [
+    '杜衡进入前门洞，把符传递给司马朗，司马朗接过细看。',
+    '司马朗命人送水粟，自己在夜哨簿上记下人数，随后把簿子递给老苍头。',
+    '天亮时司马防回堡，司马朗取回夜哨簿，双手呈上，司马防逐页翻看。',
+    '司马防把簿子合上，压在案上，说：“是否逾制，得取旧样来对。”',
+    '堡外又有马蹄声，来人自称司空府传话，奉司空府之命来问司马家一句话。',
+    '司马防跨出门槛，司马朗跟出去半步，随后转身进门，再走出去站在父亲身后。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(rows), characters: ['司马朗', '司马防', '杜衡', '老苍头'],
+  });
+  assert.ok(!issues.some((x) => x.kind === 'repeat_entry'), JSON.stringify(issues.filter((x) => x.blocking)));
+});
+
+test('n99 章末不能回想前文未出现且未写离场的杜衡临别话', () => {
+  const rows = [
+    '杜衡进入前门洞，在灯下递上符传，司马朗接过来看了印色。',
+    '杜衡一直在门洞里坐着，没有离开，也没有再说什么。',
+    '第二名使者到场，要求司马家在随军输粮和赴郡城说明之间答复。',
+    '使者走后，司马朗捧着夜哨簿，忽然想起杜衡临走前回头说的那句话——司马家的门，早晚是要开的。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(rows), characters: ['司马朗', '杜衡'],
+  });
+  assert.ok(issues.some((x) => x.kind === 'unfounded_recall' && x.paragraph === 3));
+
+  const planted = rows.slice();
+  planted[1] = '杜衡转身出了门洞，上马前回头说：“司马家的门，早晚是要开的。”随后沿官道离开。';
+  const good = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(planted), characters: ['司马朗', '杜衡'],
+  });
+  assert.ok(!good.issues.some((x) => x.kind === 'unfounded_recall'));
+});
+
+test('n100 成年年龄、入门后外侧站位、木牍折起和过亭制度均须拦截', () => {
+  const rows = [
+    '杜衡自己侧身挤了进来，站在门洞内掸去袍角的灰。',
+    '司马懿站在阴影里，十六岁的身量已经抽开，肩还窄。',
+    '杜衡一直没动。他站在门洞外侧的台阶下说话。',
+    '司马防把木牍合上，折起来，收进袖中。',
+    '司马防说：“从获嘉来要过亭，身上得带着县里的东西；外郡逃难的人，拿不到这样的传。”',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(rows), characters: ['司马朗', '司马防', '司马懿', '杜衡'],
+  });
+  assert.ok(issues.some((x) => x.kind === 'setting_wording' && x.paragraph === 1 && /二十出头/.test(x.message)));
+  assert.ok(issues.some((x) => x.kind === 'space_continuity' && x.paragraph === 2));
+  assert.ok(issues.some((x) => x.kind === 'prop_material' && x.paragraph === 3));
+  assert.ok(issues.some((x) => x.kind === 'setting_wording' && x.paragraph === 4));
+
+  const good = [
+    '杜衡侧身挤进门洞，站在灯下。',
+    '司马懿二十出头，站在司马朗身侧查看门外的马。',
+    '杜衡随后退到门洞外侧的台阶下，继续与司马朗说话。',
+    '司马防把纸卷合上，折起来，收进袖中。',
+    '司马防说：“这一处与我见过的旧样不同，是否逾制，还得取旧样核对。”',
+  ];
+  const clean = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(good), characters: ['司马朗', '司马防', '司马懿', '杜衡'],
+  });
+  assert.ok(!clean.issues.some((x) => x.blocking), JSON.stringify(clean.issues.filter((x) => x.blocking)));
+});
+
+test('n101 已完成安置、记账和父亲复核不能无新触发重演，杜衡不能回到墙外', () => {
+  const rows = [
+    '杜衡侧身进来，站在门洞内。',
+    '司马朗说：“正门不开，取水粟来，从门洞递出去。”',
+    '老苍头说：“今夜的事我逐条写在木牍上。”',
+    '司马防从马上下来，进门就问：“夜哨簿呢？”随后翻看并说要取旧样核对。',
+    '真使者到场，要求司马家出粟三千石并到郡城说明。',
+    '杜衡在门外道了谢。',
+    '司马朗又一条一条报，老苍头报一句便落一笔，重新记账。',
+    '司马防坐在门楼下，又一页一页翻起夜哨簿。',
+    '司马防说：“这卷纸不是官用麻纸。”',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(rows), characters: ['司马朗', '司马防', '杜衡', '老苍头'],
+  });
+  assert.ok(issues.some((x) => x.kind === 'space_continuity' && x.paragraph === 5));
+  assert.ok(issues.some((x) => x.kind === 'repeat_paragraph' && x.paragraph === 6));
+  assert.ok(issues.some((x) => x.kind === 'repeat_entry' && x.paragraph === 7));
+  assert.ok(issues.some((x) => x.kind === 'setting_wording' && x.paragraph === 8));
+});
+
+test('n102 父亲翻阅夜哨簿木牍不与已收回的绢符传串链，名押定数仍阻断', () => {
+  const rows = [
+    '杜衡走进前门洞，取出绢符传递给司马朗。',
+    '司马朗看完，把符传递还杜衡，杜衡接过去收回袖中。',
+    '司马朗把夜哨簿木牍递给老苍头，让他记下人马和符传形制。',
+    '司马防回堡，伸手要过夜哨簿，逐行查看。',
+    '司马防没接话，把木牍翻过来又看了一遍，才问名押。',
+    '司马防说：“我见过的旧传，名押都跟着职事写，什么人押什么字，有定数。”',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(rows), characters: ['司马朗', '司马防', '杜衡', '老苍头'],
+  });
+  assert.ok(!issues.some((x) => x.kind === 'prop_handoff' && x.prop === '符传' && x.paragraph === 4),
+    JSON.stringify(issues.filter((x) => x.blocking)));
+  assert.ok(issues.some((x) => x.kind === 'setting_wording' && x.paragraph === 5));
+});
+
+test('n103 符传不得在正式递还前提前收回，簿册交出后不能无交接再翻', () => {
+  const rows = [
+    '司马朗接过纸传，仔细查看印色和纸背。',
+    '杜衡接回纸卷，先往袖口里送，随后又抽回来。',
+    '司马朗继续盘问渡口，随后把纸传卷回原样，递还过去，杜衡接传。',
+    '老苍头把木牍捧到灯下，司马防逐行翻看。',
+    '司马防把木牍塞给老苍头，转身问杜衡收传的动作。',
+    '司马防走到门楼下，就着天光把簿子翻回那一行。',
+    '文吏说：“不是征辟的文书，也不是传车，用不着符传。”',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(rows), characters: ['司马朗', '司马防', '杜衡', '老苍头'],
+  });
+  assert.ok(issues.some((x) => x.kind === 'prop_handoff' && x.prop === '符传' && x.paragraph === 1));
+  assert.ok(issues.some((x) => x.kind === 'prop_handoff' && x.prop === '夜哨簿' && x.paragraph === 5));
+  assert.ok(issues.some((x) => x.kind === 'setting_wording' && x.paragraph === 6));
+
+  const repaired = rows.slice();
+  repaired[1] = '司马懿看见杜衡的手伸到一半，又停在袖口。';
+  repaired[5] = '老苍头又把木牍递回司马防手中，司马防就着天光把簿子翻回那一行。';
+  const good = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(repaired), characters: ['司马朗', '司马防', '杜衡', '老苍头'],
+  });
+  assert.ok(!good.issues.some((x) => x.kind === 'prop_handoff' && [1, 5].includes(x.paragraph)));
+});
+
+test('n104 未归还的符传不能再次由杜衡展开，簿册交出后不能无取回再合', () => {
+  const rows = [
+    '杜衡把符传递给司马朗，司马朗接过符传细看。',
+    '司马朗把符传卷起来，没有递回去。',
+    '杜衡在门洞里听完，把手里那卷符传又展了一寸。',
+    '杜衡又把符传从袖中取出，展开递过来。',
+    '司马朗合上夜哨簿木牍，交给老苍头，让他收好。',
+    '司马朗把夜哨簿合上，手指在木牍边缘来回蹭。',
+    '司马防说：“凡过关津，验过就押墨记；一年半载，纸角总要起毛。”',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(rows), characters: ['司马朗', '司马防', '杜衡', '老苍头'],
+  });
+  assert.ok(issues.some((x) => x.kind === 'prop_handoff' && x.prop === '符传' && x.paragraph === 2));
+  assert.ok(issues.some((x) => x.kind === 'prop_handoff' && x.prop === '符传' && x.paragraph === 3));
+  assert.ok(issues.some((x) => x.kind === 'prop_handoff' && x.prop === '夜哨簿' && x.paragraph === 5));
+  assert.ok(issues.some((x) => x.kind === 'setting_wording' && x.paragraph === 6));
+
+  const repaired = rows.slice();
+  repaired[2] = '杜衡站在门洞里，等司马朗继续问话。';
+  repaired[3] = '司马朗把符传递还杜衡，杜衡接过收入袖中。';
+  repaired[5] = '老苍头把夜哨簿递回司马朗手中，司马朗把簿子合上。';
+  const good = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(repaired), characters: ['司马朗', '司马防', '杜衡', '老苍头'],
+  });
+  assert.ok(!good.issues.some((x) => x.kind === 'prop_handoff' && [2, 3, 5].includes(x.paragraph)));
+});
+
+test('n106 私辟与朝廷符传不得互斥，父亲已翻阅的簿册不能又从司马朗手里抽回', () => {
+  const rows = [
+    '司马朗把夜哨簿递过去，司马防就着天光一页一页翻。',
+    '司马防把簿子合上，又打开，指节在簿面上叩了两下。',
+    '司马防把夜哨簿从司马朗手里抽回去，往自己袖中一塞。',
+    '司马防说：“征辟掾属是私辟，用不着朝廷符传；用了符传，就是奉了事的。奉事的人，骑从有数。”',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(rows), characters: ['司马朗', '司马防'],
+  });
+  assert.ok(issues.some((x) => x.kind === 'prop_handoff' && x.paragraph === 2));
+  assert.ok(issues.some((x) => x.kind === 'setting_wording' && x.paragraph === 3));
+});
+
+test('n107 记账回溯不判新使者，西曹职掌和曹名定例及簿册回跳要拦截', () => {
+  const rows = [
+    '杜衡进入前门洞，递上符传，司马朗看过之后交还。',
+    '杜衡离开后，司马朗蘸墨，在夜哨簿上一条一条写：为首者自称司空府从事，符传印色浮新。',
+    '司马防说：“司空府西曹掌的是掾属的除授与考课。”',
+    '司马防又说：“从事后面跟着曹名，署衔都带职事，分得清清楚楚。”',
+    '司马防把夜哨簿递还司马朗，起身走向内墙。',
+    '司空府使者到场，呈上文书，要求三日内遣人赴郡城并输粟。',
+    '司马防手里还捏着那块夜哨簿，没有立刻接文书。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(rows), characters: ['司马朗', '司马防', '杜衡'],
+  });
+  assert.ok(!issues.some((x) => x.kind === 'identity_conflict' && x.paragraph === 1));
+  assert.ok(issues.some((x) => x.kind === 'setting_wording' && x.paragraph === 2));
+  assert.ok(issues.some((x) => x.kind === 'setting_wording' && x.paragraph === 3));
+  assert.ok(issues.some((x) => x.kind === 'prop_handoff' && x.paragraph === 6));
+});
+
+test('n108 纸帛互换、手中未收起又摸出及私辟格式断言要拦截', () => {
+  const rows = [
+    '杜衡从袖中取出符传，纸色发黄，司马朗接过纸卷验看。',
+    '司马朗把符传递还，杜衡接过符传，仍捏在手里。',
+    '杜衡退到栅门外，随后又走回来。',
+    '杜衡从怀里摸出一件东西，是卷成筒的帛，递了过来。',
+    '司马朗接过帛卷，说西曹管的是府中吏员考绩。',
+    '司马防说：“司空府私辟掾属，文书上只写辟召，不写职事。”',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(rows), characters: ['司马朗', '司马防', '杜衡'],
+  });
+  assert.ok(issues.some((x) => x.kind === 'prop_material' && x.paragraph >= 3));
+  assert.ok(issues.some((x) => x.kind === 'prop_handoff' && x.paragraph === 3));
+  assert.ok(issues.some((x) => x.kind === 'setting_wording' && x.paragraph === 4));
+  assert.ok(issues.some((x) => x.kind === 'setting_wording' && x.paragraph === 5));
+});
+
+test('n109 重复收袖和还簿、补造换鞋解释及旧传老化通例要拦截', () => {
+  const rows = [
+    '司马朗把符传递还，杜衡伸手接了，把符传收回袖中。',
+    '司马朗看见封漆侧边有刻痕，又问了一句。',
+    '杜衡把符传收回袖里，没有立刻答话。',
+    '司马防说：“旧传的印吃进纸里，年月久了会洇开一圈，边角先起毛。你说的这个，是临时压上去的。”',
+    '司马防把簿子递还给他，说需要取旧样核对。',
+    '司马朗回忆说：“他说马是路上捡的，靴底干净是换过鞋。”',
+    '司马防把簿子往司马朗怀里一塞，转身看向堡外。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(rows), characters: ['司马朗', '司马防', '杜衡'],
+  });
+  assert.ok(issues.some((x) => x.kind === 'prop_handoff' && x.paragraph === 2));
+  assert.ok(issues.some((x) => x.kind === 'setting_wording' && x.paragraph === 3));
+  assert.ok(issues.some((x) => x.kind === 'unfounded_recall' && x.paragraph === 5));
+  assert.ok(issues.some((x) => x.kind === 'prop_handoff' && x.paragraph === 6));
+
+  const lawful = [
+    '杜衡解释说：“靴底干净是换过鞋。”',
+    '杜衡把符传收回袖中。',
+    '司马朗提出再看封漆，杜衡又从袖中取出符传递过来。',
+    '司马朗看过之后递还，杜衡接过，把符传收回袖里。',
+    '司马朗回忆：“他先前说过靴底干净是换过鞋。”',
+  ];
+  const replay = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(lawful), characters: ['司马朗', '杜衡'],
+  });
+  assert.ok(!replay.issues.some((x) => x.kind === 'prop_handoff' && x.paragraph === 3));
+  assert.ok(!replay.issues.some((x) => x.kind === 'unfounded_recall'));
+});
+
+test('n112 门槛位置、逾制定论及门吏独立呈簿要正确区分', () => {
+  const rows = [
+    '杜衡从门外走来，司马朗盯着他跨过门槛的动作，让他在前门洞说话。',
+    '司马朗把帛卷递还，杜衡接过并收回布囊。',
+    '杜衡站在门洞内，司马朗给他让了半步。',
+    '门洞外，杜衡忽然轻轻叹了口气。',
+    '司马防翻看旧样后说：“若真是司空府的东西，不该是这么个制法。这叫逾制。”',
+    '司马朗从门吏手里取过木牍，双手递上，司马防就着天光翻看夜哨簿。',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(rows), characters: ['司马朗', '司马防', '杜衡'],
+  });
+  assert.ok(issues.some((x) => x.kind === 'space_continuity' && x.paragraph === 3));
+  assert.ok(issues.some((x) => x.kind === 'setting_wording' && x.paragraph === 4));
+  assert.ok(!issues.some((x) => x.kind === 'prop_handoff' && x.paragraph === 5));
+});
+
+test('n113 簿册官称不是重复台词，未归还符传不能由杜衡收起', () => {
+  const rows = [
+    '杜衡说自己是“司空府从事”，随后递上符传。',
+    '司马朗接过符传查验，没有立刻递回去，捏在手里继续盘问。',
+    '司马朗转身时把符传按在门楼栏杆上，继续与族人说话。',
+    '杜衡不再多话，慢慢把手里那卷符传收进袖中，转身离开。',
+    '司马朗在夜哨簿上记录：自称司空府从事，官称“司空府从事”，印色新，存疑待核。',
+    '司马防说：“司空府征辟掾属，是私辟，用不着朝廷的符传。”',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(rows), characters: ['司马朗', '司马防', '杜衡'],
+  });
+  assert.ok(issues.some((x) => x.kind === 'prop_handoff' && x.paragraph === 3));
+  assert.ok(issues.some((x) => x.kind === 'setting_wording' && x.paragraph === 5));
+  assert.ok(!issues.some((x) => x.kind === 'repeat_quote' && x.paragraph === 4));
+});
+
+test('n114 验看不能重演初次递交，名押随职事和传文留底定制要拦截', () => {
+  const rows = [
+    '杜衡递上符传，司马朗接过纸卷，纸卷展开一半，看到朱印和名押。',
+    '司马朗把纸卷整个展开，问杜衡从哪条路来，亭卒是否验传。',
+    '杜衡双手递过来时，司马朗没有马上接，先看他的手，这才伸手接过。',
+    '司马防说：“名押该随着职事写，不该只写从事号。”',
+    '使者说：“出府时都留了底，昨夜那卷不在底册上。”',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(rows), characters: ['司马朗', '司马防', '杜衡'],
+  });
+  assert.ok(issues.some((x) => x.kind === 'prop_handoff' && x.paragraph === 2));
+  assert.ok(issues.some((x) => x.kind === 'setting_wording' && x.paragraph === 3));
+  assert.ok(issues.some((x) => x.kind === 'setting_wording' && x.paragraph === 4));
+});
+
+test('时间与名押：二更后不能把刚到的人记成戌时，印侧名押定制要阻断', () => {
+  const rows = [
+    '哨兵说：“二更过半，没有动静。”司马朗沿墙查哨。',
+    '堡外来了一队流民，杜衡进入门洞递交符传。',
+    '司马朗盘问渡口和路线，又命人送水粟。',
+    '他在夜哨簿上写道：戌时三刻，堡外来二十余人，持帛传。',
+    '司马防回堡看簿，说：“正经的传，印下有司空本人的名押，写在印侧。”',
+  ];
+  const { issues } = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(rows), characters: ['司马朗', '司马防', '杜衡'],
+  });
+  assert.ok(issues.some((x) => x.kind === 'timeline' && x.paragraph === 3));
+  assert.ok(issues.some((x) => x.kind === 'setting_wording' && x.paragraph === 4));
+
+  const earlierRecord = rows.slice();
+  earlierRecord[0] = '哨兵说：“初更刚过，没有动静。”司马朗沿墙查哨。';
+  const good = segmentWriter.detectChapterContinuityIssues({
+    plan: chapterPlan(), body: chapterText(earlierRecord), characters: ['司马朗', '司马防', '杜衡'],
+  });
+  assert.ok(!good.issues.some((x) => x.kind === 'timeline' && x.paragraph === 3));
+});
+
+test('前文装配：道具持有链、最容易被否认的手上动作和时点都要带上', () => {
+  const rows = [
+    '二更时分，司马朗在门楼上看见官道上来了一队人。',
+    '杜衡从袖中取出一卷帛，双手递过来。',
+    '司马朗接过帛卷，展开来看，印色浮在帛面上。',
+    '他用指腹在印上按了一下，朱砂没怎么沾手。',
+    '司马朗问杜衡从哪条路来，亭卒是否验过传。',
+    '杜衡答得顺，说河内郡到温县这一段的亭多半空了。',
+    '司马朗又问领传的时间，杜衡说也就半月前。',
+    '司马朗把帛卷递还过去。',
+    '杜衡伸手来接，手指一合就把帛卷收进袖中。',
+    '司马朗回到门房，老苍头已把夜哨簿摊在案上。',
+    '司马朗蘸墨，把时辰、来人数目和那些话一条一条记下。',
+    '老苍头把灯提到门口，说马蹄声是往堡门来的。',
+  ];
+  const body = rows.join('\n\n');
+  const characters = ['司马朗', '杜衡', '老苍头'];
+  const propNames = ['帛卷', '夜哨簿'];
+  const context = segmentWriter.buildChapterContext({ text: body, characters, propNames });
+
+  assert.ok(context);
+  assert.strictEqual(context.total, rows.length);
+  assert.strictEqual(context.recentFrom, 7);
+
+  const silk = context.props.find((item) => item.prop === '帛卷');
+  assert.ok(silk, '应识别出帛卷的持有链');
+  assert.strictEqual(silk.holder, '杜衡');
+  assert.strictEqual(silk.no, 9);
+  assert.ok(silk.previous && silk.previous.holder === '司马朗');
+
+  const ledger = context.props.find((item) => item.prop === '夜哨簿');
+  assert.ok(ledger && ledger.holder === '老苍头' && ledger.no === 10);
+
+  // 第 4 段「用指腹按印」最容易被后文否认，必须留在梗概里。
+  assert.ok(context.digest.some((item) => item.no === 4 && /指腹/.test(item.text)));
+  assert.deepStrictEqual(context.time, { mark: '二更', no: 1 });
+
+  const block = segmentWriter.contextBlock(context, { includeRaw: true });
+  assert.match(block, /更早内容梗概/);
+  assert.match(block, /最近原文/);
+  assert.match(block, /状态卡/);
+  assert.match(block, /帛卷现在在杜衡手里（第9段「收进」）/);
+  assert.match(block, /已经写过的动作不许在后文否认/);
+});
+
+test('前文装配：没有已写正文时不产出；不给原文时只留梗概与状态卡', () => {
+  assert.strictEqual(segmentWriter.buildChapterContext({ text: '', characters: ['司马朗'] }), null);
+
+  const context = segmentWriter.buildChapterContext({
+    text: '司马朗把帛卷递还过去。\n\n杜衡把帛卷收进袖中。',
+    characters: ['司马朗', '杜衡'],
+    propNames: ['帛卷'],
+  });
+  const block = segmentWriter.contextBlock(context, { includeRaw: false });
+  assert.ok(!/最近原文/.test(block));
+  assert.match(block, /状态卡/);
+  assert.match(block, /帛卷现在在杜衡手里/);
+});
+
+/** 能返回 parsed 的假写手：提问轮次要靠 parsed.action 判定。 */
+function makeAskRunner(replies) {
+  const seen = [];
+  let index = 0;
+  const run = async (meta) => {
+    seen.push(meta);
+    const reply = replies[index] ?? replies[replies.length - 1];
+    index += 1;
+    if (typeof reply === 'string') return { content: reply, finishReason: 'stop' };
+    return { content: reply.content || '', parsed: reply.parsed, finishReason: 'stop' };
+  };
+  run.seen = seen;
+  return run;
+}
+
+const ASK_REPLY = {
+  content: '',
+  parsed: {
+    action: 'ask',
+    questions: [
+      {
+        question: '章末那位使者此行要司马朗做什么？缺了它这一拍写不实。',
+        options: ['征辟入司空府', '随军出征', '到郡城说明情况'],
+      },
+    ],
+  },
+};
+
+test('提问归一化：非 ask 不算提问；问题最多三个、空问题丢掉、选项补 id', () => {
+  assert.strictEqual(segmentWriter.parseWriterAsk(null), null);
+  assert.strictEqual(segmentWriter.parseWriterAsk({ action: 'append', content: '正文' }), null);
+  assert.strictEqual(segmentWriter.parseWriterAsk({ action: 'ask', questions: [] }), null);
+  assert.strictEqual(
+    segmentWriter.parseWriterAsk({ action: 'ask', questions: [{ question: '   ' }] }),
+    null,
+    '没有问题可问就不算提问'
+  );
+
+  const ask = segmentWriter.parseWriterAsk({
+    action: 'ask',
+    questions: [
+      { q: '问题一', options: ['甲', { label: '乙' }, { id: 'X', label: '丙' }, ''] },
+      { question: '' },
+      { question: '问题三' },
+      { question: '问题四' },
+    ],
+  });
+  assert.strictEqual(ask.questions.length, 3, '每章最多三个问题');
+  assert.deepStrictEqual(ask.questions.map((item) => item.id), ['Q1', 'Q2', 'Q3']);
+  assert.strictEqual(ask.questions[0].question, '问题一');
+  assert.deepStrictEqual(
+    ask.questions[0].options.map((option) => option.id),
+    ['A', 'B', 'X'],
+    '选项 id 缺失时按 A/B/C 补齐，空选项丢掉'
+  );
+  assert.deepStrictEqual(ask.questions[1].options, []);
+});
+
+test('写手提问：第一组就问时停下，不写正文、不再往下写', async () => {
+  const plan = makePlan(6, 10);
+  const runner = makeAskRunner([ASK_REPLY, body('乙', 20)]);
+
+  const draft = await segmentWriter.draftInSegments({ plan, runSegment: runner });
+
+  assert.ok(draft.needInfo, '必须把问题交出去');
+  assert.strictEqual(draft.needInfo.questions.length, 1);
+  assert.strictEqual(draft.needInfo.groupIndex, 0);
+  assert.strictEqual(draft.content, '', '提问轮次不交付正文');
+  assert.strictEqual(runner.seen.length, 1, '问完就停，不再写后面的组');
+  assert.strictEqual(draft.degraded, '', '提问不是降级');
+  assert.strictEqual(draft.groups.filter((group) => group.content).length, 0);
+});
+
+test('写手提问：第二组才问时同样作废半章，等作者答完重跑', async () => {
+  const plan = makePlan(6, 10);
+  const runner = makeAskRunner([body('甲', 20), ASK_REPLY, body('丙', 20)]);
+
+  const draft = await segmentWriter.draftInSegments({ plan, runSegment: runner });
+
+  assert.ok(draft.needInfo);
+  assert.strictEqual(draft.needInfo.groupIndex, 1);
+  assert.strictEqual(draft.content, '', '答案可能推翻前文，半章不保留');
+  assert.strictEqual(runner.seen.length, 2, '第三组不该再被调用');
+});
+
+test('写手提问：作者已答过（allowAsk=false）时再问不算提问', async () => {
+  const plan = makePlan(6, 10);
+  const runner = makeAskRunner([ASK_REPLY, body('乙', 20)]);
+
+  const draft = await segmentWriter.draftInSegments({
+    plan,
+    runSegment: runner,
+    allowAsk: false,
+  });
+
+  assert.strictEqual(draft.needInfo, undefined);
+  assert.strictEqual(draft.degraded, 'empty', '没有正文就按空回复处理');
+});
+
+test('写手提问：指令里写清「默认直接写、最多一次、最多三问」，已答过就禁止再问', () => {
+  const plan = makePlan(6, 10);
+  const groups = segmentWriter.planSegments(plan);
+  const open = segmentWriter.buildSegmentInstruction({ plan, group: groups[0], groups });
+  assert.match(open, /信息不足时可以提问（每章最多一次）/);
+  assert.match(open, /默认直接写/);
+  assert.match(open, /1–3 个问题/);
+
+  const closed = segmentWriter.buildSegmentInstruction({
+    plan,
+    group: groups[0],
+    groups,
+    allowAsk: false,
+  });
+  assert.match(closed, /不得提问/);
+  assert.ok(!/信息不足时可以提问/.test(closed));
 });

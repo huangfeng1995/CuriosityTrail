@@ -93,7 +93,7 @@ function validPlanJson() {
         obstacle: '庙祝拦着不让进',
         cost: '押上唯一的信物',
         delta: { variable: '处境', from: '被挡在庙外', to: '进入内殿' },
-        infoGain: '庙里供着的不是城隍像，而是一张旧照片',
+        infoGain: '庙里供着的不是城隍像，而是一张旧照片', actor: '林砚', choice: '把这件事查到底', givesUp: '安稳的余地', newInfo: '庙里供着的不是城隍像，而是一张旧照片', 
         paragraphs: 10,
         endHook: '照片上的人穿着现任知县的官服',
       },
@@ -104,7 +104,7 @@ function validPlanJson() {
         obstacle: '庙祝闪烁其词',
         cost: '被赶出庙门',
         delta: { variable: '关系', from: '互相试探', to: '彻底翻脸' },
-        infoGain: '旧案发生在二十年前，当时知县尚未到任',
+        infoGain: '旧案发生在二十年前，当时知县尚未到任', actor: '林砚', choice: '把这件事查到底', givesUp: '安稳的余地', newInfo: '旧案发生在二十年前，当时知县尚未到任', 
         paragraphs: 10,
         endHook: '庙祝说漏了「那年冬天」四个字',
       },
@@ -115,7 +115,7 @@ function validPlanJson() {
         obstacle: '档案被抽走了关键几页',
         cost: '惊动管档的主簿',
         delta: { variable: '信息', from: '以为只是一桩旧案', to: '发现有人一直在抹掉它' },
-        infoGain: '缺失的几页正好是案发前后三个月',
+        infoGain: '缺失的几页正好是案发前后三个月', actor: '林砚', choice: '把这件事查到底', givesUp: '安稳的余地', newInfo: '缺失的几页正好是案发前后三个月', 
         paragraphs: 10,
         endHook: '主簿当夜就请了病假',
       },
@@ -126,7 +126,7 @@ function validPlanJson() {
         obstacle: '照片已被人提前取走',
         cost: '失去当面指认的机会',
         delta: { variable: '决心', from: '只想查清线索', to: '决定把这桩旧案翻到底' },
-        infoGain: '取走照片的人留下了与知县相同的印泥',
+        infoGain: '取走照片的人留下了与知县相同的印泥', actor: '林砚', choice: '把这件事查到底', givesUp: '安稳的余地', newInfo: '取走照片的人留下了与知县相同的印泥', 
         paragraphs: 10,
         endHook: '县衙后门当晚抬出一口箱子',
       },
@@ -963,7 +963,7 @@ test('起稿前先规划：节拍表以 JSON 进入写手请求，规划不读�
 
   // 规划请求：JSON 模式、独立预算、上下文含大纲但不含整章正文
   assert.deepStrictEqual(planCall.response_format, { type: 'json_object' });
-  assert.strictEqual(planCall.max_tokens, 3600, '规划预算 3600，容得下节拍表与具名清单');
+  assert.ok(planCall.max_tokens >= 5200, '规划预算须容得下 8 拍完整结构，3600 曾截断');
   const planSystem = String(planCall.messages[0].content || '');
   assert.match(planSystem, /MAGIC-大纲/, '规划要用本章大纲');
   assert.ok(!planSystem.includes('MAGIC-正文'), '规划不塞整章正文');
@@ -1009,9 +1009,8 @@ test('起稿前先规划：节拍表以 JSON 进入写手请求，规划不读�
   assert.match(action.content, /县衙后门当晚抬出一口箱子/, '最后一组的章末钩子要接在整章末尾');
   assert.deepStrictEqual(action.beatCheck.missing, []);
   assert.strictEqual(action.segmentInfo.groups, 2, '四拍章按 3 拍一组切成 2 组');
-  assert.strictEqual(action.segmentInfo.continuations, 0, '这一轮不该有续写');
-  // 全章不足 5000 时 A5 会追加扩写调用；这里只要求起稿两组各一次、且没有续写。
-  assert.ok(action.segmentInfo.calls >= 2, '两组起稿至少两次调用');
+  // 每组一次，写完就停：不再有续写与扩写。
+  assert.strictEqual(action.segmentInfo.calls, 2, '两组起稿各一次调用');
   assert.strictEqual(action.segmentInfo.degraded, '');
   assert.strictEqual(action.beatCheck.evidence.length, 4, '每拍都要带证据');
   for (const item of action.beatCheck.evidence) {
@@ -1864,6 +1863,171 @@ test('全章重演：同组内复读对白会被点名重写，改掉后正常�
   );
 });
 
+test('全章重演：中途重写没改净时，交付前最后修复成功就正常保存', async () => {
+  const { workId, chapterId } = await seedChapter({ outline: '主角进庙查旧案。' });
+  const repeated = withRepeatedQuote(segmentBody('第一组'));
+  const stillRepeated = withRepeatedQuote(segmentBody('第一组重写'));
+
+  fakeModel.setQueue([
+    { content: validPlanJson(), finishReason: 'stop' },
+    {
+      content: JSON.stringify({
+        action: 'append',
+        content: repeated,
+        reason: '第一组',
+        citations: [],
+      }),
+      finishReason: 'stop',
+    },
+    {
+      content: JSON.stringify({
+        action: 'append',
+        content: segmentBody('第二组', '县衙后门当晚抬出一口箱子。'),
+        reason: '第二组',
+        citations: [],
+      }),
+      finishReason: 'stop',
+    },
+    { content: COVERED_REPORT, finishReason: 'stop' },
+    // 中途整组重写仍然复读，保留问题到交付前。
+    {
+      content: JSON.stringify({
+        action: 'rewrite',
+        beats: [
+          {
+            id: 'B1',
+            paragraphs: stillRepeated.split('\n\n').slice(0, 10),
+          },
+        ],
+        reason: '还是重复',
+        citations: [],
+      }),
+      finishReason: 'stop',
+    },
+    { content: COVERED_REPORT, finishReason: 'stop' },
+  ]);
+  fakeModel.setDefault({ content: '', finishReason: 'stop' });
+  fakeModel.setResponder((body) => {
+    const instruction = String(body.messages?.[body.messages.length - 1]?.content || '');
+    if (!instruction.includes('continuity 修稿员')) return null;
+    const match = /后文第 (\d+) 段：\n([^\n]+)/.exec(instruction);
+    if (!match) throw new Error('修复指令缺少后文原文');
+    const original = match[2];
+    assert.match(original, /城北那口井三年前就封了/);
+    // 只替换复读的引号句，保留原段动作与长度，避免被字数守卫拒绝。
+    const replacement = original.replace(
+      '“城北那口井三年前就封了。”',
+      '“过去的事别再追问，你只说今晚谁来过。”'
+    );
+    assert.notStrictEqual(replacement, original);
+    assert.ok(replacement.length <= original.length * 1.3);
+    return {
+      content: JSON.stringify({
+        revisions: [{ paragraphIndex: Number(match[1]), text: replacement, reason: '去掉复读' }],
+      }),
+      finishReason: 'stop',
+    };
+  });
+
+  try {
+    const events = await chat('按大纲写这一章', { workId, chapterId });
+    const action = events.find((e) => e.type === 'action');
+    assert.ok(action, '最后修复成功后必须交付，不能再整章拦截');
+    assert.match(action.content, /过去的事别再追问/);
+    assert.deepStrictEqual(
+      action.beatCheck.chapterContinuityIssues.filter((issue) => issue.blocking),
+      []
+    );
+    assert.strictEqual(action.beatCheck.continuityRepair.finalBlocking, 0);
+    assert.strictEqual(action.beatCheck.continuityRepair.rounds, 1);
+
+    const conversation = await get(
+      'SELECT id FROM conversations WHERE work_id = ? ORDER BY created_at DESC LIMIT 1',
+      [workId]
+    );
+    const assistant = await get(
+      "SELECT content FROM messages WHERE conversation_id = ? AND role = 'assistant'",
+      [conversation.id]
+    );
+    assert.ok(assistant, '修复后的正文要落库');
+    assert.match(assistant.content, /过去的事别再追问/);
+  } finally {
+    fakeModel.setResponder(null);
+    fakeModel.setDefault({ content: '', reasoning: '', finishReason: 'stop' });
+  }
+});
+
+test('改写后复检：重写新制造的复读会回滚，不污染原本干净的正文', async () => {
+  const { workId, chapterId } = await seedChapter({ outline: '主角进庙查旧案。' });
+  const originalFirst = segmentBody('第一组');
+  const rewrittenFirst = withRepeatedQuote(segmentBody('第一组重写'));
+
+  fakeModel.setQueue([
+    { content: validPlanJson(), finishReason: 'stop' },
+    {
+      content: JSON.stringify({
+        action: 'append',
+        content: originalFirst,
+        reason: '第一组',
+        citations: [],
+      }),
+      finishReason: 'stop',
+    },
+    {
+      content: JSON.stringify({
+        action: 'append',
+        content: segmentBody('第二组', '县衙后门当晚抬出一口箱子。'),
+        reason: '第二组',
+        citations: [],
+      }),
+      finishReason: 'stop',
+    },
+    // 第一次覆盖自检指出 B2 weak，触发 B1/B2 所在组重写。
+    {
+      content: JSON.stringify({
+        ...JSON.parse(COVERED_REPORT),
+        covered: [
+          { id: 'B1', evidence: '庙门半掩' },
+          { id: 'B3', evidence: '旧档中间缺了几页' },
+          { id: 'B4', evidence: '县衙后门当晚抬出一口箱子' },
+        ],
+        weak: [{ id: 'B2', evidence: '庙祝不答', reason: '交锋不足' }],
+      }),
+      finishReason: 'stop',
+    },
+    {
+      content: JSON.stringify({
+        action: 'rewrite',
+        beats: [
+          {
+            id: 'B1',
+            paragraphs: rewrittenFirst.split('\n\n').slice(0, 10),
+          },
+        ],
+        reason: '重写时误加了复读',
+        citations: [],
+      }),
+      finishReason: 'stop',
+    },
+    { content: COVERED_REPORT, finishReason: 'stop' },
+  ]);
+  fakeModel.setDefault({ content: '', finishReason: 'stop' });
+
+  try {
+    const events = await chat('按大纲写这一章', { workId, chapterId });
+    const action = events.find((e) => e.type === 'action');
+    assert.ok(action, '回滚新引入的问题后应正常交付');
+    assert.match(action.content, /第一组第1段/);
+    assert.doesNotMatch(action.content, /城北那口井三年前就封了/);
+    assert.deepStrictEqual(
+      action.beatCheck.chapterContinuityIssues.filter((issue) => issue.blocking),
+      []
+    );
+  } finally {
+    fakeModel.setDefault({ content: '', reasoning: '', finishReason: 'stop' });
+  }
+});
+
 test('全章重演：重写后仍在就不交付、不落库，并给出可见错误', async () => {
   const { workId, chapterId } = await seedChapter({ outline: '主角进庙查旧案。' });
   const repeated = withRepeatedQuote(segmentBody('第一组'));
@@ -1916,7 +2080,7 @@ test('全章重演：重写后仍在就不交付、不落库，并给出可见�
   const error = events.find((e) => e.type === 'error');
   assert.ok(error, '必须给出可见错误');
   assert.strictEqual(error.code, 'CHAPTER_CONTINUITY');
-  assert.match(error.message, /重演或时间倒序/);
+  assert.match(error.message, /重演、重复入场、道具状态矛盾或时间倒序/);
 
   const conversation = await get(
     'SELECT id FROM conversations WHERE work_id = ? ORDER BY created_at DESC LIMIT 1',

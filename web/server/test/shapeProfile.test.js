@@ -143,53 +143,6 @@ test('默认值下形态检查输出逐字节不变', () => {
   }
 });
 
-test('默认值下形态提示词与 PARAGRAPH_SHAPE_RULES 逐字符相等', () => {
-  assert.strictEqual(
-    segmentWriter.buildParagraphShapeRules(DEFAULT_PROFILE),
-    segmentWriter.PARAGRAPH_SHAPE_RULES
-  );
-  assert.strictEqual(
-    segmentWriter.buildParagraphShapeRules(),
-    segmentWriter.PARAGRAPH_SHAPE_RULES
-  );
-  assert.strictEqual(
-    segmentWriter.buildParagraphShapeRules(resolveShapeProfile('')),
-    segmentWriter.PARAGRAPH_SHAPE_RULES
-  );
-});
-
-test('非默认配置下提示词数字跟着变，且不出现 undefined / NaN', () => {
-  const profile = resolveShapeProfile({
-    enforceShape: true,
-    paragraphMean: 224.32,
-    paragraphHardMax: 800,
-    dialogueRatioMin: 20,
-    dialogueRatioMax: 40,
-    shortSentenceRatioMax: 30,
-    quoteSpansPerKiloMax: 20,
-    imageryPerKiloMax: 5,
-    genericRefPerKiloMax: 3,
-  });
-  const text = segmentWriter.buildParagraphShapeRules(profile);
-  assert.notStrictEqual(text, segmentWriter.PARAGRAPH_SHAPE_RULES);
-  assert.ok(!/undefined|NaN|null/.test(text), '不能出现 undefined / NaN / null');
-  assert.match(text, /单段不得超过 800 字/);
-  assert.match(text, /段均向范文 224 字看齐/);
-  assert.match(text, /对白占比落在 20%–40% 之间/);
-  assert.match(text, /≤12 字短句不超过全章 30%/);
-  assert.match(text, /引号片段不超过 20 处\/千字/);
-  assert.match(text, /全章不超过 5 处\/千字/);
-  assert.match(text, /匿名特征指代 ≤3 处\/千字/);
-  // 五区间标签跟着段均缩放：<80、80–159、160–281、282–401、>401
-  // （边界是开区间上界：141 的上一档是 140，282 的上一档就是 281）
-  assert.match(text, /<80 约 4%、80–159 约 29%、160–281 约 47%、282–401 约 9%、>401 约 11%/);
-  // 句子结构没变：仍是同一批条目
-  assert.strictEqual(
-    text.split('\n').length,
-    segmentWriter.PARAGRAPH_SHAPE_RULES.split('\n').length
-  );
-});
-
 test('非默认配置下篇幅区间与截断上限跟着 chapterWords 走', () => {
   const profile = resolveShapeProfile({ chapterWords: 8000 });
   assert.strictEqual(profile.chapterWords, 8000);
@@ -198,9 +151,6 @@ test('非默认配置下篇幅区间与截断上限跟着 chapterWords 走', () 
   assert.strictEqual(profile.chapterCjk, Math.round((8000 * 4433) / 5047));
   assert.strictEqual(profile.maxChapterChars, Math.round(8000 * 1.2));
   assert.strictEqual(profile.runawayMaxChars, Math.round((8000 * 7000) / 5047));
-  const text = segmentWriter.buildParagraphShapeRules(profile);
-  assert.match(text, /总量大致在 7600–8900 字（含标点）/);
-  assert.match(text, new RegExp(`不要写到 ${profile.maxChapterChars} 字以上`));
 
   const loose = resolveShapeProfile({ chapterWords: 8000, strictLengthCap: false });
   assert.strictEqual(loose.maxChapterChars, loose.runawayMaxChars);
@@ -341,45 +291,4 @@ test('resolveShapeProfile 走的是 writingConfig 的归一化与派生目标', 
   const clamped = resolveShapeProfile({ paragraphMean: 5000, paragraphHardMax: 99999 });
   assert.strictEqual(clamped.paragraphMean, 300);
   assert.strictEqual(clamped.paragraphHardMax, 800);
-});
-
-/**
- * 改动前 segmentWriter 里那段写死数字的提示词原文。
- *
- * 上面那条「与 PARAGRAPH_SHAPE_RULES 逐字符相等」是生成函数跟自己生成的常量比，
- * 只能防调用姿势不对，防不住有人顺手改了生成函数——两边会一起变，测试照样过。
- * 这里把原文钉住：默认 profile 生成的提示词必须和它一字不差，
- * 否则没配置过的作品会被悄悄换一套写手约束。
- */
-const LEGACY_PARAGRAPH_SHAPE_RULES = [
-  '## 全章形态（分布校验）',
-  '- 全章按长章体量写，总量大致在 4800–5600 字（含标点）；不要为凑数拉长段落，也不要写到 6056 字以上。',
-  '- 每拍段落数必须等于节拍表的段数（允许 ±2 段）；不要把一拍压成提纲，也不要把一个动作、一句对白拆成好几段——拆出来的碎段会被代码合并回相邻段。',
-  '- 三条的优先级固定：先把本组字数写够 → 再把每拍段数收到计划 ±2 → 最后才是段长分布。三者冲突时让段长分布让路，不要为凑 80–140 拆段或拉长段落。',
-  '- 段长按范文分布写，不逐段卡 80–140：<40 约 4%、40–79 约 29%、80–140 约 47%、141–200 约 9%、>200 约 11%（全部含标点）。单段不得超过 320 字。',
-  '- 40–79 字段不超过全章 39%；短段要有节奏作用，不能把一个小场景拆成几截。',
-  '- 连续 3 段都 <40 字才算「碎」；短促反应、单句对白最多连续 2 段，且前后必须有动作或叙述句承接。',
-  '- 段均向范文 112 字看齐（95–129）；不要为凑 80 字把短段拉长，也不要为压 320 字把长段砍成两段。',
-  '- 对白必须与动作/叙述合并在同一段，不得连续独立成段；只有两句以内、且前后有动作句时才允许单独成段。',
-  '- 对白写成有主语、有动作、有停顿的整段：同一轮交流合进一段，不要一句一引号、不要一句话配一个反应短句；说话人的动作、神态、对方的反应与停顿都放在同一段里。',
-  '- 字数质感按范文控制：≤12 字短句不超过全章 18%（范文 12.3%）；引号片段不超过 12 处/千字（范文 8.1）；对白占比落在 14.4%–27% 之间（范文 18%），低于下限要把关键交锋写成直接引语，高于上限改成叙述、心理与动作。',
-  '- 比喻不堆叠：全章不超过 2.1 处/千字（范文 1.39），同一段最多一个明喻；删掉重复的「像/仿佛/如同」，改用动作、感官与细节。',
-  '- 人物用具体称谓：首次出现给姓名与身份，之后用姓名或稳定称谓；不要用「姓X的/那瘦高的/其中一个」反复指代同一批人（匿名特征指代 ≤1 处/千字，范文 0）。节拍表「本章具名人物」列出的名字，写到其人时必须原样用姓名，不能改写成「一个年轻吏员」「同行的同伴」。',
-  '- 地点与官署首次出现用具体名称：节拍表「本章具名地点与官署」列出的名字，本组写到就用全称（如「司空府」「曲梁县衙」），不要用「那座官署」「城里」「那边」这类泛称；清单之外的场景沿用本章已有地名，不另造新地名。',
-  '- 引号统一用全角 “”，禁止使用「」；关键交流必须写成直接引语：用人物原话，带说话人的动作、神态或对方的反应，不要用「他说他问我是否……」这类转述代替关键对话。',
-  '- 每次对话都要推动一次变化：关系、立场、决定或信息，至少变一项；不写只为填充的寒暄。',
-  '- 每一拍都要有变量变化、信息增量和代价；关键决定要写决定本身和它要付的代价。',
-  '- 本组写到大致够用就停，余下内容留给后面的拍；章末只留一个钩子。',
-].join('\n');
-
-test('默认 profile 生成的形态提示词与改动前原文一字不差', () => {
-  assert.strictEqual(
-    segmentWriter.PARAGRAPH_SHAPE_RULES,
-    LEGACY_PARAGRAPH_SHAPE_RULES,
-    '默认提示词被改动了：没配置过的作品会被换一套写手约束'
-  );
-  assert.strictEqual(
-    segmentWriter.buildParagraphShapeRules(resolveShapeProfile('')),
-    LEGACY_PARAGRAPH_SHAPE_RULES
-  );
 });

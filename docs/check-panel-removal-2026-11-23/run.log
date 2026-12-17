@@ -1,0 +1,180 @@
+### 1 左栏四个 tab + 圆点
+{
+ "tabs": [
+  "人物",
+  "设定",
+  "情节",
+  "灵感"
+ ],
+ "activeTab": "人物",
+ "chapterRows": [
+  {
+   "title": "第二章",
+   "hasDot": true,
+   "dotText": "1",
+   "dotAria": "查看「第二章」的 1 条高优先级问题"
+  },
+  {
+   "title": "第三章",
+   "hasDot": false,
+   "dotText": "",
+   "dotAria": ""
+  }
+ ],
+ "systemMsgs": [],
+ "panelBodyText": "新建人物卡\n\n还没有人物卡。"
+}
+
+### 2 点击圆点后的右栏
+{
+ "tabs": [
+  "人物",
+  "设定",
+  "情节",
+  "灵感"
+ ],
+ "activeTab": "人物",
+ "chapterRows": [
+  {
+   "title": "第二章",
+   "hasDot": true,
+   "dotText": "1",
+   "dotAria": "查看「第二章」的 1 条高优先级问题"
+  },
+  {
+   "title": "第三章",
+   "hasDot": false,
+   "dotText": "",
+   "dotAria": ""
+  }
+ ],
+ "systemMsgs": [
+  {
+   "text": "系统提示 规则检查：第二章有 1 条高优先级问题 × 锚点冲突：第 1 章「陈默把伞收了，雨水顺着伞骨往下淌，鞋底在青石上直打滑。」 「走查锚点」：正文不应出现“青石”这个说法。正文命中「陈默把伞收了，雨水顺着伞骨往下淌，鞋底在青石上直打滑。」（term_forbidden）。",
+   "hasTag": true,
+   "issues": [
+    "锚点冲突：第 1 章「陈默把伞收了，雨水顺着伞骨往下淌，鞋底在青石上直打滑。」"
+   ]
+  }
+ ],
+ "panelBodyText": "新建人物卡\n\n还没有人物卡。"
+}
+
+### 3 关闭系统提示
+{
+ "tabs": [
+  "人物",
+  "设定",
+  "情节",
+  "灵感"
+ ],
+ "activeTab": "人物",
+ "chapterRows": [
+  {
+   "title": "第二章",
+   "hasDot": true,
+   "dotText": "1",
+   "dotAria": "查看「第二章」的 1 条高优先级问题"
+  },
+  {
+   "title": "第三章",
+   "hasDot": false,
+   "dotText": "",
+   "dotAria": ""
+  }
+ ],
+ "systemMsgs": [],
+ "panelBodyText": "新建人物卡\n\n还没有人物卡。"
+}
+
+### 4 保存后第三章是否出现圆点
+{
+ "dotAppeared": true,
+ "dotDelayMs": 2313,
+ "tabs": [
+  "人物",
+  "设定",
+  "情节",
+  "灵感"
+ ],
+ "activeTab": "人物",
+ "chapterRows": [
+  {
+   "title": "第二章",
+   "hasDot": true,
+   "dotText": "1",
+   "dotAria": "查看「第二章」的 1 条高优先级问题"
+  },
+  {
+   "title": "第三章",
+   "hasDot": true,
+   "dotText": "1",
+   "dotAria": "查看「第三章」的 1 条高优先级问题"
+  }
+ ],
+ "systemMsgs": [],
+ "panelBodyText": "新建人物卡\n\n还没有人物卡。"
+}
+
+### 5 第三章系统提示
+{
+ "tabs": [
+  "人物",
+  "设定",
+  "情节",
+  "灵感"
+ ],
+ "activeTab": "人物",
+ "chapterRows": [
+  {
+   "title": "第二章",
+   "hasDot": true,
+   "dotText": "1",
+   "dotAria": "查看「第二章」的 1 条高优先级问题"
+  },
+  {
+   "title": "第三章",
+   "hasDot": true,
+   "dotText": "1",
+   "dotAria": "查看「第三章」的 1 条高优先级问题"
+  }
+ ],
+ "systemMsgs": [
+  {
+   "text": "系统提示 规则检查：第三章有 1 条高优先级问题 × 锚点冲突：第 2 章「青石」 「走查锚点·次章」：第二章以后不应出现“青石”。正文命中「青石」（presence_forbidden）。",
+   "hasTag": true,
+   "issues": [
+    "锚点冲突：第 2 章「青石」"
+   ]
+  }
+ ],
+ "panelBodyText": "新建人物卡\n\n还没有人物卡。"
+}
+
+### 6 网络请求（确认没有发起对话）
+[
+ "GET /api/consistency/2b7f537b-8214-4cc8-9ef4-a1ed54eab800",
+ "GET /api/consistency/2b7f537b-8214-4cc8-9ef4-a1ed54eab800"
+]
+
+### 7 窄屏左抽屉里的圆点
+{
+ "rows": [
+  {
+   "title": "第二章",
+   "hasDot": true
+  },
+  {
+   "title": "第三章",
+   "hasDot": true
+  }
+ ]
+}
+
+### 8 窄屏点圆点后
+{
+ "leftOpen": "false",
+ "rightOpen": "true",
+ "system": "系统提示 规则检查：第二章有 1 条高优先级问题 × 锚点冲突：第 1 章「陈默把伞收了，雨水顺着伞骨往下淌，鞋底在青石上直打滑。」 「走查锚点」：正文不应出现“青石”这个说法。正文命中「陈默把伞收了，雨水顺着伞骨往下淌，鞋底在青石上直打滑"
+}
+

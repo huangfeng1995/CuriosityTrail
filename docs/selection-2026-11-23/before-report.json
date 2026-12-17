@@ -1,0 +1,324 @@
+{
+ "light": {
+  "paperLum": 247.13,
+  "sampleRows": [
+   {
+    "y": 31,
+    "outside_selection": {
+     "paper": [
+      250,
+      247,
+      240
+     ],
+     "line": [
+      250,
+      247,
+      240
+     ],
+     "delta": 0.0
+    },
+    "inside_selection": {
+     "paper": [
+      235,
+      221,
+      211
+     ],
+     "line": [
+      235,
+      221,
+      211
+     ],
+     "delta": 0.0
+    }
+   },
+   {
+    "y": 67,
+    "outside_selection": {
+     "paper": [
+      250,
+      247,
+      240
+     ],
+     "line": [
+      232,
+      227,
+      218
+     ],
+     "delta": 19.72
+    },
+    "inside_selection": {
+     "paper": [
+      235,
+      221,
+      211
+     ],
+     "line": [
+      218,
+      204,
+      193
+     ],
+     "delta": 17.07
+    }
+   },
+   {
+    "y": 135,
+    "outside_selection": {
+     "paper": [
+      250,
+      247,
+      240
+     ],
+     "line": [
+      232,
+      227,
+      218
+     ],
+     "delta": 19.72
+    },
+    "inside_selection": {
+     "paper": [
+      235,
+      221,
+      211
+     ],
+     "line": [
+      218,
+      204,
+      193
+     ],
+     "delta": 17.07
+    }
+   },
+   {
+    "y": 203,
+    "outside_selection": {
+     "paper": [
+      250,
+      247,
+      240
+     ],
+     "line": [
+      232,
+      227,
+      218
+     ],
+     "delta": 19.72
+    },
+    "inside_selection": {
+     "paper": [
+      235,
+      221,
+      211
+     ],
+     "line": [
+      218,
+      204,
+      193
+     ],
+     "delta": 17.07
+    }
+   },
+   {
+    "y": 271,
+    "outside_selection": {
+     "paper": [
+      250,
+      247,
+      240
+     ],
+     "line": [
+      232,
+      227,
+      218
+     ],
+     "delta": 19.72
+    },
+    "inside_selection": {
+     "paper": [
+      240,
+      237,
+      228
+     ],
+     "line": [
+      223,
+      218,
+      208
+     ],
+     "delta": 18.65
+    }
+   }
+  ],
+  "selectionBgRgb": [
+   235,
+   221,
+   211
+  ],
+  "textRgb": [
+   43,
+   40,
+   34
+  ],
+  "textContrastOnSelection": 11.07
+ },
+ "dark": {
+  "paperLum": 37.2,
+  "sampleRows": [
+   {
+    "y": 31,
+    "outside_selection": {
+     "paper": [
+      40,
+      37,
+      31
+     ],
+     "line": [
+      40,
+      37,
+      31
+     ],
+     "delta": 0.0
+    },
+    "inside_selection": {
+     "paper": [
+      72,
+      54,
+      46
+     ],
+     "line": [
+      72,
+      54,
+      46
+     ],
+     "delta": 0.0
+    }
+   },
+   {
+    "y": 67,
+    "outside_selection": {
+     "paper": [
+      40,
+      37,
+      31
+     ],
+     "line": [
+      57,
+      55,
+      47
+     ],
+     "delta": 17.65
+    },
+    "inside_selection": {
+     "paper": [
+      72,
+      54,
+      46
+     ],
+     "line": [
+      85,
+      68,
+      59
+     ],
+     "delta": 13.71
+    }
+   },
+   {
+    "y": 135,
+    "outside_selection": {
+     "paper": [
+      40,
+      37,
+      31
+     ],
+     "line": [
+      57,
+      55,
+      47
+     ],
+     "delta": 17.65
+    },
+    "inside_selection": {
+     "paper": [
+      72,
+      54,
+      46
+     ],
+     "line": [
+      85,
+      68,
+      59
+     ],
+     "delta": 13.71
+    }
+   },
+   {
+    "y": 203,
+    "outside_selection": {
+     "paper": [
+      40,
+      37,
+      31
+     ],
+     "line": [
+      57,
+      55,
+      47
+     ],
+     "delta": 17.65
+    },
+    "inside_selection": {
+     "paper": [
+      72,
+      54,
+      46
+     ],
+     "line": [
+      85,
+      68,
+      59
+     ],
+     "delta": 13.71
+    }
+   },
+   {
+    "y": 271,
+    "outside_selection": {
+     "paper": [
+      40,
+      37,
+      31
+     ],
+     "line": [
+      57,
+      55,
+      48
+     ],
+     "delta": 17.72
+    },
+    "inside_selection": {
+     "paper": [
+      52,
+      48,
+      42
+     ],
+     "line": [
+      67,
+      64,
+      58
+     ],
+     "delta": 15.78
+    }
+   }
+  ],
+  "selectionBgRgb": [
+   72,
+   54,
+   46
+  ],
+  "textRgb": [
+   236,
+   229,
+   214
+  ],
+  "textContrastOnSelection": 9.09
+ }
+}
