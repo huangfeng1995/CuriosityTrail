@@ -8,6 +8,20 @@ import { createBlock, chapterText } from '../Editor/blocks';
 import { assessRewrite } from '../Editor/writebackGuard';
 import { planApply } from './applyPlan';
 import {
+  createDraft,
+  toggleParagraph,
+  setAllAccepted,
+  applyDraftToBlocks,
+} from './draftParagraphs';
+import ChapterTaskSheet from './ChapterTaskSheet';
+import {
+  emptyChapterTask,
+  autofillChapterTask,
+  isTaskReady,
+  taskToMessage,
+  taskPayload,
+} from './chapterTaskForm';
+import {
   scanAdoptedBlock,
   dismissProposalsFrom,
   markBlockScanned,
@@ -69,10 +83,14 @@ export default function AssistantSidebar() {
     insertBlock,
     removeBlock,
     setBlocks,
+    replaceBlocks,
   } = useWorkspace();
 
   const [roles, setRoles] = useState([]);
   const [input, setInput] = useState('');
+  // 本章任务书：写作台的开写入口。按章保存在 localStorage，
+  // 切章自动带出本章大纲/上一章人物/作品字数口径。
+  const [task, setTask] = useState(() => emptyChapterTask());
   const [historyOpen, setHistoryOpen] = useState(false);
   const historyCloseTimerRef = useRef(null);
   const openHistory = useCallback(() => {
@@ -348,6 +366,8 @@ export default function AssistantSidebar() {
         chosenLabel = '',
         // 自动续发的上一轮排队消息不能清空输入框：作者可能正在打下一句。
         keepInput = false,
+        // 本章任务书：只在本轮携带，不进入聊天记录（消息里只有那句提问）。
+        chapterTask = null,
       } = options;
       const sendRole = roles.find((r) => r.key === sendRoleKey) || activeRole;
 
@@ -479,6 +499,8 @@ export default function AssistantSidebar() {
             excludeRefIds,
             replaceMessageId,
             resumePlanId,
+            // 任务书只在这一轮随请求提交：空任务书不发这个字段，旧链路不变。
+            ...(chapterTask ? { chapterTask } : {}),
           },
           (event) => {
             // 第一个事件到时，服务端的会话行已经建好了：
@@ -560,12 +582,28 @@ export default function AssistantSidebar() {
                 type: 'streaming/set',
                 streaming: '',
               });
+              // 整章起稿先落进「待定稿」：按段落拆开，默认全接受，
+              // 作者逐段取舍后才写进正文。改写（replace）仍是整块操作，
+              // 不在这里拆段——那是行内改写，不是一章正文。
+              const stagedDraft =
+                (event.action === 'append' || event.action === 'insert') &&
+                sendRoleKey === 'writer'
+                  ? createDraft(event.content)
+                  : null;
               dispatch({
                 type: 'message/update',
                 id: assistantId,
                 patch: {
                   content: event.content,
                   action: event.action,
+                  ...(stagedDraft
+                    ? {
+                        staged: stagedDraft,
+                        draftApplied: false,
+                        stagedAction: event.action,
+                        stagedTarget: event.target || '',
+                      }
+                    : {}),
                   // target 指向正文里的块 ID，写回时要靠它定位，
                   // 漏了就会写错段落
                   target: event.target,
@@ -832,6 +870,59 @@ export default function AssistantSidebar() {
     [input, sending, roleKey, chapter?.id, chapter?.title, send]
   );
 
+  /**
+   * 本章任务书：切章时带出草稿。
+   *
+   * 先读本地存过的那一份，再按「本章大纲 / 上一章人物 / 作品字数口径」补空字段。
+   * 只依赖章节 id：写作过程中 work 会因自动保存频繁变化，
+   * 跟着它重跑会把作者正在敲的内容冲掉。
+   */
+  useEffect(() => {
+    if (!chapter?.id) return;
+    let saved = null;
+    try {
+      saved = JSON.parse(localStorage.getItem(`ct:chapter-task:${chapter.id}`) || 'null');
+    } catch (e) {
+      saved = null;
+    }
+    setTask(autofillChapterTask({ current: saved, chapter, work }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chapter?.id]);
+
+  /** 任务书按章留在本地：切走再回来不用重填。 */
+  useEffect(() => {
+    if (!chapter?.id) return;
+    try {
+      localStorage.setItem(`ct:chapter-task:${chapter.id}`, JSON.stringify(task));
+    } catch (e) {
+      // 本地存储写不进去（隐私模式/配额满）不影响开写。
+    }
+  }, [chapter?.id, task]);
+
+  /**
+   * 按任务书开写。
+   *
+   * 走 send 的正门，但把任务书作为结构化字段一并提交；
+   * 任务书只影响这一轮，不进对话历史（消息里只有那一句人话）。
+   */
+  const startFromTask = useCallback(() => {
+    if (!chapter?.id) {
+      toast.warning('先在左侧选一章');
+      return;
+    }
+    if (!isTaskReady(task)) {
+      toast.warning('先填「这一章要发生什么」');
+      return;
+    }
+    if (sending) {
+      toast.info('这一轮生成结束后再开写');
+      return;
+    }
+    const payload = taskPayload(task);
+    if (!payload) return;
+    send(taskToMessage(task), { chapterTask: payload, keepInput: true });
+  }, [chapter?.id, task, sending, send, toast]);
+
   /** 发出队首一条（同章才发）。队列的顺序就是作者说话的先后顺序。 */
   const flushHead = useCallback(() => {
     const q = pendingRef.current;
@@ -976,11 +1067,123 @@ export default function AssistantSidebar() {
     [chapter?.id, dispatch, sending]
   );
 
+  // ---- 整章待定稿：逐段取舍后再落笔 ----
+
+  /** 勾选/取消一段。只动这条消息上的待定稿，不碰正文。 */
+  const toggleDraftParagraph = useCallback(
+    (msg, paragraphId) => {
+      dispatch({
+        type: 'message/update',
+        id: msg.id,
+        patch: { staged: toggleParagraph(msg.staged, paragraphId) },
+      });
+    },
+    [dispatch]
+  );
+
+  /** 全接受 / 全拒绝。 */
+  const setAllDraft = useCallback(
+    (msg, accepted) => {
+      dispatch({
+        type: 'message/update',
+        id: msg.id,
+        patch: { staged: setAllAccepted(msg.staged, accepted) },
+      });
+    },
+    [dispatch]
+  );
+
+  /**
+   * 写入正文：只落被接受的段落，块类型按段落形态保留。
+   *
+   * 整次写入只记一个撤销点（replaceBlocks），并把写入前的整章块存在消息上，
+   * 「撤销这次写入」据此逐字回到生成前。
+   */
+  const applyDraft = useCallback(
+    (msg) => {
+      if (!msg.staged || msg.draftApplied) return;
+      if (msg.chapterId && chapter?.id && msg.chapterId !== chapter.id) {
+        toast.warning('这条回复属于另一章，切回那一章再写入');
+        return;
+      }
+
+      const result = applyDraftToBlocks(
+        blocks,
+        msg.staged,
+        msg.stagedAction || msg.action,
+        msg.stagedTarget || msg.target
+      );
+      if (!result) {
+        toast.warning('至少接受一段再写入');
+        return;
+      }
+
+      const before = blocks;
+      replaceBlocks(result.blocks);
+      dispatch({
+        type: 'message/update',
+        id: msg.id,
+        patch: {
+          applied: true,
+          draftApplied: true,
+          // 生成前的整章快照：撤销时逐字还原，不靠 diff 反推。
+          stagedSnapshot: before,
+          snapshot: null,
+        },
+      });
+      toast.success(`已写入 ${result.accepted} 段`);
+
+      // 卡片沉淀：只扫被接受的那部分，拒绝的段落不该产生人物/设定提案。
+      const acceptedText = result.blocks
+        .filter((block) => result.insertedIds.includes(block.id))
+        .map((block) => block.content)
+        .filter(Boolean)
+        .join('\n\n');
+      if (work?.id && chapter?.id && acceptedText) {
+        scanAdoptedBlock({
+          workId: work.id,
+          chapterId: chapter.id,
+          blockId: result.insertedIds[0],
+          text: acceptedText,
+          originRef: msg.id,
+        }).then((data) => {
+          if (data?.proposals?.length) {
+            window.dispatchEvent(new CustomEvent('ct:proposals-changed'));
+          }
+        });
+      }
+    },
+    [blocks, replaceBlocks, dispatch, toast, work, chapter]
+  );
+
+  /** 撤销这次写入：整章块回到生成前的那一份。 */
+  const revertDraft = useCallback(
+    (msg) => {
+      if (!msg.stagedSnapshot) return;
+      if (msg.chapterId && chapter?.id && msg.chapterId !== chapter.id) {
+        toast.warning('这条回复属于另一章，切回那一章再撤销');
+        return;
+      }
+      replaceBlocks(msg.stagedSnapshot);
+      dispatch({
+        type: 'message/update',
+        id: msg.id,
+        patch: { applied: false, draftApplied: false },
+      });
+      toast.info('已撤销，正文回到生成前');
+      if (msg.id) dismissProposalsFrom(msg.id);
+    },
+    [replaceBlocks, dispatch, toast, chapter]
+  );
+
   /**
    * 把 AI 的结构化输出写进正文。
    *
    * 落笔规则放在 applyPlan.js 里：target 可能是块 ID，也可能是原文片段，
    * 还得处理"整章还没有正文"这种情况。这里只负责执行算好的方案。
+   *
+   * 已经进入「整章待定稿」的回复不走这里：它由 applyDraft 逐段落笔，
+   * 两条路径同时可用就会把同一份正文写两遍。
    */
   const applyAction = useCallback(
     (msg) => {
@@ -1052,6 +1255,12 @@ export default function AssistantSidebar() {
    */
   const revertAction = useCallback(
     (msg) => {
+      // 整章待定稿写入的撤销走整章快照：它的 snapshot 是整组块，
+      // 不能按单块更新处理（会把整章的块覆盖成一段）。
+      if (msg.staged && msg.draftApplied) {
+        revertDraft(msg);
+        return;
+      }
       if (!msg.snapshot) return;
       // 同采纳：撤销动的是块，块属于哪一章必须与消息一致，
       // 否则会在当前章里删掉/覆盖一个同 id 的无关块。
@@ -1082,7 +1291,7 @@ export default function AssistantSidebar() {
         dismissProposalsFrom(msg.id);
       }
     },
-    [updateBlock, removeBlock, dispatch, toast, chapter]
+    [updateBlock, removeBlock, dispatch, toast, chapter, revertDraft]
   );
 
   /**
@@ -1677,6 +1886,10 @@ export default function AssistantSidebar() {
           sending={sending}
           onApply={applyAction}
           onRevert={revertAction}
+          onToggleDraft={toggleDraftParagraph}
+          onSetAllDraft={setAllDraft}
+          onApplyDraft={applyDraft}
+          onRevertDraft={revertDraft}
           onExcludeMemory={excludeMemory}
           onRegenerate={regenerate}
           onRemember={rememberMessage}
@@ -1702,6 +1915,15 @@ export default function AssistantSidebar() {
       </div>
 
       <div className="ct-ai-input">
+        {/* 本章任务书：开写的正门。填完三项就能按任务书直接开写，
+            不必再在输入框里重述一遍「这一章要发生什么」。 */}
+        <ChapterTaskSheet
+          task={task}
+          onChange={setTask}
+          onStart={startFromTask}
+          sending={sending}
+          disabled={!chapter?.id}
+        />
         {queueInfo && (
           <div className="ct-ai-queue" role="status">
             <span className="ct-ai-queue-text">

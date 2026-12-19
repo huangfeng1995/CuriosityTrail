@@ -410,6 +410,22 @@ export function WorkspaceProvider({ children }) {
     []
   );
 
+  /**
+   * 整组替换块（整章待定稿写入 / 撤销回生成前）。
+   *
+   * 与 setBlocks 的区别只有一条：这里记一个撤销点。
+   * 逐段接受后的写入是一次完整操作，作者按一次撤销就该回到写入前，
+   * 而不是回退到「写入了三段」这种中间态。
+   */
+  const replaceBlocks = useCallback(
+    (blocks) => {
+      dirtyRef.current = true;
+      pushHistory(stateRef.current.blocks);
+      dispatch({ type: 'blocks/set', blocks });
+    },
+    [pushHistory]
+  );
+
   const updateBlock = useCallback(
     (id, patch) => {
       dirtyRef.current = true;
@@ -615,6 +631,7 @@ export function WorkspaceProvider({ children }) {
       ...state,
       dispatch,
       setBlocks,
+      replaceBlocks,
       updateBlock,
       insertBlock,
       removeBlock,
@@ -633,6 +650,7 @@ export function WorkspaceProvider({ children }) {
     [
       state,
       setBlocks,
+      replaceBlocks,
       updateBlock,
       insertBlock,
       removeBlock,

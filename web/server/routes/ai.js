@@ -51,6 +51,7 @@ const {
 } = require('../services/agent/beatPlan');
 const planBrief = require('../services/agent/planBrief');
 const planReview = require('../services/agent/planReview');
+const chapterTaskService = require('../services/agent/chapterTask');
 const researchPull = require('../services/agent/researchPull');
 const historyVerify = require('../services/agent/historyVerify');
 const planStore = require('../services/agent/planStore');
@@ -776,12 +777,19 @@ router.post('/chat', async (req, res) => {
     excludeRefIds = [],
     replaceMessageId = '',
     resumePlanId = '',
+    chapterTask = null,
   } = req.body || {};
   let retrieval = Array.isArray(req.body?.retrieval) ? req.body.retrieval : [];
 
   if (!message || !String(message).trim()) {
     return res.status(400).json({ error: '消息内容不能为空' });
   }
+
+  // 本章任务书：写作台里作者填的硬约束（要发生什么/谁在场/目标字数/禁止…）。
+  // 归一化后拼成一段提示词，brief、规划器与写手共用；目标字数只影响这一轮，
+  // 不改作品配置。空任务书完全不改变原有链路。
+  const task = chapterTaskService.normalizeTask(chapterTask);
+  const taskBlock = chapterTaskService.formatTaskBlock(task);
 
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -1220,6 +1228,11 @@ router.post('/chat', async (req, res) => {
           // 文风卡读取失败不影响写作，也不改变写法配置。
           console.error('[ai] 读取文风卡失败（忽略冲突检查）:', styleErr.message);
         }
+        // 本章任务书写了目标字数：按同一套派生规则重算篇幅，
+        // 只作用于这一轮，不改作品的写法配置。
+        if (task && task.targetWords) {
+          writingConfigValue = { ...writingConfigValue, chapterWords: task.targetWords };
+        }
         shapeProfile = resolveShapeProfile(writingConfigValue);
         if (Number.isFinite(styleDialogueTarget)) {
           shapeProfile = Object.freeze({ ...shapeProfile, styleDialogueTarget });
@@ -1466,6 +1479,11 @@ router.post('/chat', async (req, res) => {
         ).catch(() => []);
         if (!reusedPlan) {
           briefSystemPrompt = planContext.messages[0].content;
+          // 任务书放在 brief 之前：brief 与规划器都要按作者的直接要求排，
+          // 不能让模型自己从大纲里猜「这一章要发生什么」。
+          if (taskBlock) {
+            briefSystemPrompt = `${briefSystemPrompt}\n\n---\n\n${taskBlock}`;
+          }
           try {
           const missingMaterials = await all(
             `SELECT title FROM materials
@@ -2376,6 +2394,25 @@ router.post('/chat', async (req, res) => {
         planDegraded = err.code === 'AI_TIMEOUT' ? 'timeout' : 'error';
         console.error('节拍规划失败：', err.message);
       }
+    }
+
+    // ---- 本章任务书（作者填写） ----
+    //
+    // 放在拍表、brief 与暂停点约束之后：作者在这里写的要求最具体，
+    // 冲突时以它为准。没有任务书时一个字符都不加，旧链路完全不变。
+    if (taskBlock) {
+      chatMessages[0].content += `\n\n---\n\n${taskBlock}`;
+      console.log(
+        JSON.stringify({
+          event: 'ai_chapter_task',
+          traceId,
+          userId: req.userId,
+          role: roleKey,
+          chapterId,
+          fields: Object.keys(task || {}).filter((key) => task[key]),
+          targetWords: task ? task.targetWords : 0,
+        })
+      );
     }
 
     // ---- 范文编排锚点（作者授权后） ----

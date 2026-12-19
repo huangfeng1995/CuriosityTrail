@@ -3,6 +3,7 @@ import { Spin } from 'antd';
 import { Bookmark, BookmarkCheck } from 'lucide-react';
 import ActionCard from './ActionCard';
 import CitationBadge from './CitationBadge';
+import DraftReviewCard from './DraftReviewCard';
 import MemoryPanel from './MemoryPanel';
 import PlanPauseCard from './PlanPauseCard';
 import ToolPanel from './ToolPanel';
@@ -53,6 +54,11 @@ export default function MessageList({
   sending,
   onApply,
   onRevert,
+  // 整章待定稿：勾选、全选、写入、撤销。
+  onToggleDraft,
+  onSetAllDraft,
+  onApplyDraft,
+  onRevertDraft,
   onExcludeMemory,
   onRegenerate,
   onRemember,
@@ -198,6 +204,20 @@ export default function MessageList({
                 </div>
               )}
 
+              {/* 整章待定稿：正文生成后先落在这里，逐段接受再写入。
+                  排在 ActionCard 之前——作者先定稿，再看这条回复的元信息。 */}
+              {msg.staged && (
+                <DraftReviewCard
+                  draft={msg.staged}
+                  applied={!!msg.draftApplied}
+                  disabled={!!sending || (msg.chapterId && currentChapterId && msg.chapterId !== currentChapterId)}
+                  onToggle={(paragraphId) => onToggleDraft?.(msg, paragraphId)}
+                  onSetAll={(accepted) => onSetAllDraft?.(msg, accepted)}
+                  onApply={() => onApplyDraft?.(msg)}
+                  onRevert={() => onRevertDraft?.(msg)}
+                />
+              )}
+
               {msg.action && msg.action !== 'none' ? (
                 <>
                   {/* 会话跨章保留：旧章的卡片还在，但不能落进当前章。
@@ -212,6 +232,9 @@ export default function MessageList({
                     content={msg.content}
                     reason={msg.reason}
                     applied={msg.applied}
+                    // 已进入待定稿的回复不走 ActionCard 的直接应用：
+                    // 落笔入口只有一个，避免两条路径写出两份正文。
+                    staged={Boolean(msg.staged)}
                     onApply={() => onApply?.(msg)}
                     onRevert={() => onRevert?.(msg)}
                     findings={findingsByMessage?.get(msg.id) || []}
