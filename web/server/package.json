@@ -6,6 +6,7 @@
   "scripts": {
     "start": "node index.js",
     "dev": "node index.js",
+    "quality:gate": "node scripts/quality-gate.js",
     "test": "node --test --test-concurrency=1 --require ./test/setup.js test/*.test.js"
   },
   "dependencies": {

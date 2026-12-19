@@ -22,9 +22,24 @@ const memory = require('../services/memory/indexer');
 const planStore = require('../services/agent/planStore');
 const readiness = require('../services/materials/readiness');
 const prepare = require('../services/materials/prepare');
+const qualityDelivery = require('../services/quality/delivery');
 
 const router = express.Router();
 const now = () => new Date().toISOString();
+
+/**
+ * 章节响应附上最近一次交付门禁状态。
+ *
+ * 状态存在 quality_runs 里（规则 id=deliveryGate），不额外建表；
+ * 没有门禁记录时返回 unchecked，前端不显示徽标，而不是假装「已完成」。
+ */
+async function withQuality(chapter, userId) {
+  if (!chapter) return chapter;
+  const quality = await qualityDelivery
+    .readDeliveryStatus({ userId, workId: chapter.work_id, chapterId: chapter.id })
+    .catch(() => null);
+  return quality ? { ...chapter, quality } : chapter;
+}
 
 /**
  * blocks 为权威数据，同时维护 content 纯文本派生快照。
@@ -41,7 +56,7 @@ router.get('/:id', async (req, res) => {
   try {
     const chapter = await ownedChapter(req.params.id, req.userId);
     if (!chapter) return res.status(404).json({ error: '章节不存在' });
-    res.json(chapter);
+    res.json(await withQuality(chapter, req.userId));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -123,7 +138,7 @@ router.put('/:id', async (req, res) => {
       });
     }
 
-    res.json(await ownedChapter(req.params.id, req.userId));
+    res.json(await withQuality(await ownedChapter(req.params.id, req.userId), req.userId));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

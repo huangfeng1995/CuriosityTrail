@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Space, message, Modal, Input, Tooltip, Dropdown, Spin } from 'antd';
+import { Button, Space, message, Modal, Input, Tooltip, Dropdown, Spin, Popover } from 'antd';
 import {
   SaveOutlined,
   UndoOutlined,
@@ -64,6 +64,36 @@ const EXPORT_FORMATS = [
   { ext: 'md', label: 'Markdown（.md）' },
   { ext: 'txt', label: '纯文本（.txt）' },
 ];
+
+/**
+ * 交付质量徽标的原因弹层。
+ *
+ * 状态来自服务端最近一次交付门禁记录；没有记录时不显示徽标，
+ * 不用「可交付」假装已经检查过。
+ */
+function QualityReasons({ quality }) {
+  const reasons = Array.isArray(quality?.reasons) ? quality.reasons : [];
+  return (
+    <div className="ct-quality-reasons">
+      {reasons.length ? (
+        <ul>
+          {reasons.map((reason, index) => (
+            <li key={`${reason.checkId || 'reason'}-${index}`}>
+              <b>{reason.name || reason.checkId}</b>：{reason.detail}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p>最近一次交付检查没有硬伤。</p>
+      )}
+      {quality?.checkedAt ? (
+        <p className="ct-quality-time">
+          检查时间：{new Date(quality.checkedAt).toLocaleString()}
+        </p>
+      ) : null}
+    </div>
+  );
+}
 
 /**
  * 章节块编辑器。
@@ -753,6 +783,24 @@ export default function ChapterEditor() {
               renameChapter(chapter.id, title);
             }}
           />
+
+          {/* 交付质量徽标：只有跑过门禁的章节才显示，点开看具体硬伤。 */}
+          {chapter.quality && chapter.quality.status !== 'unchecked' ? (
+            <Popover
+              trigger="click"
+              placement="bottomLeft"
+              title={chapter.quality.status === 'pass' ? '可交付' : '草稿'}
+              content={<QualityReasons quality={chapter.quality} />}
+            >
+              <button
+                type="button"
+                className={`ct-quality is-${chapter.quality.status}`}
+                title="点击查看质量检查原因"
+              >
+                {chapter.quality.status === 'pass' ? '可交付' : '草稿'}
+              </button>
+            </Popover>
+          ) : null}
 
           <Space size={6} wrap className="ct-editor-tools">
             <span className="ct-wordcount">

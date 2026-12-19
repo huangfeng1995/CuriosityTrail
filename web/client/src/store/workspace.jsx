@@ -112,6 +112,11 @@ function reducer(state, action) {
           : state.chapter;
       return { ...state, chapters, chapter };
     }
+    // 保存后接口带回最新的交付质量状态：只更新当前章，切章后的旧响应不污染新章。
+    case 'chapter/quality': {
+      if (!state.chapter || state.chapter.id !== action.chapterId) return state;
+      return { ...state, chapter: { ...state.chapter, quality: action.quality } };
+    }
 
     case 'blocks/set':
       return { ...state, blocks: action.blocks };
@@ -280,8 +285,12 @@ export function WorkspaceProvider({ children }) {
   const persist = useCallback(async ({ chapterId, blocks }) => {
     dispatch({ type: 'save/status', status: 'saving' });
     try {
-      await api.put(`/chapters/${chapterId}`, { blocks });
+      const res = await api.put(`/chapters/${chapterId}`, { blocks });
       dispatch({ type: 'save/status', status: 'saved' });
+      // 接口顺带返回最近一次交付门禁状态（pass/draft），章节头徽标据此刷新。
+      if (res?.data?.quality) {
+        dispatch({ type: 'chapter/quality', chapterId, quality: res.data.quality });
+      }
 
       // 保存后增量识别：只送这次改动的 block，debounce 后异步发。
       // 不 await——识别失败或慢都不能拖住保存状态。

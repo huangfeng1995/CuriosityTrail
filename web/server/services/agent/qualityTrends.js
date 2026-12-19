@@ -88,6 +88,9 @@ async function recordRun({ userId, workId, chapterId = '', messageId = '', revie
       ruleName: item.ruleName || '',
       paragraphIndex: Number.isInteger(item.paragraphIndex) ? item.paragraphIndex : null,
       evidence: String(item.evidence || '').slice(0, 300),
+      // 门禁类记录带完整原因（自审意见没有这个字段时为空串），
+      // 前端从历史记录里也要能看清「为什么判草稿」。
+      detail: String(item.detail || '').slice(0, 800),
       suggestion: String(item.suggestion || '').slice(0, 500),
       severity: item.severity || '',
       status: item.status || 'open',

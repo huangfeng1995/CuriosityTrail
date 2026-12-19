@@ -7886,3 +7886,49 @@ textarea.ant-input:-webkit-autofill {
   border-color: var(--cinnabar-soft);
   color: var(--cinnabar);
 }
+
+/* 交付质量徽标：贴在章节标题右侧，点开看硬伤原因。
+   只表示「最近一次交付检查」的结论，不替代作者自己的判断。 */
+.ct-quality {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--ct-r-pill);
+  background: transparent;
+  font-family: inherit;
+  font-size: var(--fs-micro);
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ct-quality.is-pass {
+  border-color: var(--bamboo);
+  color: var(--bamboo);
+}
+.ct-quality.is-draft {
+  border-color: var(--cinnabar-soft);
+  color: var(--cinnabar);
+}
+.ct-quality-reasons {
+  max-width: 420px;
+  font-size: var(--fs-mini);
+  line-height: 1.6;
+}
+.ct-quality-reasons ul {
+  margin: 0;
+  padding-left: 18px;
+}
+.ct-quality-reasons li + li {
+  margin-top: 6px;
+}
+.ct-quality-reasons p {
+  margin: 0;
+}
+.ct-quality-time {
+  margin-top: 8px;
+  color: var(--text-quaternary);
+  font-size: var(--fs-micro);
+}

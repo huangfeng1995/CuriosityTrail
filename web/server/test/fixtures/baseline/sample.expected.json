@@ -1,0 +1,24 @@
+{
+  "_comment": "自造样本的度量快照：钉住 measureText 的口径，防止有人在干净 checkout 下悄悄改松指标。正文不在仓库里（版权原因），这里用自己写的样本 + 哈希代替。",
+  "sha256": "866757b4bd29e7ab996ebc633215740e0a0fb93f332f34d7164c1a65346dcdeb",
+  "measured": {
+    "words": 924,
+    "wordsCjk": 752,
+    "paragraphs": 25,
+    "paragraphMean": 36.96,
+    "paragraphMin": 5,
+    "paragraphMax": 78,
+    "sentenceAvg": 15.1,
+    "sentenceMax": 40,
+    "sentenceCount": 61,
+    "shortSentenceRatio": 47.5,
+    "dialogueRatio": 21.6,
+    "imageryPerKilo": 4.33,
+    "properNounHits": null,
+    "properNounDistinct": null,
+    "properNounPerKilo": null,
+    "properNounDistinctPerKilo": null,
+    "properNounTerms": null,
+    "blacklistHits": []
+  }
+}

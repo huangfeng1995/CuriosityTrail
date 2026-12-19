@@ -75,6 +75,7 @@ const {
 } = require('../services/agent/qualityReview');
 const { parseWorkConfig } = require('../services/agent/qualityConfig');
 const qualityTrends = require('../services/agent/qualityTrends');
+const qualityDelivery = require('../services/quality/delivery');
 const decisions = require('../services/agent/decisions');
 const policyMode = require('../services/agent/policyMode');
 // 按作品的写法配置：形态检查的阈值整轮只解析一次，所有调用点共用同一份 profile。
@@ -4788,6 +4789,51 @@ router.post('/chat', async (req, res) => {
     // 保存助手消息
     const messageId = crypto.randomUUID();
 
+    // ---- 交付质量门禁（确定性，本地） ----
+    //
+    // 只对真正要落进章节的正文跑一次。硬伤未过一律标 draft，
+    // 但正文照常交付：这里不替作者拦稿，只把「这一稿还不能当完成」说清楚。
+    // 门禁自身失败不影响交付，payload 不出现 qualityGate 字段。
+    //
+    // 只认整章交付：写手返回 replace，或 append/insert 的篇幅已经接近半章。
+    // 续写一小段时按整章字数判会误报，那种片段不进门禁。
+    const gateTargetWords = shapeProfile ? Number(shapeProfile.chapterWords) || 0 : 0;
+    const gateContentWords = countWords(payload.content);
+    const gateProse =
+      roleKey === 'writer' &&
+      generatedProse &&
+      Boolean(chapterId) &&
+      String(payload.content || '').trim() &&
+      (payload.action === 'replace' ||
+        gateContentWords >= Math.round((gateTargetWords || 5047) * 0.5));
+
+    if (gateProse) {
+      try {
+        const qualityGate = await qualityDelivery.evaluateDelivery({
+          userId: req.userId,
+          workId,
+          chapterId,
+          messageId,
+          text: payload.content,
+          brief,
+          chapterWords: shapeProfile ? shapeProfile.chapterWords : 0,
+        });
+        payload.qualityGate = qualityGate;
+        console.log(
+          JSON.stringify({
+            event: 'ai_quality_gate',
+            traceId,
+            userId: req.userId,
+            chapterId,
+            status: qualityGate.status,
+            reasons: qualityGate.reasons.length,
+          })
+        );
+      } catch (err) {
+        console.error('[ai] 质量门禁失败（已跳过，不影响交付）:', errorText(err));
+      }
+    }
+
     // 先登记修补任务，再写消息：payload 里要带上任务 id 与缺口，
     // 前端收到 action/done 就能立刻显示「后台修订中」。
     // 唯一索引兜底「同章同时只允许一个任务」：插入失败就跳过修补，
@@ -4965,6 +5011,8 @@ router.post('/chat', async (req, res) => {
       shapeRepair: payload.shapeRepair || null,
       // 写后质量自审结果。未触发时不带这个字段，保持与旧版本一致。
       ...(payload.qualityReview ? { qualityReview: payload.qualityReview } : {}),
+      // 交付质量状态（pass=可交付 / draft=草稿）与原因列表。未跑门禁时不带。
+      ...(payload.qualityGate ? { qualityGate: payload.qualityGate } : {}),
     });
     send({
       type: 'done',
@@ -4983,6 +5031,8 @@ router.post('/chat', async (req, res) => {
       // 形态缺口与修补任务同样在 done 里带一份：事件顺序变化时不丢面板。
       shapeShortfall,
       shapeRepair: payload.shapeRepair || null,
+      // 交付质量状态随 done 再带一份：前端刷新章节徽标时不必等下一次 GET。
+      ...(payload.qualityGate ? { qualityGate: payload.qualityGate } : {}),
     });
 
     // ---- 后台形态修补（先交付、后台再修）----
