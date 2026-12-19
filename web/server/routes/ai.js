@@ -50,9 +50,12 @@ const {
   groundCorpus,
 } = require('../services/agent/beatPlan');
 const planBrief = require('../services/agent/planBrief');
+const planReview = require('../services/agent/planReview');
+const chapterTaskService = require('../services/agent/chapterTask');
 const researchPull = require('../services/agent/researchPull');
 const historyVerify = require('../services/agent/historyVerify');
 const planStore = require('../services/agent/planStore');
+const generationProgress = require('../services/agent/generationProgress');
 const backgroundFacts = require('../services/pipeline/backgroundFacts');
 const referenceAnchor = require('../services/agent/referenceAnchor');
 const segmentWriter = require('../services/agent/segmentWriter');
@@ -75,6 +78,7 @@ const {
 } = require('../services/agent/qualityReview');
 const { parseWorkConfig } = require('../services/agent/qualityConfig');
 const qualityTrends = require('../services/agent/qualityTrends');
+const qualityDelivery = require('../services/quality/delivery');
 const decisions = require('../services/agent/decisions');
 const policyMode = require('../services/agent/policyMode');
 // 按作品的写法配置：形态检查的阈值整轮只解析一次，所有调用点共用同一份 profile。
@@ -122,6 +126,22 @@ const ROUND_BUDGET_MS = 840000;
 const QUALITY_JUDGE_TIMEOUT_MS = 45000;
 /** 写后质量自审：单轮定点改写的上限。失败保留现有正文，不阻塞交付。 */
 const QUALITY_REVISE_TIMEOUT_MS = 90000;
+/**
+ * 动笔前的计划评审：模型判定一次的上限。
+ *
+ * 只读计划、不写正文，30s 足够；超时按「只做确定性检查」继续，
+ * 不把整轮写作拖死，但结果里会明写语义层没跑成。
+ */
+const PLAN_REVIEW_TIMEOUT_MS = 30000;
+/** 计划评审未过时自动重排的次数上限：只给一次，避免陷入重排循环。 */
+const PLAN_REVIEW_REPLAN_LIMIT = 1;
+/**
+ * 自动重排前至少要剩下的整轮预算。
+ *
+ * 重排一次 + 复审一次最坏 75s，再给正文留 150s 起稿与 30s 自检；
+ * 预算不够时不再重排，直接把问题交给作者决定。
+ */
+const PLAN_REVIEW_REPLAN_RESERVE_MS = 180000;
 
 /**
  * 把模型给的字段转成可显示的文本。
@@ -758,12 +778,21 @@ router.post('/chat', async (req, res) => {
     excludeRefIds = [],
     replaceMessageId = '',
     resumePlanId = '',
+    chapterTask = null,
+    // 中断续跑：作者在写作台点「继续生成」时为 true。
+    resumeGeneration = false,
   } = req.body || {};
   let retrieval = Array.isArray(req.body?.retrieval) ? req.body.retrieval : [];
 
   if (!message || !String(message).trim()) {
     return res.status(400).json({ error: '消息内容不能为空' });
   }
+
+  // 本章任务书：写作台里作者填的硬约束（要发生什么/谁在场/目标字数/禁止…）。
+  // 归一化后拼成一段提示词，brief、规划器与写手共用；目标字数只影响这一轮，
+  // 不改作品配置。空任务书完全不改变原有链路。
+  const task = chapterTaskService.normalizeTask(chapterTask);
+  const taskBlock = chapterTaskService.formatTaskBlock(task);
 
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -1202,6 +1231,11 @@ router.post('/chat', async (req, res) => {
           // 文风卡读取失败不影响写作，也不改变写法配置。
           console.error('[ai] 读取文风卡失败（忽略冲突检查）:', styleErr.message);
         }
+        // 本章任务书写了目标字数：按同一套派生规则重算篇幅，
+        // 只作用于这一轮，不改作品的写法配置。
+        if (task && task.targetWords) {
+          writingConfigValue = { ...writingConfigValue, chapterWords: task.targetWords };
+        }
         shapeProfile = resolveShapeProfile(writingConfigValue);
         if (Number.isFinite(styleDialogueTarget)) {
           shapeProfile = Object.freeze({ ...shapeProfile, styleDialogueTarget });
@@ -1293,6 +1327,13 @@ router.post('/chat', async (req, res) => {
     let reusedPlan = null;
     let brief = null;
     let briefCoverageResult = null;
+    // 计划评审结果：动笔前的五个维度判定（规则层 + 模型层）。
+    // 非空且 pass=false 时本轮不开写，转成暂停点交给作者。
+    let planReviewResult = null;
+    // 评审触发的自动重排次数（与 brief 缺口的重排分开计数）。
+    let planReviewReplans = 0;
+    // 本轮是否复用已落库的拍表：评审失败时要用它决定「重排」还是「停」。
+    let reusedPlanRowId = '';
     // 写手 → 资料员：本章取到的具名素材与调用记账。
     let research = null;
     let researchCalls = 0;
@@ -1306,6 +1347,24 @@ router.post('/chat', async (req, res) => {
     // HP12 暂停点：本轮要么停下来等作者选（pausePlan），要么带着已选的约束写（chosenOption）。
     let pausePlan = null;
     let chosenOption = null;
+    // 本轮用的拍表 id（中断续跑要按它取回同一份计划；也是进度行的来源标记）。
+    let generationPlanId = '';
+    // 中断续跑读到的那一行进度；null 表示这一轮是普通一轮。
+    let resumeState = null;
+
+    if (resumeGeneration && chapterId) {
+      try {
+        resumeState = await generationProgress.load(chapterId);
+      } catch (err) {
+        console.error('[ai] 读取中断进度失败（按普通一轮处理）:', errorText(err));
+      }
+      // 没有进度行（已交付/已丢弃/从没写过）：如实说一句，然后当普通一轮。
+      // 不能静默当成续跑——那样写手会从第一拍开始，和作者点「继续」的预期不符。
+      if (!resumeState || !resumeState.completedBeats.length) {
+        resumeState = null;
+        send({ type: 'notice', content: '这一章没有可接着写的进度，已按普通一轮开始。' });
+      }
+    }
 
     if (planningEnabled) {
       send({ type: 'agent_thinking', label: '正在规划本章节拍' });
@@ -1358,10 +1417,30 @@ router.post('/chat', async (req, res) => {
         // 改过）就当作过期，照常重排；旧行保留在库里，便于排查。
         try {
           const reusable = await planStore.loadReusablePlan({ workId, chapterId });
-          if (reusable && reusable.plan) {
+          // 上次评审没过、作者也没放行的计划不再复用：作者这一轮往往是来补充
+          // 材料的，复用旧计划等于把他的补充挡在规划之外，评审只会再用同样的
+          // 理由停一次。按新指令重新规划，评审也会按新计划重跑。
+          const reusableReview = reusable && reusable.plan ? reusable.plan.planReview : null;
+          const reviewBlocksReuse = Boolean(
+            reusableReview && reusableReview.pass === false && reusableReview.accepted !== true
+          );
+          if (reviewBlocksReuse) {
+            console.log(
+              JSON.stringify({
+                event: 'ai_plan_reuse_blocked',
+                traceId,
+                userId: req.userId,
+                chapterId,
+                reason: 'plan_review_failed',
+                blocks: reusableReview.stats ? reusableReview.stats.blocks : 0,
+              })
+            );
+          }
+          if (reusable && reusable.plan && !reviewBlocksReuse) {
             reusedPlan = reusable.plan;
             beatPlan = reusable.plan;
             brief = reusable.brief || null;
+            reusedPlanRowId = (reusable.row && reusable.row.id) || '';
             planDegraded = 'reused';
             send({ type: 'agent_thinking', label: '复用本章已有节拍表' });
 
@@ -1421,6 +1500,11 @@ router.post('/chat', async (req, res) => {
         ).catch(() => []);
         if (!reusedPlan) {
           briefSystemPrompt = planContext.messages[0].content;
+          // 任务书放在 brief 之前：brief 与规划器都要按作者的直接要求排，
+          // 不能让模型自己从大纲里猜「这一章要发生什么」。
+          if (taskBlock) {
+            briefSystemPrompt = `${briefSystemPrompt}\n\n---\n\n${taskBlock}`;
+          }
           try {
           const missingMaterials = await all(
             `SELECT title FROM materials
@@ -1902,18 +1986,166 @@ router.post('/chat', async (req, res) => {
           beatPlan = best.plan;
           gap = best.gap;
 
-          if (brief) {
-            // 重排仍可能把托付留在章末钩子里：按 slot 做一次确定性落位，
-            // 只改目标拍的目标文案，不新增人物、不改写手提示词。
-            const placed = planBrief.placeHandoverInPlan(beatPlan, gap.coverage);
-            beatPlan = placed.plan;
-            const coverage = planBrief.briefCoverage(brief, beatPlan);
+          // brief 落位：重排之后的拍表可能把托付留在章末钩子里，按 slot 做一次
+          // 确定性落位（只改目标拍的目标文案，不新增人物、不改写手提示词）。
+          // 收成闭包是因为评审触发重排后还要再跑一次同一套落位与覆盖核对。
+          const applyBriefPlacement = (plan) => {
+            if (!brief) return { plan, coverage: null };
+            const placed = planBrief.placeHandoverInPlan(plan, evaluatePlanGaps(plan).coverage);
+            const coverage = planBrief.briefCoverage(brief, placed.plan);
             // 交付拍号写回 brief：写手指令和重复自检都要具体到第几拍。
-            brief.handoverBeat = planBrief.handoverBeatId(brief, beatPlan);
-            briefCoverageResult = coverage;
-            gap = evaluatePlanGaps(beatPlan);
-          } else {
-            gap = evaluatePlanGaps(beatPlan);
+            brief.handoverBeat = planBrief.handoverBeatId(brief, placed.plan);
+            return { plan: placed.plan, coverage };
+          };
+
+          const placement = applyBriefPlacement(beatPlan);
+          beatPlan = placement.plan;
+          briefCoverageResult = placement.coverage;
+          gap = evaluatePlanGaps(beatPlan);
+
+          // ---- 动笔前的计划评审 ----
+          //
+          // 正文还没写：这一章有没有真正的冲突、选择有没有代价、动机成不成立、
+          // 信息释放有没有节奏、章末钩子是否具体。规则层本地判（0 次调用），
+          // 语义层走模型；提示词独立于写手，只给它计划与人物卡/设定/上一章摘要。
+          //
+          // 不通过不硬写：
+          //   1. 新规划的计划先自动重排一次，按评审问题改；只接受阻断更少的版本；
+          //   2. 仍不通过就停下来，计划落成 draft，发 plan_ready 让作者改事件链、
+          //      补充材料，或明确「已知风险仍按这版写」；
+          //   3. 复用旧拍表时，已通过（或作者已放行）的不重复评审；没审过或
+          //      上次没过且作者没放行的才重审。
+          if (!roundSignal.aborted && process.env.PLAN_REVIEW !== 'off') {
+            const previousReview = beatPlan && beatPlan.planReview;
+            const needReview = reusedPlan
+              ? !previousReview ||
+                (previousReview.pass === false && previousReview.accepted !== true)
+              : true;
+
+            if (needReview) {
+              const reviewContext = planReview.pickContext(planContext.messages[0].content);
+              const runReview = (plan) =>
+                planReview.reviewPlan({
+                  provider,
+                  plan,
+                  brief,
+                  context: reviewContext,
+                  options: {
+                    temperature: 0.2,
+                    model: role?.model && name === 'deepseek' ? role.model : undefined,
+                    thinking: 'disabled',
+                    signal: AbortSignal.any([
+                      roundSignal,
+                      AbortSignal.timeout(PLAN_REVIEW_TIMEOUT_MS),
+                    ]),
+                  },
+                });
+
+              send({ type: 'agent_thinking', label: '正在评审本章计划（冲突/代价/动机/节奏/钩子）' });
+              planReviewResult = await runReview(beatPlan).catch((err) => {
+                console.error('[ai] 计划评审失败（按规则层结论继续）:', err.message);
+                return null;
+              });
+
+              if (planReviewResult) {
+                const budgetLeft = ROUND_BUDGET_MS - (Date.now() - startedAt);
+                if (
+                  !planReviewResult.pass &&
+                  !reusedPlan &&
+                  planReviewReplans < PLAN_REVIEW_REPLAN_LIMIT &&
+                  budgetLeft > PLAN_REVIEW_REPLAN_RESERVE_MS &&
+                  !roundSignal.aborted
+                ) {
+                  send({ type: 'agent_thinking', label: '计划评审未过，正在按问题重排一次' });
+                  const replanOut = await generateBeatPlan({
+                    provider,
+                    systemPrompt: briefSystemPrompt,
+                    instruction:
+                      `${String(message)}\n\n` +
+                      planReview.buildReplanInstruction(planReviewResult),
+                    options: makePlanOptions(),
+                    planMode,
+                    ground: planGround,
+                    allowedTypes: allowedBeatTypes,
+                    previousMainType,
+                    profile: shapeProfile,
+                  }).catch((err) => {
+                    console.error('按计划评审重排失败，保留当前节拍表：', err.message);
+                    return { plan: null, errors: [] };
+                  });
+
+                  if (replanOut.plan) {
+                    planReviewReplans += 1;
+                    let nextPlan = reconcilePlanTargets(replanOut.plan, shapeProfile);
+                    if (planMode === 'outline' && brief) {
+                      planBrief.forceOpeningLoss(nextPlan, brief);
+                    }
+                    const nextPlacement = applyBriefPlacement(nextPlan);
+                    nextPlan = nextPlacement.plan;
+                    const nextReview = await runReview(nextPlan).catch(() => null);
+                    // 只接受阻断更少的版本：重排把已经合格的情节一起改坏的，不要。
+                    if (nextReview && nextReview.stats.blocks < planReviewResult.stats.blocks) {
+                      beatPlan = nextPlan;
+                      briefCoverageResult = nextPlacement.coverage;
+                      gap = evaluatePlanGaps(beatPlan);
+                      planReviewResult = nextReview;
+                      // 旧的 salvaged 标记属于上一版拍表，换成新版本的。
+                      for (let i = planNotes.length - 1; i >= 0; i -= 1) {
+                        if (planNotes[i].startsWith('plan_salvaged:')) planNotes.splice(i, 1);
+                      }
+                      if (nextPlan.salvaged) {
+                        planNotes.push(
+                          `plan_salvaged:${
+                            (replanOut.errors || []).slice(0, 3).join('；') || '结构不合格'
+                          }`
+                        );
+                      }
+                    }
+                  }
+                }
+
+                // 评审结论随计划走：复用同一份计划时不必再花一次模型调用。
+                beatPlan.planReview = planReviewResult;
+                // 复用轮次不改写整行（避免刷新时间戳），但审过的结论要落回去，
+                // 否则下一轮会为同一份没变过的计划再审一次。
+                if (reusedPlan && reusedPlanRowId && planReviewResult.pass) {
+                  try {
+                    await planStore.savePlanReview({
+                      planId: reusedPlanRowId,
+                      review: planReviewResult,
+                    });
+                  } catch (err) {
+                    console.error('[ai] 计划评审结论落库失败（不影响本轮写作）:', err.message);
+                  }
+                }
+                console.log(
+                  JSON.stringify({
+                    event: 'ai_plan_review',
+                    traceId,
+                    userId: req.userId,
+                    role: roleKey,
+                    chapterId,
+                    pass: planReviewResult.pass,
+                    blocks: planReviewResult.stats.blocks,
+                    warns: planReviewResult.stats.warns,
+                    model: planReviewResult.stats.model,
+                    replans: planReviewReplans,
+                    findings: planReviewResult.findings
+                      .slice(0, 8)
+                      .map((finding) => `${finding.dimension}${finding.beatId ? `@${finding.beatId}` : ''}`),
+                  })
+                );
+                send({
+                  type: 'plan_review',
+                  chapterId,
+                  pass: planReviewResult.pass,
+                  summary: planReviewResult.summary,
+                  findings: planReviewResult.findings.slice(0, 12),
+                  stats: planReviewResult.stats,
+                  replans: planReviewReplans,
+                });
+              }
+            }
           }
 
           const degradedParts = planNotes.slice();
@@ -1949,6 +2181,23 @@ router.post('/chat', async (req, res) => {
                 .join('|')}`
             );
           }
+          // 计划评审的结论进 plan_degraded：通过但带提醒与未通过都要能复盘。
+          if (planReviewResult) {
+            if (!planReviewResult.pass) {
+              degradedParts.push(
+                `plan_review_failed:${planReviewResult.findings
+                  .filter((finding) => finding.severity === 'block')
+                  .slice(0, 4)
+                  .map((finding) => `${finding.dimension}${finding.beatId ? `@${finding.beatId}` : ''}`)
+                  .join('、')}`
+              );
+            } else if (planReviewResult.stats.warns) {
+              degradedParts.push(`plan_review_warn:${planReviewResult.stats.warns}`);
+            }
+            if (planReviewResult.stats.model === 'failed') {
+              degradedParts.push('plan_review_model:failed');
+            }
+          }
           planDegraded = [reusedPlan ? 'reused' : '', degradedParts.join('|')]
             .filter(Boolean)
             .join('|');
@@ -1967,7 +2216,12 @@ router.post('/chat', async (req, res) => {
           //
           // 有暂停点时状态写 awaiting_choice 并把选项一起存下来：
           // 断流、关页面后靠这一行恢复，不重新规划、也不替作者选。
+          //
+          // 计划评审没过时状态写 draft：这一版还不能拿去写，但必须留档，
+          // 作者要在「本章事件链」里看到它、改它。
           const freshPause = pipelineEnabled ? planStore.pausePointOf(beatPlan) : null;
+          const reviewBlocked = Boolean(planReviewResult && !planReviewResult.pass);
+          let effectivePlanId = reusedPlan ? reusedPlanRowId : '';
           if (!reusedPlan) {
             try {
               const savedPlanId = await planStore.saveChapterPlan({
@@ -1975,9 +2229,10 @@ router.post('/chat', async (req, res) => {
                 chapterId,
                 plan: beatPlan,
                 brief,
-                status: freshPause ? 'awaiting_choice' : 'confirmed',
+                status: reviewBlocked ? 'draft' : freshPause ? 'awaiting_choice' : 'confirmed',
                 options: freshPause ? freshPause.options : [],
               });
+              effectivePlanId = savedPlanId;
               // 事件链已落库：编辑区顶部入口据此显示「AI 拟的，可改」。
               // 这只是一条同步信号，不替代正文 action，也不进会话历史。
               send({
@@ -1990,7 +2245,7 @@ router.post('/chat', async (req, res) => {
               // 不是他自己的大纲，也不是某篇范文的固定套路。
               // 不额外停下等确认：写作页保持简单，作者想改随时能在
               // 章节「⋯ → 本章事件链」里改，再按改后的版本重写。
-              if (!freshPause && beatPlan.chainSource === 'draft') {
+              if (!freshPause && !reviewBlocked && beatPlan.chainSource === 'draft') {
                 send({
                   type: 'notice',
                   content:
@@ -2011,6 +2266,21 @@ router.post('/chat', async (req, res) => {
               // 落库失败就不停：暂停点依赖 planId 恢复，没有行就没法续。
               console.error('[ai] 拍表落库失败，本轮照常写作:', err.message);
             }
+          }
+
+          // 计划评审没过：不管有没有关键抉择暂停点，本轮都不开写。
+          // 没有 planId 就没法恢复（保存失败），此时按「不写 + 说明」处理，
+          // 不退回直写——那正是这道门禁要拦住的情况。
+          // 中断续跑用的拍表 id：进度行按它记录，继续时才能确认读的是同一份计划。
+          generationPlanId = effectivePlanId;
+          if (reviewBlocked) {
+            pausePlan = {
+              planId: effectivePlanId,
+              beatId: freshPause ? freshPause.beatId : '',
+              goal: freshPause ? freshPause.goal : '',
+              options: freshPause ? freshPause.options : [],
+              review: planReviewResult,
+            };
           }
 
           // 把「本章计划揭示的事实」真正接进知情边界。
@@ -2100,11 +2370,11 @@ router.post('/chat', async (req, res) => {
           send({ type: 'notice', content: '本章节拍规划没有成功，这一轮按直写处理（未规划）。' });
         }
 
-        // ---- 关键抉择暂停点（HP12）----
+        // ---- 关键抉择暂停点（HP12）/ 计划评审未过 ----
         //
         // 有暂停点时本轮到此为止：不调用写手、不落助手消息。
-        // 计划行已经按 awaiting_choice 落库，作者选完再发起同一轮写作，
-        // 走的是计划复用（0 次规划调用）而不是整章重跑。
+        // 计划行已经按 awaiting_choice（或评审未过时 draft）落库，
+        // 作者选完再发起同一轮写作，走的是计划复用（0 次规划调用）而不是整章重跑。
         if (pausePlan && !roundSignal.aborted) {
           send({
             type: 'plan_ready',
@@ -2116,13 +2386,15 @@ router.post('/chat', async (req, res) => {
             // 整份拍表一并给出：作者要「看一眼」的就是它。
             beats: (beatPlan && beatPlan.beats) || [],
             chapterGoal: (beatPlan && beatPlan.chapterGoal) || '',
+            // 计划评审未过时一并给出结论：作者要知道停在哪、为什么停。
+            ...(pausePlan.review ? { review: pausePlan.review } : {}),
           });
           send({
             type: 'done',
             conversationId: conversation.id,
             userMessageId: insertedUserMessageId || (reusedUserMessage && reusedUserMessage.id) || '',
             provider: name,
-            stopReason: 'plan_paused',
+            stopReason: pausePlan.review ? 'plan_review_failed' : 'plan_paused',
             traceId,
           });
           console.log(
@@ -2134,6 +2406,8 @@ router.post('/chat', async (req, res) => {
               planId: pausePlan.planId,
               beatId: pausePlan.beatId,
               options: pausePlan.options.length,
+              reason: pausePlan.review ? 'plan_review_failed' : 'plan_paused',
+              reviewBlocks: pausePlan.review ? pausePlan.review.stats.blocks : 0,
             })
           );
           return;
@@ -2143,6 +2417,25 @@ router.post('/chat', async (req, res) => {
         planDegraded = err.code === 'AI_TIMEOUT' ? 'timeout' : 'error';
         console.error('节拍规划失败：', err.message);
       }
+    }
+
+    // ---- 本章任务书（作者填写） ----
+    //
+    // 放在拍表、brief 与暂停点约束之后：作者在这里写的要求最具体，
+    // 冲突时以它为准。没有任务书时一个字符都不加，旧链路完全不变。
+    if (taskBlock) {
+      chatMessages[0].content += `\n\n---\n\n${taskBlock}`;
+      console.log(
+        JSON.stringify({
+          event: 'ai_chapter_task',
+          traceId,
+          userId: req.userId,
+          role: roleKey,
+          chapterId,
+          fields: Object.keys(task || {}).filter((key) => task[key]),
+          targetWords: task ? task.targetWords : 0,
+        })
+      );
     }
 
     // ---- 范文编排锚点（作者授权后） ----
@@ -2247,6 +2540,37 @@ router.post('/chat', async (req, res) => {
     let segmentRun = null;
     let isEmptyReply = false;
 
+    // ---- 中断续跑：只补没写完的拍 ----
+    //
+    // 上一次整章起稿在分段途中断开时，库里留着一行进度（已完成的拍 + 部分正文）。
+    // 继续时以那份正文为前文，只对剩余拍分组起稿，不从头重写；
+    // 拍都写完了就一组都不调，直接拿已有正文走后面的自检与交付。
+    let draftPlan = beatPlan;
+    let resumeBase = '';
+    if (resumeState) {
+      if (!beatPlan) {
+        // 计划取不回来（被清掉或大纲改过）：这次做不到「只补剩余」，
+        // 如实告诉作者，并按普通一轮重新规划，不偷偷改写成全章重跑。
+        send({ type: 'notice', content: '上次的计划已失效，这一轮从规划重新开始。' });
+        await generationProgress.clear(chapterId).catch(() => {});
+        resumeState = null;
+      } else {
+        const doneBeats = new Set(resumeState.completedBeats);
+        const remainingBeats = beatPlan.beats.filter((beat) => !doneBeats.has(beat.id));
+        resumeBase = resumeState.partialText || '';
+        draftPlan = { ...beatPlan, beats: remainingBeats };
+        send({
+          type: 'resume_state',
+          chapterId,
+          // 让作者看到「接着哪儿写」，而不是以为又从第一句开始了。
+          totalBeats: beatPlan.beats.length,
+          completedBeats: doneBeats.size,
+          remainingBeats: remainingBeats.map((beat) => beat.id),
+          partialChars: countWords(resumeBase),
+        });
+      }
+    }
+
     if (planningEnabled && beatPlan) {
       // ---- 分段起稿 ----
       //
@@ -2289,7 +2613,10 @@ router.post('/chat', async (req, res) => {
 
       const segmentStartedAt = Date.now();
       segmented = await segmentWriter.draftInSegments({
-        plan: beatPlan,
+        plan: draftPlan,
+        // 续跑时把上次已写的正文当作前文：拼接、尾段衔接、去重都按它来，
+        // 这样「只补剩余」不会和已有正文接不上，也不会重复开头。
+        existingBody: resumeBase,
         brief,
         // 前情账本用它识别人物；没有人物卡时退回空数组，账本仍会给出事件与道具。
         characters: planCharacterNames,
@@ -2315,6 +2642,29 @@ router.post('/chat', async (req, res) => {
               ? `第 ${index + 1}/${total} 组写短了，正在续写`
               : `正在写第 ${index + 1}/${total} 组（${beatIds.join('、')}）`;
           send({ type: 'agent_thinking', label });
+        },
+        // 每组定稿就把进度落库：断线/刷新时「已写到哪、写了什么」都在库里，
+        // 不依赖客户端有没有收到 token。写库失败只记日志，不能挡住写作。
+        onGroupDone: ({ index, total, beatIds, text: groupText }) => {
+          if (!chapterId || !workId) return;
+          const done = new Set(resumeState ? resumeState.completedBeats : []);
+          beatIds.forEach((id) => done.add(id));
+          const partialText = [resumeBase, groupText].filter(Boolean).join('\n\n');
+          generationProgress
+            .save({
+              chapterId,
+              workId,
+              status: generationProgress.STATUS.RUNNING,
+              planId: generationPlanId,
+              completedBeats: [...done],
+              totalBeats: beatPlan.beats.length,
+              groupsDone: index + 1,
+              groupsTotal: total,
+              partialText,
+            })
+            .catch((err) => {
+              console.error('[ai] 起稿进度落库失败（不影响写作）:', errorText(err));
+            });
         },
       });
 
@@ -2797,6 +3147,9 @@ router.post('/chat', async (req, res) => {
           const rewrite = await segmentWriter.rewriteMissingGroups({
             plan: beatPlan,
             groups: segmented.groups,
+            // 续跑时前面那段是上次已经写好的正文：重写只处理本次的组，
+            // 不传 existingBody 会把已有正文从成品里丢掉。
+            existingBody: resumeBase,
             coverage: beatCheck,
             brief,
             mustReveal: revealMissing.map((fact) =>
@@ -3208,6 +3561,8 @@ router.post('/chat', async (req, res) => {
           const expandedBody = await segmentWriter.expandMissingBeats({
             plan: beatPlan,
             groups: segmented.groups,
+            // 续跑时扩写也只补本次的组，已有正文要一起拼回去。
+            existingBody: resumeBase,
             expandShots: shortShots,
             profile: shapeProfile,
             runSegment: segmentRun,
@@ -3397,6 +3752,8 @@ router.post('/chat', async (req, res) => {
           const topUp = await segmentWriter.rewriteMissingGroups({
             plan: beatPlan,
             groups: segmented.groups,
+            // 同上：续跑时补对白也不能把上次写好的那一段丢掉。
+            existingBody: resumeBase,
             // 只补对白：把覆盖类问题清零，避免这次兜底又被缺拍/揭示占用配额。
             coverage: { ...beatCheck, missing: [], weak: [], handoverDuplicated: [] },
             shapeViolations: [lowRow],
@@ -3675,7 +4032,6 @@ router.post('/chat', async (req, res) => {
         if (configInvalid) {
           console.error('[ai] 质量自审配置非法（已跳过）:', String(rawQuality).slice(0, 80));
         }
-        allowEditUserText = Boolean(qConfig && qConfig.allowEditUserText);
         if (!configInvalid && qConfig && qConfig.enabled) {
           if (qualityDecision.source === 'gatekeeper') {
             await decisions.record({
@@ -3836,6 +4192,10 @@ router.post('/chat', async (req, res) => {
             };
 
             // 确定性判定 + 模型判定。模型层失败只跳过模型层，确定性结论保留。
+            //
+            // 返回值里的 modelOk 是「模型这一层这次给了可信结论吗」：
+            // 调用抛错或输出解析不出 {"findings":[...]} 时都是 false。
+            // 复查不可信时不能当成「全部通过」，调用方要沿用上一轮的未解决项。
             const evaluateOnce = async (text) => {
               const detFindings = evaluateDeterministic({ text, context: judgeContext }).findings.filter(
                 (finding) => activeSet.has(finding.ruleId)
@@ -3845,21 +4205,27 @@ router.post('/chat', async (req, res) => {
                 ? evaluateAnchors({ text, anchors: activeAnchors, chapterSeq })
                 : [];
               let modelFindings = [];
+              let modelOk = false;
               try {
                 const raw = await judgeOnce(text);
-                modelFindings = normalizeModelFindings(raw, {
+                const normalized = normalizeModelFindings(raw, {
                   text,
                   rules: activeRules,
-                }).findings;
+                });
+                modelFindings = normalized.findings;
+                modelOk = normalized.parsed;
               } catch (err) {
                 console.error('[ai] 质量自审判定调用失败（已跳过模型层）:', err.message);
               }
-              return qualityTrends.applyMutes(
-                withSeverityPolicy(
-                  mergeFindings([...detFindings, ...anchorFindings], modelFindings)
-                ),
-                qualityMutes
-              ).findings;
+              return {
+                modelOk,
+                findings: qualityTrends.applyMutes(
+                  withSeverityPolicy(
+                    mergeFindings([...detFindings, ...anchorFindings], modelFindings)
+                  ),
+                  qualityMutes
+                ).findings,
+              };
             };
 
             // allowEditUserText=false：先取本次写作前的正文。若某条改写的
@@ -3879,8 +4245,15 @@ router.post('/chat', async (req, res) => {
 
             let text = String(payload.content);
             const initialStartedAt = Date.now();
-            let findings = await evaluateOnce(text);
+            // 初判不可信（模型输出解析不了）时，模型层的结论是「未知」：
+            // 确定性层照常生效，但不据此收口成「通过」，交给后面的交付判断。
+            const initialPass = await evaluateOnce(text);
+            let findings = initialPass.findings;
             let actionable = findings.filter(needsFix);
+            let recheckUnknown = false;
+            // 初判结果单独留一份：下面的 findings 会被逐轮改写覆盖，
+            // 决策日志里的「一开始有几条、其中几条要改」必须读这一刻的值。
+            const initialEvaluation = { findings: [...findings] };
             const seenFindings = new Map();
             const seenRules = new Set();
             const record = (list) => {
@@ -3957,10 +4330,22 @@ router.post('/chat', async (req, res) => {
               }
 
               // 改写后重跑判定：修好的不再出现，新引入的问题也会被抓到。
+              //
+              // 复查不可信（模型输出解析不了 / 调用抛错）时只能判「未知」：
+              // 保留这一轮未解决的 findings，不改判成已修复，也不清空。
+              // 否则「复查没读到」会被当成「复查通过」，把硬伤记成已修好。
               if (applied > 0) {
-                findings = await evaluateOnce(text);
-                actionable = findings.filter(needsFix);
-                record(findings);
+                const recheck = await evaluateOnce(text);
+                if (recheck.modelOk) {
+                  findings = recheck.findings;
+                  actionable = findings.filter(needsFix);
+                  record(findings);
+                } else {
+                  recheckUnknown = true;
+                  console.error(
+                    '[ai] 质量自审复查不可信（保留未解决项）: 模型输出无法解析'
+                  );
+                }
               }
 
               console.log(
@@ -3973,6 +4358,8 @@ router.post('/chat', async (req, res) => {
                   applied,
                   rejected: rejected.length,
                   unresolved: actionable.length,
+                  // 复查不可信时 unresolved 沿用上一轮，必须让这一位能看出来。
+                  recheckUnknown,
                   durationMs: Date.now() - roundStartedAt,
                 })
               );
@@ -4430,6 +4817,17 @@ router.post('/chat', async (req, res) => {
     payload.planBrief = brief
       ? { items: brief.items.slice(0, 12), dropped: (brief.dropped || []).slice(0, 5) }
       : null;
+    // 动笔前的计划评审结论：通过的提醒与未通过的阻断项都随消息留档。
+    // 正文已经写出来的轮次里，这份结论说明「这版计划当初是怎么过的门」。
+    payload.planReview = planReviewResult
+      ? {
+          pass: planReviewResult.pass,
+          summary: planReviewResult.summary,
+          stats: planReviewResult.stats,
+          findings: planReviewResult.findings.slice(0, 12),
+          replans: planReviewReplans,
+        }
+      : null;
     payload.briefCoverage = briefCoverageResult;
     // 最终交付使用的节拍表（可能是重排后的版本，不是第一次生成的）：
     // 复盘时按它核对功能分类、对手落位与交付拍号。
@@ -4788,6 +5186,51 @@ router.post('/chat', async (req, res) => {
     // 保存助手消息
     const messageId = crypto.randomUUID();
 
+    // ---- 交付质量门禁（确定性，本地） ----
+    //
+    // 只对真正要落进章节的正文跑一次。硬伤未过一律标 draft，
+    // 但正文照常交付：这里不替作者拦稿，只把「这一稿还不能当完成」说清楚。
+    // 门禁自身失败不影响交付，payload 不出现 qualityGate 字段。
+    //
+    // 只认整章交付：写手返回 replace，或 append/insert 的篇幅已经接近半章。
+    // 续写一小段时按整章字数判会误报，那种片段不进门禁。
+    const gateTargetWords = shapeProfile ? Number(shapeProfile.chapterWords) || 0 : 0;
+    const gateContentWords = countWords(payload.content);
+    const gateProse =
+      roleKey === 'writer' &&
+      generatedProse &&
+      Boolean(chapterId) &&
+      String(payload.content || '').trim() &&
+      (payload.action === 'replace' ||
+        gateContentWords >= Math.round((gateTargetWords || 5047) * 0.5));
+
+    if (gateProse) {
+      try {
+        const qualityGate = await qualityDelivery.evaluateDelivery({
+          userId: req.userId,
+          workId,
+          chapterId,
+          messageId,
+          text: payload.content,
+          brief,
+          chapterWords: shapeProfile ? shapeProfile.chapterWords : 0,
+        });
+        payload.qualityGate = qualityGate;
+        console.log(
+          JSON.stringify({
+            event: 'ai_quality_gate',
+            traceId,
+            userId: req.userId,
+            chapterId,
+            status: qualityGate.status,
+            reasons: qualityGate.reasons.length,
+          })
+        );
+      } catch (err) {
+        console.error('[ai] 质量门禁失败（已跳过，不影响交付）:', errorText(err));
+      }
+    }
+
     // 先登记修补任务，再写消息：payload 里要带上任务 id 与缺口，
     // 前端收到 action/done 就能立刻显示「后台修订中」。
     // 唯一索引兜底「同章同时只允许一个任务」：插入失败就跳过修补，
@@ -4935,6 +5378,10 @@ router.post('/chat', async (req, res) => {
       memoryConv.forgetMessage({ userId: req.userId, messageId: replacedMessage.id });
     }
 
+    // 这一轮已经产出可交付的正文：中断进度到此为止。
+    // 不清的话，作者刷新后会看到「上次生成中断」，但半截稿已经被这份正文取代了。
+    await generationProgress.clear(chapterId).catch(() => {});
+
     send({
       type: 'action',
       action: payload.action,
@@ -4953,6 +5400,8 @@ router.post('/chat', async (req, res) => {
       beatCheck: payload.beatCheck || null,
       planDegraded: payload.planDegraded || '',
       planBrief: payload.planBrief || null,
+      // 计划评审结论：前端据此在气泡上显示「计划评审」一行（通过/提醒/阻断）。
+      planReview: payload.planReview || null,
       beatPlan: payload.beatPlan || null,
       // 资料员取材：调用数、耗时、可用项与拒绝项（前端可只用于复盘）。
       research: payload.research || null,
@@ -4965,6 +5414,8 @@ router.post('/chat', async (req, res) => {
       shapeRepair: payload.shapeRepair || null,
       // 写后质量自审结果。未触发时不带这个字段，保持与旧版本一致。
       ...(payload.qualityReview ? { qualityReview: payload.qualityReview } : {}),
+      // 交付质量状态（pass=可交付 / draft=草稿）与原因列表。未跑门禁时不带。
+      ...(payload.qualityGate ? { qualityGate: payload.qualityGate } : {}),
     });
     send({
       type: 'done',
@@ -4983,6 +5434,10 @@ router.post('/chat', async (req, res) => {
       // 形态缺口与修补任务同样在 done 里带一份：事件顺序变化时不丢面板。
       shapeShortfall,
       shapeRepair: payload.shapeRepair || null,
+      // 交付质量状态随 done 再带一份：前端刷新章节徽标时不必等下一次 GET。
+      ...(payload.qualityGate ? { qualityGate: payload.qualityGate } : {}),
+      // 计划评审结论同样在 done 里带一份：事件顺序变化时不丢提示。
+      ...(payload.planReview ? { planReview: payload.planReview } : {}),
     });
 
     // ---- 后台形态修补（先交付、后台再修）----
@@ -5109,6 +5564,14 @@ router.post('/chat', async (req, res) => {
       // 提问留着，但标成 interrupted：作者刷新后还能看到自己问过什么，
       // 下一轮装配上下文时这一整轮又被剔掉，不会变成"作者问了没人答"。
       await markUserInterrupted();
+
+      // 整章起稿中途断开：进度行标成 interrupted（进度与半截正文都保留），
+      // 作者回到写作台就能看到「上次生成中断」并选择继续或丢弃。
+      if (chapterId) {
+        await generationProgress.markInterrupted(chapterId).catch((err) => {
+          console.error('[ai] 中断进度标记失败:', errorText(err));
+        });
+      }
 
       // 重新生成时上一版回答被摘掉了：半截稿不能替代它，原样放回去。
       await restoreRemoved();

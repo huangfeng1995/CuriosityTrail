@@ -37,6 +37,9 @@ function setupTempEnv() {
   process.env.CARD_PROPOSALS_AUTO = 'off';
   // 保存后自动生成章节摘要同理：默认关闭，用例显式传 provider 直接测生成逻辑。
   process.env.CHAPTER_SUMMARY_AUTO = 'off';
+  // 对话记忆的事实抽取也是后台异步调用模型：它会挤进假模型的调用列表，
+  // 让「这一轮该调几次」的断言随机器快慢漂移。需要测抽取的用例自己打开。
+  process.env.MEMORY_EXTRACT_ENABLED = 'false';
 
   return {
     dataDir,

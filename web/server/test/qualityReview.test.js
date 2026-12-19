@@ -89,6 +89,28 @@ test('模型证据不在原文：整条丢弃并计入 dropped', () => {
   assert.equal(result.dropped, 1);
 });
 
+test('模型输出解析不出 findings：parsed=false，不能被当成「没有意见」', () => {
+  const text = '第一段。';
+
+  // 解析不了（不是 JSON / 没有 findings 数组 / 是空串）：都要标成不可信。
+  for (const raw of [
+    '复查模型返回了一段无法解析的话',
+    '',
+    null,
+    JSON.stringify({ message: 'ok' }),
+    JSON.stringify({ findings: 'none' }),
+  ]) {
+    const result = normalizeModelFindings(raw, { text, rules: ['emotionAction'] });
+    assert.equal(result.parsed, false, `应判为不可信：${JSON.stringify(raw)}`);
+    assert.equal(result.findings.length, 0);
+  }
+
+  // 能解析且 findings 是数组（哪怕为空）：这是可信的「全部通过」。
+  const pass = normalizeModelFindings({ findings: [] }, { text, rules: ['emotionAction'] });
+  assert.equal(pass.parsed, true);
+  assert.equal(pass.findings.length, 0);
+});
+
 test('段落下标按 evidence 重新解析，不信任模型给的下标', () => {
   const text = '第一段没有事。\n\n第二段写他心如刀绞的样子。';
   const raw = {

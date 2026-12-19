@@ -194,6 +194,9 @@ export default function ActionCard({
   applied,
   onApply,
   onRevert,
+  // 已进入「整章待定稿」的回复：落笔入口交给 DraftReviewCard，
+  // 这里不再提供「应用到正文」，避免同一份正文被写两次。
+  staged = false,
   findings = [],
   qualityReview = null,
   beatCheck = null,
@@ -497,7 +500,7 @@ export default function ActionCard({
         <span className="ct-action-label">{ACTION_LABEL[action] || '回复'}</span>
         {reason && <span className="ct-action-reason">{reason}</span>}
         <span style={{ flex: 1 }} />
-        {isTextAction && !applied && (
+        {isTextAction && !applied && !staged && (
           <Button size="small" type="primary" icon={<CheckOutlined />} onClick={onApply}>
             应用到正文
           </Button>
