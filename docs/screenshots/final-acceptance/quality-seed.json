@@ -1,0 +1,17 @@
+{
+  "pass": {
+    "status": "pass",
+    "reasons": [],
+    "runId": "73e1eabf-543b-4bd4-95c9-66a5c03c2e92",
+    "chars": 876
+  },
+  "draft": {
+    "status": "draft",
+    "reasons": [
+      "字数区间:本章 79 字，要求 800–1200 字（目标 1000）",
+      "黑名单词:嘴角勾起×1（网文模板脸）、眼底闪过×1（网文模板脸）"
+    ],
+    "runId": "b421c542-1ffd-4598-b3bd-66cec1f26616",
+    "chars": 79
+  }
+}

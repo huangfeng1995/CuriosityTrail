@@ -1,0 +1,67 @@
+{
+  "dataDir": "/tmp/ct-final-data",
+  "works": [
+    {
+      "id": "8942e3ba-f012-4b67-b4ff-57e66e6f726d",
+      "title": "验收样书",
+      "created_at": "2026-12-19T06:28:57.380Z"
+    }
+  ],
+  "chapters": [
+    {
+      "id": "eb5e19c8-efb6-4432-bb54-87f7da5e7692",
+      "work_id": "8942e3ba-f012-4b67-b4ff-57e66e6f726d",
+      "title": "第 1 章",
+      "seq": 1,
+      "word_count": 24,
+      "outline": "杨平夜里潜入温县县衙库房，借着檐下天光核对被抽走的旧档；老吏盘问他的符传，他答得不快不慢，最终拿回抄本；出库房后在巷口发现有人尾随，走到桥心停下回身，只看见一行断在桥头的脚印。"
+    },
+    {
+      "id": "33bade94-20c9-4c1d-abd5-a862e0c5b216",
+      "work_id": "8942e3ba-f012-4b67-b4ff-57e66e6f726d",
+      "title": "第 2 章 草稿样例",
+      "seq": 2,
+      "word_count": 0,
+      "outline": ""
+    },
+    {
+      "id": "34bae115-d7d6-4c35-9273-0b15ff1ebb35",
+      "work_id": "8942e3ba-f012-4b67-b4ff-57e66e6f726d",
+      "title": "第 3 章 中断样例",
+      "seq": 3,
+      "word_count": 0,
+      "outline": ""
+    }
+  ],
+  "qualityRuns": [
+    {
+      "id": "73e1eabf-543b-4bd4-95c9-66a5c03c2e92",
+      "chapter_id": "eb5e19c8-efb6-4432-bb54-87f7da5e7692",
+      "passed": 1,
+      "rules_json": "[{\"id\":\"deliveryGate\",\"name\":\"交付质量门禁\",\"status\":\"pass\"}]",
+      "findings_json": "[]",
+      "created_at": "2026-12-19T06:29:13.321Z",
+      "findings": [],
+      "rules": [
+        "deliveryGate"
+      ]
+    },
+    {
+      "id": "b421c542-1ffd-4598-b3bd-66cec1f26616",
+      "chapter_id": "33bade94-20c9-4c1d-abd5-a862e0c5b216",
+      "passed": 0,
+      "rules_json": "[{\"id\":\"deliveryGate\",\"name\":\"交付质量门禁\",\"status\":\"fail\"}]",
+      "findings_json": "[{\"key\":\"deliveryGate:words:0\",\"ruleId\":\"deliveryGate:words\",\"ruleName\":\"字数区间\",\"paragraphIndex\":null,\"evidence\":\"本章 79 字，要求 800–1200 字（目标 1000）\",\"detail\":\"本章 79 字，要求 800–1200 字（目标 1000）\",\"suggestion\":\"\",\"severity\":\"block\",\"status\":\"open\"},{\"key\":\"deliveryGate:blacklist:1\",\"ruleId\":\"deliveryGate:blacklist\",\"ruleName\":\"黑名单词\",\"paragraphIndex\":null,\"evidence\":\"嘴角勾起×1（网文模板脸）、眼底闪过×1（网文模板脸）\",\"detail\":\"嘴角勾起×1（网文模板脸）、眼底闪过×1（网文模板脸）\",\"suggestion\":\"\",\"severity\":\"block\",\"status\":\"open\"}]",
+      "created_at": "2026-12-19T06:29:13.467Z",
+      "findings": [
+        "字数区间",
+        "黑名单词"
+      ],
+      "rules": [
+        "deliveryGate"
+      ]
+    }
+  ],
+  "generationProgress": [],
+  "chapterPlans": []
+}

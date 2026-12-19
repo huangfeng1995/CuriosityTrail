@@ -1,0 +1,103 @@
+[
+  {
+    "mode": "planPass",
+    "body": {
+      "message": "按本章任务书写这一章：杨平夜里潜入温县县衙库房，借着檐下天光核对被抽走的旧档；老吏盘问他的符传，他答得不快不慢，最终拿回抄本；出库房后在巷口发现有人尾随，走到桥心停下回身，只看见一行断在桥头的脚印。",
+      "workId": "8942e3ba-f012-4b67-b4ff-57e66e6f726d",
+      "chapterId": "eb5e19c8-efb6-4432-bb54-87f7da5e7692",
+      "roleKey": "writer",
+      "conversationId": null,
+      "scope": "chapter",
+      "blocks": [
+        {
+          "id": "b-seed-1",
+          "type": "paragraph",
+          "content": "雪落在库房外的青砖上，一层薄白，踩上去只响一声。"
+        }
+      ],
+      "useMemory": true,
+      "excludeRefIds": [],
+      "replaceMessageId": "",
+      "resumePlanId": "",
+      "chapterTask": {
+        "what": "杨平夜里潜入温县县衙库房，借着檐下天光核对被抽走的旧档；老吏盘问他的符传，他答得不快不慢，最终拿回抄本；出库房后在巷口发现有人尾随，走到桥心停下回身，只看见一行断在桥头的脚印。",
+        "targetWords": 5000
+      }
+    }
+  },
+  {
+    "mode": "planFail",
+    "body": {
+      "message": "按本章任务书写这一章：杨平夜里潜入温县县衙库房，借着檐下天光核对被抽走的旧档；老吏盘问他的符传，他答得不快不慢，最终拿回抄本；出库房后在巷口发现有人尾随，走到桥心停下回身，只看见一行断在桥头的脚印。",
+      "workId": "8942e3ba-f012-4b67-b4ff-57e66e6f726d",
+      "chapterId": "eb5e19c8-efb6-4432-bb54-87f7da5e7692",
+      "roleKey": "writer",
+      "conversationId": "conv-accept",
+      "scope": "chapter",
+      "blocks": [
+        {
+          "id": "b-seed-1",
+          "type": "paragraph",
+          "content": "雪落在库房外的青砖上，一层薄白，踩上去只响一声。"
+        }
+      ],
+      "useMemory": true,
+      "excludeRefIds": [],
+      "replaceMessageId": "",
+      "resumePlanId": "",
+      "chapterTask": {
+        "what": "杨平夜里潜入温县县衙库房，借着檐下天光核对被抽走的旧档；老吏盘问他的符传，他答得不快不慢，最终拿回抄本；出库房后在巷口发现有人尾随，走到桥心停下回身，只看见一行断在桥头的脚印。",
+        "targetWords": 5000
+      }
+    }
+  },
+  {
+    "mode": "generate",
+    "body": {
+      "message": "按本章任务书写这一章：杨平夜里潜入温县县衙库房，借着檐下天光核对被抽走的旧档；老吏盘问他的符传，他答得不快不慢，最终拿回抄本；出库房后在巷口发现有人尾随，走到桥心停下回身，只看见一行断在桥头的脚印。（补：老吏要查旧档，是因为上月少了一卷；章末脚印指向驿卒的靴印。）",
+      "workId": "8942e3ba-f012-4b67-b4ff-57e66e6f726d",
+      "chapterId": "eb5e19c8-efb6-4432-bb54-87f7da5e7692",
+      "roleKey": "writer",
+      "conversationId": "conv-accept",
+      "scope": "chapter",
+      "blocks": [
+        {
+          "id": "b-seed-1",
+          "type": "paragraph",
+          "content": "雪落在库房外的青砖上，一层薄白，踩上去只响一声。"
+        }
+      ],
+      "useMemory": true,
+      "excludeRefIds": [],
+      "replaceMessageId": "",
+      "resumePlanId": "",
+      "chapterTask": {
+        "what": "杨平夜里潜入温县县衙库房，借着檐下天光核对被抽走的旧档；老吏盘问他的符传，他答得不快不慢，最终拿回抄本；出库房后在巷口发现有人尾随，走到桥心停下回身，只看见一行断在桥头的脚印。（补：老吏要查旧档，是因为上月少了一卷；章末脚印指向驿卒的靴印。）",
+        "targetWords": 5000
+      }
+    }
+  },
+  {
+    "mode": "resume",
+    "body": {
+      "message": "接着上次中断的地方写这一章",
+      "workId": "8942e3ba-f012-4b67-b4ff-57e66e6f726d",
+      "chapterId": "34bae115-d7d6-4c35-9273-0b15ff1ebb35",
+      "roleKey": "writer",
+      "conversationId": null,
+      "scope": "chapter",
+      "blocks": [
+        {
+          "id": "cd15f226-6862-4432-8577-f1fd33d8b616",
+          "type": "paragraph",
+          "content": ""
+        }
+      ],
+      "useMemory": true,
+      "excludeRefIds": [],
+      "replaceMessageId": "",
+      "resumePlanId": "",
+      "resumeGeneration": true
+    }
+  }
+]

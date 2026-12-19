@@ -1,0 +1,35 @@
+最终验收 · 测试与构建记录（2026-12-19，分支 feat/quality-gate-v1，HEAD 47c2536）
+=====================================================================
+
+后端（cd web/server && npm test，Node 22 本机，CI 目标 Node 20）
+  exit=0
+  1..984
+  # tests 984
+  # pass 981
+  # fail 0
+  # skipped 3
+  # duration_ms 92414.926409
+  跳过原因：3 条基线用例需要真实范文 docs/superpowers/baseline/sample.md，仓库无此文件（既有行为）。
+
+前端单测（cd web/client && npm test）
+  test_exit=0
+  # tests 210
+  # pass 210
+  # fail 0
+  # skipped 0
+  # duration_ms 14716.35856
+
+前端构建（cd web/client && npm run build）
+  build_exit=0
+  ✓ built in 9.89s
+
+仓库 data/ 观察
+  走查开始前：/workspace/CuriosityTrail-js94ul9n/data/curiosity.db mtime 2026-12-19 14:18:33
+  走查结束后（14:26–14:29 期间运行）：仍为 2026-12-19 14:18:33（未被走查改动）
+  后端全量单测结束后：2026-12-19 14:31:14（套件会初始化默认数据目录下的库）
+  data/ 在 .gitignore 内，git 不跟踪。
+
+走查服务
+  后端：DATA_DIR=/tmp/ct-final-data PORT=3001 NODE_ENV=development JWT_SECRET=local-acceptance-secret SMS_DEV_CODE=246810 MEMORY_EXTRACT_ENABLED=false npm start
+  前端：web/client npm run dev，端口 3000，/api 代理到 3001
+  后端启动日志含：环境: development / 数据目录: /tmp/ct-final-data / DEEPSEEK_API_KEY: 未配置（将回退到本地 Ollama）
