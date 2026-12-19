@@ -446,6 +446,62 @@ test('模型事实矛盾改写后复查响应无法解析：保留未解决，�
 });
 
 // ---------------------------------------------------------------------------
+// 3b. 复查调用直接报错：同样按「未知」处理，保留未解决项
+// ---------------------------------------------------------------------------
+
+test('复查调用报错：保留未解决，不标记已修复', async () => {
+  const workId = await seedWork({
+    enabled: true,
+    maxRounds: 1,
+    deliverOnFail: true,
+    rules: { factContinuity: true },
+  });
+  const initialConflict = {
+    content: JSON.stringify({
+      findings: [
+        {
+          ruleId: 'factContinuity',
+          verdict: 'fail',
+          conflictScope: 'cross_paragraph',
+          paragraphIndex: 3,
+          evidence: '远处城门开了半扇',
+          otherParagraphIndex: 4,
+          otherEvidence: '杨平把旧纸收回袖中',
+          suggestion: '统一两处状态',
+        },
+      ],
+    }),
+    finishReason: 'stop',
+  };
+  fakeModel.setQueue([
+    writerResponse(calmText()),
+    initialConflict,
+    (() => {
+      const original = calmParagraphs()[3];
+      const replacement = original.replace('开了半扇', '只开一道窄缝');
+      return {
+        content: JSON.stringify({
+          revisions: [{ paragraphIndex: 3, text: replacement, reason: '统一城门状态' }],
+        }),
+        finishReason: 'stop',
+      };
+    })(),
+    // 复查这一步供应商直接报错：拿不到结论，不能当成通过。
+    { httpStatus: 500, errorMessage: '复查接口挂了' },
+  ]);
+  fakeModel.setDefault({ content: '', finishReason: 'stop' });
+
+  const events = await chat('写这一章', { workId });
+  const action = events.find((event) => event.type === 'action');
+  assert.ok(action, 'deliverOnFail=true 时仍交付修改后的正文');
+  assert.strictEqual(action.qualityReview.passed, false);
+  const finding = action.qualityReview.findings.find((item) => item.ruleId === 'factContinuity');
+  assert.strictEqual(finding.status, 'open');
+  assert.strictEqual(action.qualityReview.stats.fixedFindings, 0);
+  assert.ok(action.qualityReview.stats.unresolvedFindings >= 1);
+});
+
+// ---------------------------------------------------------------------------
 // 4. 改写始终不合格 + deliverOnFail=true：照常交付，passed=false
 // ---------------------------------------------------------------------------
 

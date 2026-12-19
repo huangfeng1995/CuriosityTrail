@@ -4105,6 +4105,10 @@ router.post('/chat', async (req, res) => {
             };
 
             // 确定性判定 + 模型判定。模型层失败只跳过模型层，确定性结论保留。
+            //
+            // 返回值里的 modelOk 是「模型这一层这次给了可信结论吗」：
+            // 调用抛错或输出解析不出 {"findings":[...]} 时都是 false。
+            // 复查不可信时不能当成「全部通过」，调用方要沿用上一轮的未解决项。
             const evaluateOnce = async (text) => {
               const detFindings = evaluateDeterministic({ text, context: judgeContext }).findings.filter(
                 (finding) => activeSet.has(finding.ruleId)
@@ -4114,21 +4118,27 @@ router.post('/chat', async (req, res) => {
                 ? evaluateAnchors({ text, anchors: activeAnchors, chapterSeq })
                 : [];
               let modelFindings = [];
+              let modelOk = false;
               try {
                 const raw = await judgeOnce(text);
-                modelFindings = normalizeModelFindings(raw, {
+                const normalized = normalizeModelFindings(raw, {
                   text,
                   rules: activeRules,
-                }).findings;
+                });
+                modelFindings = normalized.findings;
+                modelOk = normalized.parsed;
               } catch (err) {
                 console.error('[ai] 质量自审判定调用失败（已跳过模型层）:', err.message);
               }
-              return qualityTrends.applyMutes(
-                withSeverityPolicy(
-                  mergeFindings([...detFindings, ...anchorFindings], modelFindings)
-                ),
-                qualityMutes
-              ).findings;
+              return {
+                modelOk,
+                findings: qualityTrends.applyMutes(
+                  withSeverityPolicy(
+                    mergeFindings([...detFindings, ...anchorFindings], modelFindings)
+                  ),
+                  qualityMutes
+                ).findings,
+              };
             };
 
             // allowEditUserText=false：先取本次写作前的正文。若某条改写的
@@ -4148,8 +4158,12 @@ router.post('/chat', async (req, res) => {
 
             let text = String(payload.content);
             const initialStartedAt = Date.now();
-            let findings = await evaluateOnce(text);
+            // 初判不可信（模型输出解析不了）时，模型层的结论是「未知」：
+            // 确定性层照常生效，但不据此收口成「通过」，交给后面的交付判断。
+            const initialPass = await evaluateOnce(text);
+            let findings = initialPass.findings;
             let actionable = findings.filter(needsFix);
+            let recheckUnknown = false;
             // 初判结果单独留一份：下面的 findings 会被逐轮改写覆盖，
             // 决策日志里的「一开始有几条、其中几条要改」必须读这一刻的值。
             const initialEvaluation = { findings: [...findings] };
@@ -4229,10 +4243,22 @@ router.post('/chat', async (req, res) => {
               }
 
               // 改写后重跑判定：修好的不再出现，新引入的问题也会被抓到。
+              //
+              // 复查不可信（模型输出解析不了 / 调用抛错）时只能判「未知」：
+              // 保留这一轮未解决的 findings，不改判成已修复，也不清空。
+              // 否则「复查没读到」会被当成「复查通过」，把硬伤记成已修好。
               if (applied > 0) {
-                findings = await evaluateOnce(text);
-                actionable = findings.filter(needsFix);
-                record(findings);
+                const recheck = await evaluateOnce(text);
+                if (recheck.modelOk) {
+                  findings = recheck.findings;
+                  actionable = findings.filter(needsFix);
+                  record(findings);
+                } else {
+                  recheckUnknown = true;
+                  console.error(
+                    '[ai] 质量自审复查不可信（保留未解决项）: 模型输出无法解析'
+                  );
+                }
               }
 
               console.log(
@@ -4245,6 +4271,8 @@ router.post('/chat', async (req, res) => {
                   applied,
                   rejected: rejected.length,
                   unresolved: actionable.length,
+                  // 复查不可信时 unresolved 沿用上一轮，必须让这一位能看出来。
+                  recheckUnknown,
                   durationMs: Date.now() - roundStartedAt,
                 })
               );
