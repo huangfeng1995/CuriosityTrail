@@ -4,6 +4,7 @@ import { SendOutlined, ClearOutlined, LoadingOutlined } from '@ant-design/icons'
 import { History, MoreHorizontal } from 'lucide-react';
 import { useWorkspace } from '../../store/workspace';
 import { streamPost } from '../../api/sse';
+import api from '../../api/client';
 import { createBlock, chapterText } from '../Editor/blocks';
 import { assessRewrite } from '../Editor/writebackGuard';
 import { planApply } from './applyPlan';
@@ -14,6 +15,7 @@ import {
   applyDraftToBlocks,
 } from './draftParagraphs';
 import ChapterTaskSheet from './ChapterTaskSheet';
+import GenerationResumeCard from './GenerationResumeCard';
 import {
   emptyChapterTask,
   autofillChapterTask,
@@ -91,6 +93,8 @@ export default function AssistantSidebar() {
   // 本章任务书：写作台的开写入口。按章保存在 localStorage，
   // 切章自动带出本章大纲/上一章人物/作品字数口径。
   const [task, setTask] = useState(() => emptyChapterTask());
+  // 中断进度：切章、以及每次生成结束（done/error）后重拉一次。
+  const [resumeTick, setResumeTick] = useState(0);
   const [historyOpen, setHistoryOpen] = useState(false);
   const historyCloseTimerRef = useRef(null);
   const openHistory = useCallback(() => {
@@ -368,6 +372,8 @@ export default function AssistantSidebar() {
         keepInput = false,
         // 本章任务书：只在本轮携带，不进入聊天记录（消息里只有那句提问）。
         chapterTask = null,
+        // 中断续跑：让服务端接上次的进度，只补未写完的拍。
+        resumeGeneration = false,
       } = options;
       const sendRole = roles.find((r) => r.key === sendRoleKey) || activeRole;
 
@@ -501,6 +507,7 @@ export default function AssistantSidebar() {
             resumePlanId,
             // 任务书只在这一轮随请求提交：空任务书不发这个字段，旧链路不变。
             ...(chapterTask ? { chapterTask } : {}),
+            ...(resumeGeneration ? { resumeGeneration: true } : {}),
           },
           (event) => {
             // 第一个事件到时，服务端的会话行已经建好了：
@@ -755,6 +762,9 @@ export default function AssistantSidebar() {
               }
               // 草稿提案由服务端在 done 之后异步识别落库，这里补两次刷新，
               // 让左栏/右侧待确认区不用等下一次操作才看见。
+              // 同时重拉一次中断进度：这一轮如果又中断了，提示要立刻出现；
+              // 正常交付时服务端已清行，提示自动消失。
+              setResumeTick((tick) => tick + 1);
               window.setTimeout(() => {
                 window.dispatchEvent(new CustomEvent('ct:proposals-changed'));
               }, 4000);
@@ -778,6 +788,8 @@ export default function AssistantSidebar() {
                 id: assistantId,
                 patch: { content: `调用失败：${detail}`, regenerating: false },
               });
+              // 失败也可能是断开在半路：重拉一次中断进度。
+              setResumeTick((tick) => tick + 1);
             }
           },
           controller.signal
@@ -838,6 +850,35 @@ export default function AssistantSidebar() {
     },
     [input, sending, dispatch, work, chapter, roleKey, conversationId, blocks, activeRole, roles, useMemory]
   );
+
+  /**
+   * 继续上次中断的整章起稿。
+   *
+   * 走同一个生成接口，只多带一个 resumeGeneration 标记：
+   * 服务端读到进度行后只对剩余拍分组起稿，已有正文作为前文拼接，不从头重写。
+   */
+  const resumeGeneration = useCallback(() => {
+    if (!chapter?.id) return;
+    if (sending) {
+      toast.info('这一轮生成结束后再继续');
+      return;
+    }
+    send('接着上次中断的地方写这一章', { resumeGeneration: true });
+    setResumeTick((tick) => tick + 1);
+  }, [chapter?.id, sending, send, toast]);
+
+  /** 丢弃中断进度：服务端删掉那一行，提示随之消失。 */
+  const discardGeneration = useCallback(async () => {
+    if (!chapter?.id) return;
+    try {
+      await api.delete(`/chapters/${chapter.id}/generation`);
+      toast.info('已丢弃上次的进度');
+    } catch (e) {
+      toast.error('丢弃没有生效，请稍后再试');
+    } finally {
+      setResumeTick((tick) => tick + 1);
+    }
+  }, [chapter?.id, toast]);
 
   /**
    * 输入区的统一入口：能发就发，正在生成或队列里还压着消息就入队。
@@ -1915,6 +1956,14 @@ export default function AssistantSidebar() {
       </div>
 
       <div className="ct-ai-input">
+        {/* 上次整章生成中断：只有库里留着进度行时才出现 */}
+        <GenerationResumeCard
+          chapterId={chapter?.id}
+          sending={sending}
+          refreshKey={resumeTick}
+          onResume={resumeGeneration}
+          onDiscard={discardGeneration}
+        />
         {/* 本章任务书：开写的正门。填完三项就能按任务书直接开写，
             不必再在输入框里重述一遍「这一章要发生什么」。 */}
         <ChapterTaskSheet

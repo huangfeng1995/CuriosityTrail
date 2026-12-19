@@ -3893,6 +3893,53 @@ body.ct-resizing * {
   color: #d0584a;
 }
 
+/* ---- 上次生成中断：进度与继续/丢弃 ---- */
+.ct-gen-resume {
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border: 1px solid rgba(212, 160, 60, 0.32);
+  border-radius: 8px;
+  background: rgba(212, 160, 60, 0.07);
+}
+.ct-gen-resume-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #a8791f;
+}
+.ct-gen-resume-title {
+  font-size: 12px;
+  font-weight: 500;
+}
+.ct-gen-resume-meta {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+.ct-gen-resume-bar {
+  height: 3px;
+  margin: 7px 0 8px;
+  border-radius: 2px;
+  background: rgba(120, 108, 82, 0.16);
+  overflow: hidden;
+}
+.ct-gen-resume-bar span {
+  display: block;
+  height: 100%;
+  background: #d4a03c;
+  border-radius: 2px;
+}
+.ct-gen-resume-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ct-gen-resume-hint {
+  flex: 1;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
 /* ---- 本章任务书：写作台的开写入口 ---- */
 .ct-task {
   margin-bottom: 8px;

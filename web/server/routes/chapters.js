@@ -23,6 +23,7 @@ const planStore = require('../services/agent/planStore');
 const readiness = require('../services/materials/readiness');
 const prepare = require('../services/materials/prepare');
 const qualityDelivery = require('../services/quality/delivery');
+const generationProgress = require('../services/agent/generationProgress');
 
 const router = express.Router();
 const now = () => new Date().toISOString();
@@ -51,6 +52,50 @@ function deriveContent(blocks) {
     .map((b) => b.content)
     .join('\n\n');
 }
+
+/**
+ * 整章起稿的中断进度。
+ *
+ *   GET    /api/chapters/:id/generation   上次没写完的进度（没有则 204）
+ *   DELETE /api/chapters/:id/generation   丢弃这份进度
+ *
+ * 只有整章分段起稿才会留下这一行：每写完一组更新一次，交付或丢弃时删掉。
+ * 继续生成走 /api/ai/chat 的 resumeGeneration 标记，不在这里触发模型调用。
+ */
+router.get('/:id/generation', async (req, res) => {
+  try {
+    const chapter = await ownedChapter(req.params.id, req.userId);
+    if (!chapter) return res.status(404).json({ error: '章节不存在' });
+    const row = await generationProgress.load(chapter.id);
+    if (!row) return res.status(204).end();
+    res.json({
+      chapterId: row.chapterId,
+      status: row.status,
+      planId: row.planId,
+      completedBeats: row.completedBeats,
+      totalBeats: row.totalBeats,
+      groupsDone: row.groupsDone,
+      groupsTotal: row.groupsTotal,
+      chars: countWords(row.partialText),
+      // 只看进度不需要正文：正文可能几千字，进提示条纯属浪费带宽。
+      // 继续生成由服务端自己从库里读。
+      updatedAt: row.updatedAt,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.delete('/:id/generation', async (req, res) => {
+  try {
+    const chapter = await ownedChapter(req.params.id, req.userId);
+    if (!chapter) return res.status(404).json({ error: '章节不存在' });
+    await generationProgress.clear(chapter.id);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
 
 router.get('/:id', async (req, res) => {
   try {

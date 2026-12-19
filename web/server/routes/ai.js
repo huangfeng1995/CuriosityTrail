@@ -55,6 +55,7 @@ const chapterTaskService = require('../services/agent/chapterTask');
 const researchPull = require('../services/agent/researchPull');
 const historyVerify = require('../services/agent/historyVerify');
 const planStore = require('../services/agent/planStore');
+const generationProgress = require('../services/agent/generationProgress');
 const backgroundFacts = require('../services/pipeline/backgroundFacts');
 const referenceAnchor = require('../services/agent/referenceAnchor');
 const segmentWriter = require('../services/agent/segmentWriter');
@@ -778,6 +779,8 @@ router.post('/chat', async (req, res) => {
     replaceMessageId = '',
     resumePlanId = '',
     chapterTask = null,
+    // 中断续跑：作者在写作台点「继续生成」时为 true。
+    resumeGeneration = false,
   } = req.body || {};
   let retrieval = Array.isArray(req.body?.retrieval) ? req.body.retrieval : [];
 
@@ -1344,6 +1347,24 @@ router.post('/chat', async (req, res) => {
     // HP12 暂停点：本轮要么停下来等作者选（pausePlan），要么带着已选的约束写（chosenOption）。
     let pausePlan = null;
     let chosenOption = null;
+    // 本轮用的拍表 id（中断续跑要按它取回同一份计划；也是进度行的来源标记）。
+    let generationPlanId = '';
+    // 中断续跑读到的那一行进度；null 表示这一轮是普通一轮。
+    let resumeState = null;
+
+    if (resumeGeneration && chapterId) {
+      try {
+        resumeState = await generationProgress.load(chapterId);
+      } catch (err) {
+        console.error('[ai] 读取中断进度失败（按普通一轮处理）:', errorText(err));
+      }
+      // 没有进度行（已交付/已丢弃/从没写过）：如实说一句，然后当普通一轮。
+      // 不能静默当成续跑——那样写手会从第一拍开始，和作者点「继续」的预期不符。
+      if (!resumeState || !resumeState.completedBeats.length) {
+        resumeState = null;
+        send({ type: 'notice', content: '这一章没有可接着写的进度，已按普通一轮开始。' });
+      }
+    }
 
     if (planningEnabled) {
       send({ type: 'agent_thinking', label: '正在规划本章节拍' });
@@ -2250,6 +2271,8 @@ router.post('/chat', async (req, res) => {
           // 计划评审没过：不管有没有关键抉择暂停点，本轮都不开写。
           // 没有 planId 就没法恢复（保存失败），此时按「不写 + 说明」处理，
           // 不退回直写——那正是这道门禁要拦住的情况。
+          // 中断续跑用的拍表 id：进度行按它记录，继续时才能确认读的是同一份计划。
+          generationPlanId = effectivePlanId;
           if (reviewBlocked) {
             pausePlan = {
               planId: effectivePlanId,
@@ -2517,6 +2540,37 @@ router.post('/chat', async (req, res) => {
     let segmentRun = null;
     let isEmptyReply = false;
 
+    // ---- 中断续跑：只补没写完的拍 ----
+    //
+    // 上一次整章起稿在分段途中断开时，库里留着一行进度（已完成的拍 + 部分正文）。
+    // 继续时以那份正文为前文，只对剩余拍分组起稿，不从头重写；
+    // 拍都写完了就一组都不调，直接拿已有正文走后面的自检与交付。
+    let draftPlan = beatPlan;
+    let resumeBase = '';
+    if (resumeState) {
+      if (!beatPlan) {
+        // 计划取不回来（被清掉或大纲改过）：这次做不到「只补剩余」，
+        // 如实告诉作者，并按普通一轮重新规划，不偷偷改写成全章重跑。
+        send({ type: 'notice', content: '上次的计划已失效，这一轮从规划重新开始。' });
+        await generationProgress.clear(chapterId).catch(() => {});
+        resumeState = null;
+      } else {
+        const doneBeats = new Set(resumeState.completedBeats);
+        const remainingBeats = beatPlan.beats.filter((beat) => !doneBeats.has(beat.id));
+        resumeBase = resumeState.partialText || '';
+        draftPlan = { ...beatPlan, beats: remainingBeats };
+        send({
+          type: 'resume_state',
+          chapterId,
+          // 让作者看到「接着哪儿写」，而不是以为又从第一句开始了。
+          totalBeats: beatPlan.beats.length,
+          completedBeats: doneBeats.size,
+          remainingBeats: remainingBeats.map((beat) => beat.id),
+          partialChars: countWords(resumeBase),
+        });
+      }
+    }
+
     if (planningEnabled && beatPlan) {
       // ---- 分段起稿 ----
       //
@@ -2559,7 +2613,10 @@ router.post('/chat', async (req, res) => {
 
       const segmentStartedAt = Date.now();
       segmented = await segmentWriter.draftInSegments({
-        plan: beatPlan,
+        plan: draftPlan,
+        // 续跑时把上次已写的正文当作前文：拼接、尾段衔接、去重都按它来，
+        // 这样「只补剩余」不会和已有正文接不上，也不会重复开头。
+        existingBody: resumeBase,
         brief,
         // 前情账本用它识别人物；没有人物卡时退回空数组，账本仍会给出事件与道具。
         characters: planCharacterNames,
@@ -2585,6 +2642,29 @@ router.post('/chat', async (req, res) => {
               ? `第 ${index + 1}/${total} 组写短了，正在续写`
               : `正在写第 ${index + 1}/${total} 组（${beatIds.join('、')}）`;
           send({ type: 'agent_thinking', label });
+        },
+        // 每组定稿就把进度落库：断线/刷新时「已写到哪、写了什么」都在库里，
+        // 不依赖客户端有没有收到 token。写库失败只记日志，不能挡住写作。
+        onGroupDone: ({ index, total, beatIds, text: groupText }) => {
+          if (!chapterId || !workId) return;
+          const done = new Set(resumeState ? resumeState.completedBeats : []);
+          beatIds.forEach((id) => done.add(id));
+          const partialText = [resumeBase, groupText].filter(Boolean).join('\n\n');
+          generationProgress
+            .save({
+              chapterId,
+              workId,
+              status: generationProgress.STATUS.RUNNING,
+              planId: generationPlanId,
+              completedBeats: [...done],
+              totalBeats: beatPlan.beats.length,
+              groupsDone: index + 1,
+              groupsTotal: total,
+              partialText,
+            })
+            .catch((err) => {
+              console.error('[ai] 起稿进度落库失败（不影响写作）:', errorText(err));
+            });
         },
       });
 
@@ -3067,6 +3147,9 @@ router.post('/chat', async (req, res) => {
           const rewrite = await segmentWriter.rewriteMissingGroups({
             plan: beatPlan,
             groups: segmented.groups,
+            // 续跑时前面那段是上次已经写好的正文：重写只处理本次的组，
+            // 不传 existingBody 会把已有正文从成品里丢掉。
+            existingBody: resumeBase,
             coverage: beatCheck,
             brief,
             mustReveal: revealMissing.map((fact) =>
@@ -3478,6 +3561,8 @@ router.post('/chat', async (req, res) => {
           const expandedBody = await segmentWriter.expandMissingBeats({
             plan: beatPlan,
             groups: segmented.groups,
+            // 续跑时扩写也只补本次的组，已有正文要一起拼回去。
+            existingBody: resumeBase,
             expandShots: shortShots,
             profile: shapeProfile,
             runSegment: segmentRun,
@@ -3667,6 +3752,8 @@ router.post('/chat', async (req, res) => {
           const topUp = await segmentWriter.rewriteMissingGroups({
             plan: beatPlan,
             groups: segmented.groups,
+            // 同上：续跑时补对白也不能把上次写好的那一段丢掉。
+            existingBody: resumeBase,
             // 只补对白：把覆盖类问题清零，避免这次兜底又被缺拍/揭示占用配额。
             coverage: { ...beatCheck, missing: [], weak: [], handoverDuplicated: [] },
             shapeViolations: [lowRow],
@@ -5291,6 +5378,10 @@ router.post('/chat', async (req, res) => {
       memoryConv.forgetMessage({ userId: req.userId, messageId: replacedMessage.id });
     }
 
+    // 这一轮已经产出可交付的正文：中断进度到此为止。
+    // 不清的话，作者刷新后会看到「上次生成中断」，但半截稿已经被这份正文取代了。
+    await generationProgress.clear(chapterId).catch(() => {});
+
     send({
       type: 'action',
       action: payload.action,
@@ -5473,6 +5564,14 @@ router.post('/chat', async (req, res) => {
       // 提问留着，但标成 interrupted：作者刷新后还能看到自己问过什么，
       // 下一轮装配上下文时这一整轮又被剔掉，不会变成"作者问了没人答"。
       await markUserInterrupted();
+
+      // 整章起稿中途断开：进度行标成 interrupted（进度与半截正文都保留），
+      // 作者回到写作台就能看到「上次生成中断」并选择继续或丢弃。
+      if (chapterId) {
+        await generationProgress.markInterrupted(chapterId).catch((err) => {
+          console.error('[ai] 中断进度标记失败:', errorText(err));
+        });
+      }
 
       // 重新生成时上一版回答被摘掉了：半截稿不能替代它，原样放回去。
       await restoreRemoved();

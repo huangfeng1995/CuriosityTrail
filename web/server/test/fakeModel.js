@@ -65,7 +65,7 @@ function startFakeModel(options = {}) {
     const srv = http.createServer((req, res) => {
       let raw = '';
       req.on('data', (chunk) => (raw += chunk));
-      req.on('end', () => {
+      req.on('end', async () => {
         let body = {};
         try {
           body = JSON.parse(raw || '{}');
@@ -86,6 +86,14 @@ function startFakeModel(options = {}) {
           : isReview
             ? (reviewQueue.length ? reviewQueue.shift() : reviewBehavior)
             : (byResponder || (queue.length ? queue.shift() : defaultBehavior));
+
+        // 模拟「这一组要写很久」：等够时间再回，客户端在此期间断开就是中断场景。
+        const delayMs = Number(b && b.delayMs) || 0;
+        if (delayMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+          // 客户端已经走了：不再写响应，避免往已关闭的 socket 上写。
+          if (res.destroyed || res.writableEnded) return;
+        }
 
         // 模拟供应商直接报错（限流、鉴权失败等）
         if (b.httpStatus) {
