@@ -618,6 +618,22 @@ export default function AssistantSidebar() {
                   anchorViolations: Array.isArray(event.violations) ? event.violations : [],
                 },
               });
+            } else if (event.type === 'plan_review') {
+              // 动笔前的计划评审结论。通过时只是一行状态；未通过时紧接着
+              // 会来 plan_ready（本轮不开写），面板里的 details 由它带上。
+              dispatch({
+                type: 'message/update',
+                id: assistantId,
+                patch: {
+                  planReview: {
+                    pass: event.pass !== false,
+                    summary: event.summary || '',
+                    stats: event.stats || null,
+                    replans: Number(event.replans) || 0,
+                    findings: Array.isArray(event.findings) ? event.findings : [],
+                  },
+                },
+              });
             } else if (event.type === 'plan_ready') {
               // 拍表已生成、正文还没开写（HP12）：把抉择面板挂在这条气泡上。
               // 必须把 gotReply 置真，否则收尾逻辑会把它当成「没收到回复」，
@@ -635,6 +651,8 @@ export default function AssistantSidebar() {
                     goal: event.goal || '',
                     options: Array.isArray(event.options) ? event.options : [],
                     beats: Array.isArray(event.beats) ? event.beats : [],
+                    // 计划评审未过时带着完整结论：作者要知道停在哪、为什么停。
+                    review: event.review || null,
                   },
                 },
               });

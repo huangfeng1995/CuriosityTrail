@@ -190,6 +190,14 @@ export default function MessageList({
                 />
               )}
 
+              {/* 计划评审未过但没有暂停面板（极少见的保存失败路径）：
+                  至少要把结论说清楚，不能只剩一条没有正文的空白气泡。 */}
+              {msg.planReview && msg.planReview.pass === false && !msg.planPause && (
+                <div className="ct-plan-review-line">
+                  计划评审未过：{msg.planReview.summary || '这一版计划没有通过评审'}
+                </div>
+              )}
+
               {msg.action && msg.action !== 'none' ? (
                 <>
                   {/* 会话跨章保留：旧章的卡片还在，但不能落进当前章。
