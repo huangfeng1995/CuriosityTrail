@@ -52,6 +52,10 @@ function startFakeModel(options = {}) {
     // 计划评审同理：默认判「过」，单独排队，不占写作/规划的队列。
     let reviewBehavior = options.review || PASS_REVIEW;
     let reviewQueue = Array.isArray(options.reviewQueue) ? [...options.reviewQueue] : [];
+    // 按请求内容现算响应（而不是按次序出队）：一步里有多类调用时，
+    // 次序会被史实查证/取材/自审打乱，用队列写死次序只会互相吃响应。
+    // 返回 null 表示「这类请求我不管」，回落到队列与默认值。
+    let responder = typeof options.responder === 'function' ? options.responder : null;
     const calls = [];
     // brief 是规划前的独立一步，不计入「写作/规划调用」的次数断言。
     const briefCalls = [];
@@ -75,11 +79,13 @@ function startFakeModel(options = {}) {
         else if (isReview) reviewCalls.push(body);
         else calls.push(body);
 
+        const byResponder =
+          !isBrief && !isReview && responder ? responder(body) : null;
         const b = isBrief
           ? briefBehavior
           : isReview
             ? (reviewQueue.length ? reviewQueue.shift() : reviewBehavior)
-            : (queue.length ? queue.shift() : defaultBehavior);
+            : (byResponder || (queue.length ? queue.shift() : defaultBehavior));
 
         // 模拟供应商直接报错（限流、鉴权失败等）
         if (b.httpStatus) {
@@ -193,6 +199,9 @@ function startFakeModel(options = {}) {
         },
         setReviewQueue(next) {
           reviewQueue = Array.isArray(next) ? [...next] : [];
+        },
+        setResponder(next) {
+          responder = typeof next === 'function' ? next : null;
         },
         close() {
           for (const socket of sockets) socket.destroy();

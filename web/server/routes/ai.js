@@ -3945,7 +3945,6 @@ router.post('/chat', async (req, res) => {
         if (configInvalid) {
           console.error('[ai] 质量自审配置非法（已跳过）:', String(rawQuality).slice(0, 80));
         }
-        allowEditUserText = Boolean(qConfig && qConfig.allowEditUserText);
         if (!configInvalid && qConfig && qConfig.enabled) {
           if (qualityDecision.source === 'gatekeeper') {
             await decisions.record({
@@ -4151,6 +4150,9 @@ router.post('/chat', async (req, res) => {
             const initialStartedAt = Date.now();
             let findings = await evaluateOnce(text);
             let actionable = findings.filter(needsFix);
+            // 初判结果单独留一份：下面的 findings 会被逐轮改写覆盖，
+            // 决策日志里的「一开始有几条、其中几条要改」必须读这一刻的值。
+            const initialEvaluation = { findings: [...findings] };
             const seenFindings = new Map();
             const seenRules = new Set();
             const record = (list) => {
