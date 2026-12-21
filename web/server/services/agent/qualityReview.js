@@ -591,7 +591,14 @@ function normalizeModelFindings(raw, { text = '', rules = [] } = {}) {
     });
   }
 
-  return { findings, dropped };
+  return {
+    findings,
+    dropped,
+    // 模型输出能不能被解析成 {"findings":[...]}。
+    // 解析不了不等于「没有问题」——调用方必须把这种情况当成「未知」，
+    // 不能据此把上一轮未解决的条目判成已修复。
+    parsed: Boolean(parsed && Array.isArray(parsed.findings)),
+  };
 }
 
 const SEVERITY_RANK = { warn: 1, block: 2 };

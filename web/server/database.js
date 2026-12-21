@@ -335,6 +335,34 @@ CREATE INDEX IF NOT EXISTS idx_card_fill_proposals_work
 CREATE INDEX IF NOT EXISTS idx_card_fill_proposals_user
   ON card_fill_proposals(user_id, work_id, status);
 
+-- 整章起稿的中断进度：一章最多一行。
+--
+-- 只在整章分段起稿期间存在：每写完一组就更新一次（已完成拍、部分正文、
+-- 时间戳）；正常交付或作者选择丢弃时删掉这一行。刷新页面或断线之后，
+-- 作者能读到「上次生成中断」并选择继续（只补未完成的拍）或丢弃。
+-- 与 card_fill_proposals 一样由 SCHEMA 建表，老库不需要额外迁移。
+CREATE TABLE IF NOT EXISTS chapter_generation_progress (
+  chapter_id      TEXT PRIMARY KEY REFERENCES chapters(id) ON DELETE CASCADE,
+  work_id         TEXT NOT NULL REFERENCES works(id) ON DELETE CASCADE,
+  -- running：这一轮正在写；interrupted：客户端断开或进程结束，停在半路
+  status          TEXT NOT NULL DEFAULT 'running'
+                    CHECK (status IN ('running','interrupted')),
+  -- 这一轮用的拍表 id（继续时按它取回同一份计划）
+  plan_id         TEXT NOT NULL DEFAULT '',
+  -- 已完成的拍（JSON 数组）与该章总拍数
+  completed_beats TEXT NOT NULL DEFAULT '[]',
+  total_beats     INTEGER NOT NULL DEFAULT 0,
+  -- 已完成组数 / 总组数：给作者看「写到哪了」
+  groups_done     INTEGER NOT NULL DEFAULT 0,
+  groups_total    INTEGER NOT NULL DEFAULT 0,
+  -- 已生成的部分正文
+  partial_text    TEXT NOT NULL DEFAULT '',
+  created_at      TEXT NOT NULL,
+  updated_at      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_chapter_generation_progress_work
+  ON chapter_generation_progress(work_id, updated_at);
+
 -- 写后自审记录：每次自动自审一行。
 --
 -- 只存「结果快照」，不存正文：规则状态、问题条数、改了几轮、是否通过。

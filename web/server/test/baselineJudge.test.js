@@ -9,10 +9,16 @@
  *      人工项没填完不能宣布通过；
  *   3. 每套考题本身必须完整（六拍、人物动机、专名清单、史实锚点），
  *      否则用残缺考题跑出来的「不达标」没有意义。
+ *
+ * 关于范文：`docs/superpowers/baseline/sample.md` 的版权不明，**不进仓库**。
+ * 干净 checkout 下这里改用自造样本 test/fixtures/baseline/sample.md 并钉住它的
+ * 哈希与实测快照——度量口径一旦漂移，快照会立刻失败；BASELINE 里的及格线本身
+ * 一个数都没有动。范文存在时（作者本地）仍然逐项断言 BASELINE 等于它的实测值。
  */
 
 const test = require('node:test');
 const assert = require('node:assert');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
@@ -30,14 +36,27 @@ const {
 const { judge, judgeAuto, MANUAL_ITEMS, formatReport } = require('../services/baseline/judge');
 const { listCases, getCase, toWriterBrief, validateCase } = require('../services/baseline/cases');
 
-const sampleText = fs.readFileSync(SAMPLE_PATH, 'utf8');
+/**
+ * 自造样本：仓库内固定内容，用于在范文缺席时验证度量与判分逻辑。
+ * 它与 BASELINE 无关——判分门槛仍按 BASELINE（或显式传入的作品目标字数）计算。
+ */
+const FIXTURE_PATH = path.join(__dirname, 'fixtures/baseline/sample.md');
+const FIXTURE_EXPECTED_PATH = path.join(__dirname, 'fixtures/baseline/sample.expected.json');
+const fixtureText = fs.readFileSync(FIXTURE_PATH, 'utf8');
+const fixtureWords = measureText(fixtureText).words;
+
+const SAMPLE_AVAILABLE = fs.existsSync(SAMPLE_PATH);
+const SAMPLE_SKIP = SAMPLE_AVAILABLE
+  ? false
+  : '需要 docs/superpowers/baseline/sample.md（版权原因不入库，改用自造样本）';
+const sampleText = SAMPLE_AVAILABLE ? fs.readFileSync(SAMPLE_PATH, 'utf8') : '';
 
 /** 把全部人工项填成达标。 */
 function allManualPass() {
   return Object.fromEntries(MANUAL_ITEMS.map((item) => [item.id, 'pass']));
 }
 
-test('基线常量与范文实测一致（口径漂移会在这里被抓住）', () => {
+test('基线常量与范文实测一致（口径漂移会在这里被抓住）', { skip: SAMPLE_SKIP }, () => {
   const measured = measureText(sampleText, { properNouns: SAMPLE_PROPER_NOUNS });
 
   assert.strictEqual(measured.words, BASELINE.words);
@@ -55,6 +74,18 @@ test('基线常量与范文实测一致（口径漂移会在这里被抓住）',
   assert.strictEqual(measured.properNounPerKilo, BASELINE.properNounPerKilo);
   assert.strictEqual(measured.properNounDistinct, BASELINE.properNounDistinct);
   assert.strictEqual(measured.blacklistHits.length, 0, '范文自己应当没有黑名单词');
+});
+
+test('自造样本的度量快照稳定（干净 checkout 也能跑，口径漂移会失败）', () => {
+  const expected = JSON.parse(fs.readFileSync(FIXTURE_EXPECTED_PATH, 'utf8'));
+  const hash = crypto.createHash('sha256').update(fixtureText).digest('hex');
+
+  assert.strictEqual(hash, expected.sha256, '样本正文被改过：快照需要同步更新');
+  assert.deepStrictEqual(
+    measureText(fixtureText),
+    expected.measured,
+    '度量口径变了：基线判分的及格线也会跟着变，先确认这是有意的'
+  );
 });
 
 test('黑名单与写手提示词逐字一致，避免两套词表各改各的', () => {
@@ -88,7 +119,7 @@ test('黑名单能定位到具体词与次数', () => {
   assert.strictEqual(findBlacklistHits('正常的一句话').length, 0);
 });
 
-test('范文自己判分：自动项全过，人工项填完后整体达标', () => {
+test('范文自己判分：自动项全过，人工项填完后整体达标', { skip: SAMPLE_SKIP }, () => {
   const auto = judgeAuto(measureText(sampleText, { properNouns: SAMPLE_PROPER_NOUNS }));
   const failed = auto.filter((item) => item.status === 'fail');
   assert.deepStrictEqual(failed, [], `范文不该有自动项不达标：${failed.map((i) => i.id).join(',')}`);
@@ -113,27 +144,37 @@ test('范文自己判分：自动项全过，人工项填完后整体达标', ()
 test('任一人工项不达标即整体不合格，其他项全过也不能平均回来', () => {
   const manual = allManualPass();
   manual.B3 = 'fail';
-  const result = judge(sampleText, { properNouns: SAMPLE_PROPER_NOUNS, manual });
+  const result = judge(fixtureText, {
+    properNouns: SAMPLE_PROPER_NOUNS,
+    chapterWords: fixtureWords,
+    manual,
+  });
   assert.strictEqual(result.overall, 'fail');
   assert.deepStrictEqual(result.manualFailedIds, ['B3']);
 });
 
 test('自动项不达标同样直接判不合格（黑名单为例）', () => {
-  const text = sampleText.replace('杨平轻轻呼出一口白气', '杨平嘴角勾起，轻轻呼出一口白气');
-  const result = judge(text, { properNouns: SAMPLE_PROPER_NOUNS, manual: allManualPass() });
+  const text = fixtureText.replace('陈砚站起来', '陈砚嘴角勾起，站起来');
+  const result = judge(text, {
+    properNouns: SAMPLE_PROPER_NOUNS,
+    chapterWords: fixtureWords,
+    manual: allManualPass(),
+  });
   assert.strictEqual(result.overall, 'fail');
   assert.ok(result.failedAutoIds.includes('blacklist'));
   const item = result.auto.find((i) => i.id === 'blacklist');
   assert.match(item.note, /嘴角勾起/);
 });
 
-test('没给专名清单时该项跳过：默认只作对照不卡通过，严格 H.2 下必须补齐', () => {
-  const result = judge(sampleText, { manual: allManualPass() });
+test('没给专名清单时该项跳过：默认只作对照不卡通过', () => {
+  const result = judge(fixtureText, { chapterWords: fixtureWords, manual: allManualPass() });
   const noun = result.auto.find((i) => i.id === 'properNounPerKilo');
   assert.strictEqual(noun.status, 'skip');
   assert.ok(result.skippedAutoIds.includes('properNounPerKilo'));
   assert.strictEqual(result.overall, 'pass', '默认模式下专名密度不是门禁');
+});
 
+test('严格 H.2 下跳过的专名密度必须补齐，否则不能宣布达标', { skip: SAMPLE_SKIP }, () => {
   const strict = judge(sampleText, { manual: allManualPass(), strictH2: true });
   assert.strictEqual(strict.overall, 'pending');
   assert.ok(strict.blockingSkippedAutoIds.includes('properNounPerKilo'));
@@ -141,8 +182,8 @@ test('没给专名清单时该项跳过：默认只作对照不卡通过，严�
 
 test('行文代理指标偏离默认只记录不否决，--h2 才按 H.2 卡住', () => {
   // 去掉全部引号：对白占比掉到 0，但字数、黑名单、句子结构基本不变。
-  const noDialogue = sampleText.replace(/[“”]/g, '');
-  const options = { properNouns: SAMPLE_PROPER_NOUNS, manual: allManualPass() };
+  const noDialogue = fixtureText.replace(/[“”「」]/g, '');
+  const options = { properNouns: SAMPLE_PROPER_NOUNS, chapterWords: fixtureWords, manual: allManualPass() };
 
   const loose = judge(noDialogue, options);
   assert.strictEqual(loose.overall, 'pass');

@@ -267,6 +267,23 @@ async function choosePlanOption({ workId, chapterId, planId, optionId } = {}) {
     "UPDATE chapter_plans SET status = 'confirmed', chosen = ?, updated_at = ? WHERE id = ?",
     [option ? option.id : null, ts, row.id]
   );
+
+  // 计划评审没过、作者仍然放行：把这一版记为「已知风险接受」。
+  //
+  // 不记的话，下一轮复用同一份计划会再次评审、再次暂停——作者每次都得
+  // 重新点一遍，最后他会去找别的办法绕过门禁。放行是作者的决定，
+  // 但必须是显式的、留痕的决定。
+  const plan = parsePlan(row.plan);
+  if (plan && plan.planReview && plan.planReview.pass === false) {
+    await run('UPDATE chapter_plans SET plan = ? WHERE id = ?', [
+      JSON.stringify({
+        ...plan,
+        planReview: { ...plan.planReview, accepted: true, acceptedAt: ts },
+      }),
+      row.id,
+    ]);
+  }
+
   return { planId: row.id, status: 'confirmed', option, options };
 }
 
@@ -412,6 +429,10 @@ async function updateChapterPlan({ workId, chapterId, planId, plan } = {}) {
   delete nextPlan.functionMissing;
   delete nextPlan.functionReasonMissing;
   delete nextPlan.shareMissing;
+  // 作者亲手改过事件链：旧的评审结论说的已经不是这一版计划了。
+  // 丢掉它，下一轮会按改后的计划重新评审一次；留着会让「改过就一定能写」
+  // 变成一条绕过门禁的暗路。
+  delete nextPlan.planReview;
 
   const chapter = await readChapter(workId, chapterId);
   const { outlineHash, bodyHash } = fingerprintOf(chapter);
@@ -425,6 +446,25 @@ async function updateChapterPlan({ workId, chapterId, planId, plan } = {}) {
   );
 
   return { planId: row.id, status: 'confirmed', plan: nextPlan, updatedAt: ts };
+}
+
+/**
+ * 把计划评审结论写回指定计划行（不动状态、不动指纹）。
+ *
+ * 只用于「复用旧拍表、但这一版还没审过」的轮次：审过就把结论存下来，
+ * 下一轮不必再为同一份计划花一次模型调用。
+ */
+async function savePlanReview({ planId, review } = {}) {
+  if (!planId || !review) return null;
+  const row = await get('SELECT id, plan FROM chapter_plans WHERE id = ?', [planId]);
+  if (!row) return null;
+  const plan = parsePlan(row.plan);
+  if (!plan) return null;
+  await run('UPDATE chapter_plans SET plan = ? WHERE id = ?', [
+    JSON.stringify({ ...plan, planReview: review }),
+    planId,
+  ]);
+  return planId;
 }
 
 /** 作者放弃这次规划：不写正文，计划行留档但不再参与复用。 */
@@ -451,5 +491,6 @@ module.exports = {
   choosePlanOption,
   getChapterPlan,
   updateChapterPlan,
+  savePlanReview,
   abandonChapterPlan,
 };

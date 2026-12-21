@@ -23,6 +23,38 @@ jobs:
         working-directory: web/server
         run: npm test
 
+  quality-gate:
+    name: 质量门禁（确定性）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      # 不装依赖、不配 API key：这一关只跑本地确定性检查。
+      - name: 门禁单测（无依赖）
+        run: node --test web/server/test/qualityGate.test.js
+      - name: 干净样本应当可交付
+        run: node web/server/scripts/quality-gate.js --file web/server/test/fixtures/baseline/sample.md --chapter-words 924
+      - name: 硬伤样本必须判草稿且退出码非 0
+        run: |
+          set +e
+          node web/server/scripts/quality-gate.js \
+            --file web/server/test/fixtures/quality/failing.md \
+            --chapter-words 150 > /tmp/gate-failing.json
+          code=$?
+          set -e
+          if [ "$code" -eq 0 ]; then
+            echo "硬伤样本不应通过"
+            exit 1
+          fi
+          node -e "const r=require('/tmp/gate-failing.json'); if (r.status !== 'draft') { console.error('应判 draft，实际', r.status); process.exit(1); } console.log('draft，原因', r.reasons.length, '条');"
+      - name: 同一文本连跑两次结论一致
+        run: |
+          node web/server/scripts/quality-gate.js --file web/server/test/fixtures/quality/failing.md --chapter-words 150 --json /tmp/gate-a.json >/dev/null 2>&1 || true
+          node web/server/scripts/quality-gate.js --file web/server/test/fixtures/quality/failing.md --chapter-words 150 --json /tmp/gate-b.json >/dev/null 2>&1 || true
+          diff /tmp/gate-a.json /tmp/gate-b.json
+
   client-build:
     name: 前端构建
     runs-on: ubuntu-latest

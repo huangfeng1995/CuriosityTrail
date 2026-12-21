@@ -3803,6 +3803,49 @@ body.ct-resizing * {
   font-size: 10.5px;
   line-height: 17px;
 }
+/* 计划评审未过：同一张卡片的警示态。只用颜色区分，不新增布局。 */
+.ct-plan-pause-ai-tag-warn {
+  background: rgba(220, 90, 70, 0.12);
+  color: #d0584a;
+}
+.ct-plan-pause-review {
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: rgba(220, 90, 70, 0.06);
+  border: 1px solid rgba(220, 90, 70, 0.22);
+}
+.ct-plan-pause-review-head {
+  font-size: 12px;
+  color: #d0584a;
+  margin-bottom: 6px;
+  line-height: 1.5;
+}
+.ct-plan-pause-review-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ct-plan-pause-review-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+.ct-plan-pause-review-where {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+.ct-plan-pause-review-detail {
+  color: var(--text-secondary);
+}
+.ct-plan-pause-review-fix {
+  color: var(--text-tertiary);
+}
 .ct-plan-pause-actions {
   display: flex;
   flex-wrap: wrap;
@@ -3837,6 +3880,251 @@ body.ct-resizing * {
 .ct-plan-pause-note {
   font-size: 11.5px;
   color: var(--text-tertiary);
+}
+
+/* 计划评审未过、又没挂暂停面板时的一行结论。 */
+.ct-plan-review-line {
+  margin-bottom: 10px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  border: 1px solid rgba(220, 90, 70, 0.22);
+  background: rgba(220, 90, 70, 0.06);
+  font-size: 11.5px;
+  color: #d0584a;
+}
+
+/* ---- 上次生成中断：进度与继续/丢弃 ---- */
+.ct-gen-resume {
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border: 1px solid rgba(212, 160, 60, 0.32);
+  border-radius: 8px;
+  background: rgba(212, 160, 60, 0.07);
+}
+.ct-gen-resume-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #a8791f;
+}
+.ct-gen-resume-title {
+  font-size: 12px;
+  font-weight: 500;
+}
+.ct-gen-resume-meta {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+.ct-gen-resume-bar {
+  height: 3px;
+  margin: 7px 0 8px;
+  border-radius: 2px;
+  background: rgba(120, 108, 82, 0.16);
+  overflow: hidden;
+}
+.ct-gen-resume-bar span {
+  display: block;
+  height: 100%;
+  background: #d4a03c;
+  border-radius: 2px;
+}
+.ct-gen-resume-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ct-gen-resume-hint {
+  flex: 1;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+/* ---- 本章任务书：写作台的开写入口 ---- */
+.ct-task {
+  margin-bottom: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-elevated);
+}
+.ct-task-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 7px 10px;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.ct-task-title {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+.ct-task-summary {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  text-align: left;
+}
+.ct-task-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 10px 10px;
+}
+.ct-task-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.ct-task-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+.ct-task-required {
+  font-size: 10px;
+  color: #d0584a;
+}
+.ct-task-input {
+  font-size: 12.5px !important;
+}
+.ct-task-more {
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.ct-task-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.ct-task-hint {
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+/* ---- 整章待定稿：逐段接受后再落笔 ---- */
+.ct-draft {
+  margin-bottom: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-elevated);
+}
+.ct-draft-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border-faint);
+}
+.ct-draft-title {
+  font-size: 12px;
+  font-weight: 500;
+}
+.ct-draft-count {
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+.ct-draft-bulk {
+  margin-left: auto;
+  display: flex;
+  gap: 10px;
+}
+.ct-draft-bulk button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.ct-draft-bulk button:disabled {
+  color: var(--text-tertiary);
+  cursor: default;
+}
+.ct-draft-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 280px;
+  margin: 0;
+  padding: 6px 10px;
+  overflow: auto;
+  list-style: none;
+}
+.ct-draft-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.ct-draft-item.is-rejected {
+  opacity: 0.45;
+}
+.ct-draft-item.is-rejected .ct-draft-text {
+  text-decoration: line-through;
+}
+.ct-draft-type {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--accent-dim);
+  color: var(--accent);
+  font-size: 10px;
+  line-height: 16px;
+}
+.ct-draft-type-dialogue {
+  background: rgba(60, 140, 220, 0.12);
+  color: #3c7fd6;
+}
+.ct-draft-type-inner {
+  background: rgba(150, 110, 200, 0.14);
+  color: #8a6cc4;
+}
+.ct-draft-type-scene_break {
+  background: rgba(120, 120, 120, 0.14);
+  color: var(--text-tertiary);
+}
+.ct-draft-text {
+  flex: 1;
+  white-space: pre-wrap;
+}
+.ct-draft-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 7px 10px;
+  border-top: 1px solid var(--border-faint);
+}
+.ct-draft-hint {
+  margin-right: auto;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+.ct-draft-done {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: auto;
+  font-size: 11.5px;
+  color: #3f9d63;
 }
 
 /* 流式光标 */
@@ -7885,4 +8173,50 @@ textarea.ant-input:-webkit-autofill {
 .ct-readiness.is-warn {
   border-color: var(--cinnabar-soft);
   color: var(--cinnabar);
+}
+
+/* 交付质量徽标：贴在章节标题右侧，点开看硬伤原因。
+   只表示「最近一次交付检查」的结论，不替代作者自己的判断。 */
+.ct-quality {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--ct-r-pill);
+  background: transparent;
+  font-family: inherit;
+  font-size: var(--fs-micro);
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ct-quality.is-pass {
+  border-color: var(--bamboo);
+  color: var(--bamboo);
+}
+.ct-quality.is-draft {
+  border-color: var(--cinnabar-soft);
+  color: var(--cinnabar);
+}
+.ct-quality-reasons {
+  max-width: 420px;
+  font-size: var(--fs-mini);
+  line-height: 1.6;
+}
+.ct-quality-reasons ul {
+  margin: 0;
+  padding-left: 18px;
+}
+.ct-quality-reasons li + li {
+  margin-top: 6px;
+}
+.ct-quality-reasons p {
+  margin: 0;
+}
+.ct-quality-time {
+  margin-top: 8px;
+  color: var(--text-quaternary);
+  font-size: var(--fs-micro);
 }

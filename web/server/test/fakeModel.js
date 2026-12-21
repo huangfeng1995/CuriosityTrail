@@ -18,6 +18,23 @@ function isBriefCall(body) {
   return system.includes('章节分场 brief 规划器');
 }
 
+/** 动笔前的计划评审请求：system 里是评审员提示词。 */
+function isPlanReviewCall(body) {
+  const system = body && Array.isArray(body.messages) ? String(body.messages[0]?.content || '') : '';
+  return system.includes('章节计划评审员');
+}
+
+/** 默认评审结论：五个维度全过。生产环境由模型给，测试里默认不拦写作。 */
+const PASS_REVIEW = {
+  content: JSON.stringify({
+    findings: ['conflict', 'cost', 'motivation', 'infoPacing', 'hook'].map((dimension) => ({
+      dimension,
+      verdict: 'pass',
+    })),
+  }),
+  finishReason: 'stop',
+};
+
 /**
  * @param {Object} [options]
  * @param {Array} [options.queue] 按次序返回的响应。取完就用 defaultBehavior。
@@ -32,14 +49,23 @@ function startFakeModel(options = {}) {
     // 分场 brief 是规划前新增的一步：默认返回空清单，不占用队列，
     // 这样既有规划用例的 setQueue 次序保持不变。
     let briefBehavior = options.brief || { content: '{"items":[]}', finishReason: 'stop' };
+    // 计划评审同理：默认判「过」，单独排队，不占写作/规划的队列。
+    let reviewBehavior = options.review || PASS_REVIEW;
+    let reviewQueue = Array.isArray(options.reviewQueue) ? [...options.reviewQueue] : [];
+    // 按请求内容现算响应（而不是按次序出队）：一步里有多类调用时，
+    // 次序会被史实查证/取材/自审打乱，用队列写死次序只会互相吃响应。
+    // 返回 null 表示「这类请求我不管」，回落到队列与默认值。
+    let responder = typeof options.responder === 'function' ? options.responder : null;
     const calls = [];
     // brief 是规划前的独立一步，不计入「写作/规划调用」的次数断言。
     const briefCalls = [];
+    // 计划评审也是独立一步，同样不计入写作/规划的调用次数。
+    const reviewCalls = [];
 
     const srv = http.createServer((req, res) => {
       let raw = '';
       req.on('data', (chunk) => (raw += chunk));
-      req.on('end', () => {
+      req.on('end', async () => {
         let body = {};
         try {
           body = JSON.parse(raw || '{}');
@@ -48,12 +74,26 @@ function startFakeModel(options = {}) {
         }
 
         const isBrief = isBriefCall(body);
+        const isReview = !isBrief && isPlanReviewCall(body);
         if (isBrief) briefCalls.push(body);
+        else if (isReview) reviewCalls.push(body);
         else calls.push(body);
 
+        const byResponder =
+          !isBrief && !isReview && responder ? responder(body) : null;
         const b = isBrief
           ? briefBehavior
-          : (queue.length ? queue.shift() : defaultBehavior);
+          : isReview
+            ? (reviewQueue.length ? reviewQueue.shift() : reviewBehavior)
+            : (byResponder || (queue.length ? queue.shift() : defaultBehavior));
+
+        // 模拟「这一组要写很久」：等够时间再回，客户端在此期间断开就是中断场景。
+        const delayMs = Number(b && b.delayMs) || 0;
+        if (delayMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+          // 客户端已经走了：不再写响应，避免往已关闭的 socket 上写。
+          if (res.destroyed || res.writableEnded) return;
+        }
 
         // 模拟供应商直接报错（限流、鉴权失败等）
         if (b.httpStatus) {
@@ -151,6 +191,7 @@ function startFakeModel(options = {}) {
         server: srv,
         calls,
         briefCalls,
+        reviewCalls,
         setQueue(next) {
           queue = [...next];
         },
@@ -159,6 +200,16 @@ function startFakeModel(options = {}) {
         },
         setBrief(next) {
           briefBehavior = next;
+        },
+        setReview(next) {
+          reviewBehavior = next || PASS_REVIEW;
+          reviewQueue = [];
+        },
+        setReviewQueue(next) {
+          reviewQueue = Array.isArray(next) ? [...next] : [];
+        },
+        setResponder(next) {
+          responder = typeof next === 'function' ? next : null;
         },
         close() {
           for (const socket of sockets) socket.destroy();

@@ -3026,6 +3026,8 @@ async function draftInSegments({
   profile = DEFAULT_PROFILE,
   log = () => {},
   progress = () => {},
+  // 一组写完（含续写）后回调：中断续跑要靠它把「写到第几组、已经写了什么」落库。
+  onGroupDone = () => {},
 }) {
   const groups = planSegments(plan, profile);
   const calls = [];
@@ -3178,6 +3180,20 @@ async function draftInSegments({
         // 续写失败不推翻已写部分；继续下一组，最终由覆盖自检决定要不要重写。
       }
     }
+
+    // 这一组定稿了（初稿 + 续写 + 收段都已落定）：把快照交给调用方，
+    // 中断时它就是「已经写出来的部分」，不必重跑这一组。
+    onGroupDone({
+      index: group.index,
+      total: groups.length,
+      beatIds: group.beatIds.slice(),
+      content: group.content,
+      // 已完成的组（按顺序）拼成的正文，调用方直接落库即可。
+      text: groups
+        .filter((item) => item.content)
+        .map((item) => item.content)
+        .join('\n\n'),
+    });
   }
 
   const composed = composeChapterContent({ groups, existingBody, mergeScenes, profile });
@@ -3917,6 +3933,9 @@ async function expandMissingBeats({
   plan,
   groups,
   expandShots = [],
+  // 续跑时前面那段是上次已写的正文：扩写只补本次的组，拼接要带上它，
+  // 否则「扩写」这一步会把已有正文从成品里丢掉。
+  existingBody = '',
   runSegment,
   maxCalls = MAX_SEGMENT_CALLS,
   callCount = 0,
@@ -4212,7 +4231,9 @@ async function expandMissingBeats({
     const stillShots = passShots.filter((shot) => !acceptedBeatIds.has(shot.id));
     let nextShots = stillShots;
     if (typeof measureShots === 'function') {
-      const report = measureShots(composeChapterContent({ groups, mergeScenes, profile }).content);
+      const report = measureShots(
+        composeChapterContent({ groups, existingBody, mergeScenes, profile }).content
+      );
       if (report && report.applicable !== false) {
         const newly = findShortShots(plan, report, SHOT_FILL_RATIO, profile).filter(
           (shot) => !allShots.some((item) => item.id === shot.id)
@@ -4230,7 +4251,7 @@ async function expandMissingBeats({
     passShots = nextShots;
   }
 
-  const composed = composeChapterContent({ groups, mergeScenes, profile });
+  const composed = composeChapterContent({ groups, existingBody, mergeScenes, profile });
   const normalized = finalizeChapterShape(composed.content, profile);
   return {
     groups,
