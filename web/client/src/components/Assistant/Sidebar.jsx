@@ -16,6 +16,7 @@ import {
 } from './draftParagraphs';
 import ChapterTaskSheet from './ChapterTaskSheet';
 import ChapterKickoff from './ChapterKickoff';
+import DraftFullScreen from './DraftFullScreen';
 import GenerationResumeCard from './GenerationResumeCard';
 import {
   emptyChapterTask,
@@ -102,6 +103,9 @@ export default function AssistantSidebar() {
   // 作者选了「我先写」的章节 id：这一章上不再摆开写入口，
   // 换章或正文有内容后自然也不再出现。
   const [kickoffOffFor, setKickoffOffFor] = useState('');
+  // 待定稿全屏预览：只记打开的是哪条消息（id），不复制一份待定稿进 state，
+  // 否则全屏和右栏卡片会各存一份勾选，写进正文时对不上。
+  const [draftFullFor, setDraftFullFor] = useState('');
   // 中断进度：切章、以及每次生成结束（done/error）后重拉一次。
   const [resumeTick, setResumeTick] = useState(0);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -1868,6 +1872,12 @@ export default function AssistantSidebar() {
     !streaming &&
     kickoffOffFor !== chapter.id;
 
+  // 全屏预览取的是「当前这条消息」的最新状态：写入、撤销之后
+  // 全屏里的页脚也跟着变，不需要关掉重开。
+  const draftFullMsg = draftFullFor
+    ? messages.find((item) => item.id === draftFullFor && item.staged) || null
+    : null;
+
   if (!chapter) {
     return (
       <EmptyState className="ct-empty-fill" text="先在左侧选一个章节" />
@@ -2011,6 +2021,7 @@ export default function AssistantSidebar() {
           onSetAllDraft={setAllDraft}
           onApplyDraft={applyDraft}
           onRevertDraft={revertDraft}
+          onOpenFullDraft={(msg) => setDraftFullFor(msg.id)}
           onExcludeMemory={excludeMemory}
           onRegenerate={regenerate}
           onRemember={rememberMessage}
@@ -2184,6 +2195,28 @@ export default function AssistantSidebar() {
           onNew={startNewConversation}
         />
       )}
+
+      {/* 待定稿全屏预览：勾选、写入、撤销都复用右栏卡片那一套回调，
+          落笔规则只有一份，不会出现「全屏写一遍、卡片再写一遍」。 */}
+      <DraftFullScreen
+        open={Boolean(draftFullMsg)}
+        draft={draftFullMsg?.staged}
+        reason={draftFullMsg?.reason || ''}
+        applied={Boolean(draftFullMsg?.draftApplied)}
+        disabled={
+          Boolean(sending) ||
+          Boolean(
+            draftFullMsg?.chapterId &&
+              chapter?.id &&
+              draftFullMsg.chapterId !== chapter.id
+          )
+        }
+        chapterLabel={chapter?.seq ? `第 ${chapter.seq} 章` : ''}
+        onClose={() => setDraftFullFor('')}
+        onToggle={(paragraphId) => toggleDraftParagraph(draftFullMsg, paragraphId)}
+        onApply={() => applyDraft(draftFullMsg)}
+        onRevert={() => revertDraft(draftFullMsg)}
+      />
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import { Button, Checkbox } from 'antd';
-import { CheckCheck, Undo2 } from 'lucide-react';
+import { CheckCheck, Maximize2, Undo2 } from 'lucide-react';
 import { draftStats } from './draftParagraphs';
 
 /** 段落类型标签：作者要能一眼看出哪段是对白、哪段是分场符。 */
@@ -25,6 +25,7 @@ export default function DraftReviewCard({
   onSetAll,
   onApply,
   onRevert,
+  onOpenFull,
 }) {
   if (!draft || !Array.isArray(draft.paragraphs) || !draft.paragraphs.length) return null;
   const stats = draftStats(draft);
@@ -37,6 +38,12 @@ export default function DraftReviewCard({
           接受 {stats.accepted}/{stats.total} 段 · 约 {stats.chars} 字
         </span>
         <div className="ct-draft-bulk">
+          {/* 右栏只够扫一眼：整章要读完再决定时，在这里摊成全屏。
+              全屏与右栏共用同一份勾选，关掉全屏不会丢选择。 */}
+          <button type="button" onClick={() => onOpenFull?.()}>
+            <Maximize2 size={11} style={{ marginRight: 3, verticalAlign: -1 }} />
+            全屏预览
+          </button>
           <button type="button" disabled={applied} onClick={() => onSetAll?.(true)}>
             全接受
           </button>

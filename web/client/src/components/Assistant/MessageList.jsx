@@ -59,6 +59,7 @@ export default function MessageList({
   onSetAllDraft,
   onApplyDraft,
   onRevertDraft,
+  onOpenFullDraft,
   onExcludeMemory,
   onRegenerate,
   onRemember,
@@ -215,6 +216,7 @@ export default function MessageList({
                   onSetAll={(accepted) => onSetAllDraft?.(msg, accepted)}
                   onApply={() => onApplyDraft?.(msg)}
                   onRevert={() => onRevertDraft?.(msg)}
+                  onOpenFull={() => onOpenFullDraft?.(msg)}
                 />
               )}
 
