@@ -7,6 +7,7 @@ import { streamPost } from '../../api/sse';
 import api from '../../api/client';
 import { createBlock, chapterText } from '../Editor/blocks';
 import { assessRewrite } from '../Editor/writebackGuard';
+import { changesBetweenBlocks, recordAiChanges } from '../Editor/aiLedger';
 import { planApply } from './applyPlan';
 import {
   createDraft,
@@ -1216,6 +1217,18 @@ export default function AssistantSidebar() {
 
       const before = blocks;
       replaceBlocks(result.blocks);
+      // 账本：整章写入按「哪几段变了」逐段记账。
+      // 基线带的是写入前的整章块——写入之后服务端手里已经是新正文了。
+      recordAiChanges({
+        chapterId: chapter?.id,
+        source: 'chapter',
+        baselineBlocks: before,
+        changes: changesBetweenBlocks(before, result.blocks).map((item) => ({
+          ...item,
+          reason: msg.reason || '',
+          instruction: '',
+        })),
+      });
       dispatch({
         type: 'message/update',
         id: msg.id,
@@ -1300,6 +1313,23 @@ export default function AssistantSidebar() {
       if (plan.kind === 'replace' || plan.kind === 'append') {
         appliedBlockId = plan.blockId;
         const before = blocks.find((b) => b.id === plan.blockId);
+        // 账本：侧栏把 AI 的改写落进某一段，记一条行内改动。
+        recordAiChanges({
+          chapterId: chapter?.id,
+          source: 'inline',
+          baselineBlocks: blocks,
+          changes: [
+            {
+              blockId: plan.blockId,
+              blockIndex: blocks.findIndex((b) => b.id === plan.blockId),
+              before: before ? before.content : '',
+              after: plan.text,
+              action: 'replace',
+              reason: msg.reason || '',
+              instruction: '',
+            },
+          ],
+        });
         dispatch({
           type: 'message/update',
           id: msg.id,
@@ -1312,6 +1342,23 @@ export default function AssistantSidebar() {
       } else if (plan.kind === 'insert') {
         const block = createBlock('paragraph', { content: plan.text });
         appliedBlockId = block.id;
+        // 新插入的一段也要入账：改前为空，还原时整段删掉。
+        recordAiChanges({
+          chapterId: chapter?.id,
+          source: 'inline',
+          baselineBlocks: blocks,
+          changes: [
+            {
+              blockId: block.id,
+              blockIndex: plan.index,
+              before: '',
+              after: plan.text,
+              action: 'insert',
+              reason: msg.reason || '',
+              instruction: '',
+            },
+          ],
+        });
         insertBlock(plan.index, block);
         // 记下新块的 id：撤销时要把整块删掉，而不是只清空内容
         dispatch({
@@ -1491,21 +1538,36 @@ export default function AssistantSidebar() {
         .map((block, index) => ({ block, index }))
         .filter(({ block }) => ['paragraph', 'dialogue', 'inner'].includes(block.type || 'paragraph'));
 
+      // 形态修订也是一次 AI 改正文：替换前逐段入账，理由取修补说明。
+      const applyRevision = (next) => {
+        recordAiChanges({
+          chapterId: chapter?.id,
+          source: 'quality',
+          baselineBlocks: blocks,
+          changes: changesBetweenBlocks(blocks, next).map((item) => ({
+            ...item,
+            reason: msg.shapeRepair.note || '形态修订',
+            instruction: '用修订版替换正文',
+          })),
+        });
+        setBlocks(next);
+      };
+
       if (!prose.length) {
-        setBlocks(paragraphs.map((text) => createBlock('paragraph', { content: text })));
+        applyRevision(paragraphs.map((text) => createBlock('paragraph', { content: text })));
       } else if (prose.length === paragraphs.length) {
         // 常见情况：一章一段一块，段数与修订版一一对应，逐块换内容、保留块类型。
         const next = blocks.slice();
         prose.forEach(({ block, index }, k) => {
           next[index] = { ...block, content: paragraphs[k] };
         });
-        setBlocks(next);
+        applyRevision(next);
       } else if (prose.length === 1) {
         // 生成结果点「应用」后整章会落进同一个块（块内有换行）。
         // 这时不该因为段数不同就拒绝：整块替换即可，段内换行由修订版提供。
         const next = blocks.slice();
         next[prose[0].index] = { ...prose[0].block, content: paragraphs.join('\n\n') };
-        setBlocks(next);
+        applyRevision(next);
       } else {
         toast.warning('修订版段落数与当前正文不一致，请点「展开对照」逐段核对后手动替换');
         return;
@@ -1606,9 +1668,36 @@ export default function AssistantSidebar() {
       // 把 inline 改写结果落到正文块上。
       // replace：整块替换；append：追加到块尾。
       if (result.blockUpdates && result.blockUpdates.length) {
+        // 采纳意见 = 质量修订：这也是一次 AI 改正文，同样入账。
+        // 理由取这一块上被采纳的那几条意见，作者回头能看懂为什么改。
+        const reasonFor = (blockId) =>
+          findings
+            .filter((finding) => finding && finding.blockId === blockId)
+            .map((finding) => finding.detail || finding.title || '')
+            .filter(Boolean)
+            .join('；');
+
         result.blockUpdates.forEach((update) => {
           const block = blocks.find((b) => b.id === update.blockId);
           if (!block) return;
+          const record = (after) =>
+            recordAiChanges({
+              chapterId: chapter?.id,
+              source: 'quality',
+              baselineBlocks: blocks,
+              changes: [
+                {
+                  blockId: update.blockId,
+                  blockIndex: blocks.findIndex((b) => b.id === update.blockId),
+                  before: block.content,
+                  after,
+                  action: 'replace',
+                  reason: reasonFor(update.blockId),
+                  instruction: '按审稿意见修改',
+                },
+              ],
+            });
+
           if (update.action === 'replace') {
             // 与「应用到正文」同一条闸：模型返回的内容明显短于原段时拒绝覆盖。
             // 采纳意见走的是整块替换，没有这道闸就会把整段吞成一句。
@@ -1617,8 +1706,10 @@ export default function AssistantSidebar() {
               toast.warning(guard.reason);
               return;
             }
+            record(update.content);
             updateBlock(update.blockId, { content: update.content });
           } else if (update.action === 'append') {
+            record(block.content + update.content);
             updateBlock(update.blockId, { content: block.content + update.content });
           }
         });

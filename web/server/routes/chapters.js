@@ -24,6 +24,7 @@ const readiness = require('../services/materials/readiness');
 const prepare = require('../services/materials/prepare');
 const qualityDelivery = require('../services/quality/delivery');
 const generationProgress = require('../services/agent/generationProgress');
+const aiChanges = require('../services/aiChanges');
 
 const router = express.Router();
 const now = () => new Date().toISOString();
@@ -94,6 +95,66 @@ router.delete('/:id/generation', async (req, res) => {
     res.json({ ok: true });
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * AI 改动账本。
+ *
+ *   GET  /api/chapters/:id/ai-changes                         列出账目（最新在前）
+ *   POST /api/chapters/:id/ai-changes                         记一批改动
+ *   POST /api/chapters/:id/ai-changes/:changeId/restore       单条还原
+ *   POST /api/chapters/:id/ai-changes/rollback                整章退回第一次 AI 改动前
+ *
+ * 记账由前端在「把 AI 的结果写进正文」之后调用，改前/改后由前端带上来：
+ * 服务端此刻手里的正文已经是改后的，拿它当基线就永远是「改完再退」。
+ */
+router.get('/:id/ai-changes', async (req, res) => {
+  try {
+    const chapter = await ownedChapter(req.params.id, req.userId);
+    if (!chapter) return res.status(404).json({ error: '章节不存在' });
+    res.json({ changes: await aiChanges.listChanges(chapter) });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.post('/:id/ai-changes', async (req, res) => {
+  const { changes, baselineBlocks } = req.body || {};
+  try {
+    const chapter = await ownedChapter(req.params.id, req.userId);
+    if (!chapter) return res.status(404).json({ error: '章节不存在' });
+
+    const saved = await aiChanges.recordChanges({
+      chapter,
+      baselineBlocks,
+      changes,
+    });
+    res.json({ changes: saved.map((row) => ({ id: row.id })), recorded: saved.length });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
+router.post('/:id/ai-changes/rollback', async (req, res) => {
+  try {
+    const chapter = await ownedChapter(req.params.id, req.userId);
+    if (!chapter) return res.status(404).json({ error: '章节不存在' });
+    const restored = await aiChanges.rollbackChapter(chapter);
+    res.json({ chapter: restored });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message, code: err.code || '' });
+  }
+});
+
+router.post('/:id/ai-changes/:changeId/restore', async (req, res) => {
+  try {
+    const chapter = await ownedChapter(req.params.id, req.userId);
+    if (!chapter) return res.status(404).json({ error: '章节不存在' });
+    const result = await aiChanges.restoreChange(chapter, req.params.changeId);
+    res.json(result);
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message, code: err.code || '' });
   }
 });
 
