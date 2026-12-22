@@ -15,6 +15,7 @@ import {
   applyDraftToBlocks,
 } from './draftParagraphs';
 import ChapterTaskSheet from './ChapterTaskSheet';
+import ChapterKickoff from './ChapterKickoff';
 import GenerationResumeCard from './GenerationResumeCard';
 import {
   emptyChapterTask,
@@ -96,6 +97,11 @@ export default function AssistantSidebar() {
   // 任务书的展开状态。平时由作者自己点开收起；建章卡点「建章并开写」时
   // 由 ct:open-task-sheet 事件摊开，作者接着填「这一章要发生什么」。
   const [taskSheetOpen, setTaskSheetOpen] = useState(false);
+  // 空章第一屏（我先写 / 三问）用的人物卡。
+  const [characters, setCharacters] = useState([]);
+  // 作者选了「我先写」的章节 id：这一章上不再摆开写入口，
+  // 换章或正文有内容后自然也不再出现。
+  const [kickoffOffFor, setKickoffOffFor] = useState('');
   // 中断进度：切章、以及每次生成结束（done/error）后重拉一次。
   const [resumeTick, setResumeTick] = useState(0);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -952,29 +958,62 @@ export default function AssistantSidebar() {
     return () => window.removeEventListener('ct:open-task-sheet', onOpenTaskSheet);
   }, []);
 
+  // 人物卡：三问的第二题从这里出选项（谁最想要、谁最怕）。
+  // 卡片一有增删改就重拉一次，作者刚建完人物卡回来问问题时选项才是新的。
+  useEffect(() => {
+    let alive = true;
+    const load = () => {
+      if (!work?.id) {
+        setCharacters([]);
+        return;
+      }
+      api
+        .get('/characters', { params: { workId: work.id } })
+        .then((res) => {
+          if (alive) setCharacters(Array.isArray(res.data) ? res.data : []);
+        })
+        .catch(() => {
+          if (alive) setCharacters([]);
+        });
+    };
+    load();
+    window.addEventListener('ct:cards-changed', load);
+    return () => {
+      alive = false;
+      window.removeEventListener('ct:cards-changed', load);
+    };
+  }, [work?.id]);
+
   /**
    * 按任务书开写。
    *
    * 走 send 的正门，但把任务书作为结构化字段一并提交；
    * 任务书只影响这一轮，不进对话历史（消息里只有那一句人话）。
+   *
+   * @param {Object} [nextTask] 开写前刚补好的任务书（开工卡用）。
+   *   此时 state 里的 task 还是旧值，必须直接用它，否则会按旧任务书发请求。
    */
-  const startFromTask = useCallback(() => {
-    if (!chapter?.id) {
-      toast.warning('先在左侧选一章');
-      return;
-    }
-    if (!isTaskReady(task)) {
-      toast.warning('先填「这一章要发生什么」');
-      return;
-    }
-    if (sending) {
-      toast.info('这一轮生成结束后再开写');
-      return;
-    }
-    const payload = taskPayload(task);
-    if (!payload) return;
-    send(taskToMessage(task), { chapterTask: payload, keepInput: true });
-  }, [chapter?.id, task, sending, send, toast]);
+  const startFromTask = useCallback(
+    (nextTask) => {
+      const current = nextTask || task;
+      if (!chapter?.id) {
+        toast.warning('先在左侧选一章');
+        return;
+      }
+      if (!isTaskReady(current)) {
+        toast.warning('先填「这一章要发生什么」');
+        return;
+      }
+      if (sending) {
+        toast.info('这一轮生成结束后再开写');
+        return;
+      }
+      const payload = taskPayload(current);
+      if (!payload) return;
+      send(taskToMessage(current), { chapterTask: payload, keepInput: true });
+    },
+    [chapter?.id, task, sending, send, toast]
+  );
 
   /** 发出队首一条（同章才发）。队列的顺序就是作者说话的先后顺序。 */
   const flushHead = useCallback(() => {
@@ -1817,6 +1856,18 @@ export default function AssistantSidebar() {
   // 排队提示条的文案与按钮：跨章时只提示归属，同章时给「发送」出口。
   const queueInfo = summarize(pendingQueue, chapter?.id);
 
+  // 空章第一屏：正文一个字都没有，这一轮的对话也还没开始。
+  // 作者点过「我先写」之后就不再摆出来，免得挡着正文。
+  const chapterEmpty = !(blocks || []).some((block) =>
+    String(block && block.content ? block.content : '').trim()
+  );
+  const showKickoff =
+    Boolean(chapter?.id) &&
+    chapterEmpty &&
+    !messages.length &&
+    !streaming &&
+    kickoffOffFor !== chapter.id;
+
   if (!chapter) {
     return (
       <EmptyState className="ct-empty-fill" text="先在左侧选一个章节" />
@@ -1933,7 +1984,24 @@ export default function AssistantSidebar() {
       )}
 
       <div ref={listRef} className="ct-ai-scroll">
-        <MessageList
+        {showKickoff ? (
+          <ChapterKickoff
+            key={chapter.id}
+            chapter={chapter}
+            characters={characters}
+            task={task}
+            onWriteMyself={() => {
+              setKickoffOffFor(chapter.id);
+              window.dispatchEvent(new CustomEvent('ct:focus-editor'));
+            }}
+            onStart={(nextTask) => {
+              setKickoffOffFor(chapter.id);
+              setTask(nextTask);
+              startFromTask(nextTask);
+            }}
+          />
+        ) : (
+          <MessageList
           messages={messages}
           streaming={streaming}
           sending={sending}
@@ -1965,6 +2033,7 @@ export default function AssistantSidebar() {
           onCancelRepair={cancelShapeRepair}
           workId={work?.id || ''}
         />
+        )}
       </div>
 
       <div className="ct-ai-input">
