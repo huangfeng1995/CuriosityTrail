@@ -3087,6 +3087,30 @@ body.ct-resizing * {
   opacity: var(--btn-disabled-opacity);
   cursor: not-allowed;
 }
+.ct-inline-btn.is-primary {
+  color: var(--accent);
+}
+/* 审稿意见「去改」：把意见预填成指令，作者可改，确认后再发 */
+.ct-inline-seed {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding-left: 4px;
+  min-width: 0;
+}
+.ct-inline-seed-tag {
+  flex: none;
+  font-size: 11px;
+  color: var(--text-quaternary);
+  white-space: nowrap;
+}
+.ct-inline-seed-input {
+  width: 220px;
+  max-width: 42vw;
+}
+.ct-inline-seed-input .ant-input {
+  font-size: 12px;
+}
 /* 正在跑的那个动作：动作名留在原位占住宽度，加载态叠上去。
    按钮尺寸不变，整排动作就不会在生成期间左右跳。 */
 .ct-inline-btn.is-busy {
@@ -4553,6 +4577,13 @@ body.ct-resizing * {
   color: var(--text-quaternary);
   white-space: nowrap;
 }
+/* 硬伤与建议的条数：一眼看出这一轮有多少必须改 */
+.ct-finding-head-mix {
+  font-size: var(--fs-micro);
+  color: var(--text-quaternary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .ct-finding-filter-btn {
   display: inline-flex;
   align-items: center;
@@ -4740,6 +4771,141 @@ body.ct-resizing * {
   padding: 7px 2px 2px;
   border-top: 1px solid var(--border-faint);
   background: var(--bg-container);
+}
+
+/* ---------- 硬伤 / 建议分层 ----------
+   硬伤默认展开、建议默认折叠：作者先看必须处理的。
+   两个标签用不同的色，但都不用大面积底色——意见还是以文字为主。 */
+.ct-finding-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+.ct-finding-sev {
+  flex: none;
+  margin-top: 2px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.ct-finding-sev.is-hard {
+  color: var(--cinnabar);
+  background: var(--cinnabar-dim);
+}
+.ct-finding-sev.is-advice {
+  color: var(--text-tertiary);
+  background: var(--bg-hover);
+}
+.ct-finding-text {
+  min-width: 0;
+}
+/* 折叠时只留两行：既看得出在说什么，又不占满整屏 */
+.ct-finding-text.is-clip {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.ct-finding-more {
+  flex: none;
+  border: none;
+  background: transparent;
+  color: var(--text-quaternary);
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 1;
+  padding: 3px 2px;
+  cursor: pointer;
+}
+.ct-finding-more:hover {
+  color: var(--accent);
+}
+/* 每条意见的处理入口：定位 / 去改 / 忽略 / 申诉 */
+.ct-finding-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin-top: 2px;
+}
+.ct-finding-act {
+  border: none;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1;
+  padding: 4px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.ct-finding-act:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.ct-finding-act.is-primary {
+  color: var(--accent);
+}
+.ct-finding-act:disabled {
+  opacity: var(--btn-disabled-opacity);
+  cursor: not-allowed;
+}
+/* 忽略 / 申诉的理由表单：就地展开，不弹窗 */
+.ct-finding-form {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 4px;
+  padding: 6px;
+  border: 1px solid var(--border-faint);
+  border-radius: 6px;
+  background: var(--bg-sunken);
+  cursor: default;
+}
+.ct-finding-form textarea {
+  width: 100%;
+  resize: vertical;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-container);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.6;
+  padding: 5px 6px;
+}
+.ct-finding-form-error {
+  font-size: 11px;
+  color: var(--cinnabar);
+}
+.ct-finding-form-acts {
+  display: flex;
+  gap: 4px;
+  justify-content: flex-end;
+}
+/* 已忽略 / 已申诉的记录：淡一点，但理由与回应必须完整可读 */
+.ct-finding.is-ignored {
+  opacity: 0.62;
+}
+.ct-finding-review {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-tertiary);
+  word-break: break-word;
+}
+.ct-finding-review.is-ignored {
+  color: var(--text-quaternary);
+}
+.ct-finding-reply {
+  margin-top: 2px;
+  padding-left: 6px;
+  border-left: 2px solid var(--border);
+  color: var(--text-secondary);
+}
+.ct-finding-reply.is-empty {
+  color: var(--text-quaternary);
 }
 
 /* ---------- 长期记忆面板 ---------- */

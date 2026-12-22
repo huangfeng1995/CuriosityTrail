@@ -195,7 +195,17 @@ export function locateFindings(blocks, findings) {
     const text = String(item.text || '').trim();
     const needle = toNeedle(quote);
 
-    const base = { id, quote, text, handled: item.handled === true };
+    const base = {
+      id,
+      quote,
+      text,
+      handled: item.handled === true,
+      // 硬伤 / 建议由服务端按提示词标注；老消息没有这个字段时一律按建议，
+      // 不把旧意见突然升格成「必须改」。
+      severity: item.severity === 'hard' ? 'hard' : 'advice',
+      // 忽略 / 申诉状态随消息从库里读回（finding_reviews）。
+      review: item.review && typeof item.review === 'object' ? item.review : null,
+    };
     const claimedId = String(item.blockId || '').trim();
     const claimedIndex = claimedId ? list.findIndex((b) => b && b.id === claimedId) : -1;
     const degradeToBlock = (reason) => {
@@ -278,6 +288,9 @@ export function locateFindings(blocks, findings) {
  *     它们要么已经改完、要么被写手改到原文对不上，继续编号只会让
  *     沟槽和侧栏留下「已处理还在催办」的错觉。它们只保留在数据里，
  *     供卡片显示「已处理 N 条」后整块收起。
+ *   - 已忽略的意见同样不占号：作者明确不要了的意见，正文沟槽里
+ *     再挂一个号码就是没把「忽略」当回事。它们仍留在列表里，
+ *     归入「已忽略」供回看理由。
  *   - 侧栏列表与正文沟槽读的是同一份 marker，不再各编各的。
  */
 export function collectCriticFindings(messages, blocks) {
@@ -293,13 +306,18 @@ export function collectCriticFindings(messages, blocks) {
         ...finding,
         key: `${msg.id}:${finding.id}:${i}`,
         messageId: msg.id,
+        // 刚生成的消息在本地用的是临时 id；落库接口要的是服务端消息 id。
+        // 两者都留着：本地按 messageId 归组，写库用 serverMessageId。
+        serverMessageId: msg.serverMessageId || '',
         msgOrder,
         findingOrder: i,
       });
     });
   });
 
-  const open = raw.filter((finding) => !finding.handled);
+  const ignoredOf = (finding) => finding.review?.verdict === 'ignored';
+  const open = raw.filter((finding) => !finding.handled && !ignoredOf(finding));
+  const ignored = raw.filter((finding) => !finding.handled && ignoredOf(finding));
   const handled = raw.filter((finding) => finding.handled);
 
   const position = (finding) => (finding.range ? finding.range.start : Number.MAX_SAFE_INTEGER);
@@ -314,7 +332,7 @@ export function collectCriticFindings(messages, blocks) {
     );
   const unnumbered = open.filter((finding) => finding.status !== 'located');
 
-  return [...located, ...unnumbered, ...handled].map((finding, i) => ({
+  return [...located, ...unnumbered, ...ignored, ...handled].map((finding, i) => ({
     ...finding,
     // 0 表示「没有正文编号」：面板把它归到全章组或已处理组，沟槽也不会画它。
     marker: i < located.length ? i + 1 : 0,

@@ -2,6 +2,15 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Button, Checkbox, Popover, Dropdown } from 'antd';
 import { CheckOutlined, DownOutlined, RollbackOutlined } from '@ant-design/icons';
 import { REASON_LABEL } from './findings';
+import {
+  defaultExpanded,
+  isAppealed,
+  isIgnored,
+  reviewOf,
+  severityLabel,
+  severityOf,
+  validateReason,
+} from './findingReview';
 import { buildQualityView } from './qualityReviewView';
 import { submitQualityFeedback } from './qualityFeedback';
 import { diffInline, renderDiff } from '../Editor/inlineDiff';
@@ -212,6 +221,9 @@ export default function ActionCard({
   onClearFinding,
   onAdoptFindings,
   onJumpToFinding,
+  // 单条意见的处理入口：去改（打开行内改写并预填指令）、忽略、申诉。
+  onFixFinding,
+  onReviewFinding,
   shapeRepair = null,
   shapeShortfall = [],
   onApplyRepair,
@@ -306,10 +318,12 @@ export default function ActionCard({
 
   const scopedFindings = visibleFindings.filter((finding) => {
     if (findingFilter === 'open') {
-      return finding.status !== 'stale' && !adopted.has(finding.key);
+      // 忽略过的不再回到待办：作者已经明确不要这一条了。
+      return finding.status !== 'stale' && !adopted.has(finding.key) && !isIgnored(finding);
     }
     if (findingFilter === 'adopted') return adopted.has(finding.key);
     if (findingFilter === 'stale') return finding.status === 'stale';
+    if (findingFilter === 'ignored') return isIgnored(finding);
     return true;
   });
   const locatedFindings = scopedFindings.filter((finding) => finding.status === 'located');
@@ -354,22 +368,72 @@ export default function ActionCard({
     if (result?.ok) setSelectedKeys([]);
   };
 
+  // 展开状态：默认硬伤展开、建议折叠；作者手动点过之后以手动为准。
+  // 只活在这个卡片里，刷新/切章不持久化——展开与否不是数据。
+  const [expandedKeys, setExpandedKeys] = useState({});
+  // 忽略/申诉的理由表单：同一时间只开一条。
+  const [reviewForm, setReviewForm] = useState({ key: '', verdict: '', reason: '', error: '' });
+  const [reviewBusy, setReviewBusy] = useState(false);
+
+  const expandedOf = (finding) =>
+    Object.prototype.hasOwnProperty.call(expandedKeys, finding.key)
+      ? expandedKeys[finding.key]
+      : defaultExpanded(finding);
+
+  const toggleExpanded = (finding) => {
+    const next = !expandedOf(finding);
+    setExpandedKeys((prev) => ({ ...prev, [finding.key]: next }));
+  };
+
+  const openReviewForm = (finding, verdict) => {
+    setReviewForm({ key: finding.key, verdict, reason: '', error: '' });
+  };
+
+  const submitReview = async (finding, verdict) => {
+    if (reviewBusy) return;
+    const error = validateReason(reviewForm.reason, verdict);
+    if (error) {
+      setReviewForm((prev) => ({ ...prev, error }));
+      return;
+    }
+    setReviewBusy(true);
+    const result = await onReviewFinding?.(finding, verdict, reviewForm.reason.trim());
+    setReviewBusy(false);
+    if (result?.ok) {
+      setReviewForm({ key: '', verdict: '', reason: '', error: '' });
+      // 申诉的回应就在正文下面，处理完直接摊开给作者看。
+      if (verdict === 'appealed') {
+        setExpandedKeys((prev) => ({ ...prev, [finding.key]: true }));
+      }
+    } else {
+      setReviewForm((prev) => ({ ...prev, error: result?.error || '没记下来，稍后再试' }));
+    }
+  };
+
   const renderFinding = (finding) => {
     const located = finding.status === 'located';
     const stale = finding.status === 'stale';
     const isAdopted = adopted.has(finding.key);
     const isSelected = selectedKeys.includes(finding.key);
     const isBlockLevel = located && finding.precision === 'block';
+    const hard = severityOf(finding) === 'hard';
+    const ignored = isIgnored(finding);
+    const appealed = isAppealed(finding);
+    const review = reviewOf(finding);
+    const expanded = expandedOf(finding);
+    const formOpen = reviewForm.key === finding.key;
 
     return (
       <div
         key={finding.key}
         data-finding-key={finding.key}
-        className={`ct-finding${located ? '' : ' is-unlocated'}${stale ? ' is-stale' : ''}${
-          isBlockLevel ? ' is-block-level' : ''
-        }${finding.key === activeFindingKey ? ' is-active' : ''}${
-          isAdopted ? ' is-adopted' : ''
-        }${isSelected ? ' is-selected' : ''}`}
+        className={`ct-finding is-${hard ? 'hard' : 'advice'}${located ? '' : ' is-unlocated'}${
+          stale ? ' is-stale' : ''
+        }${isBlockLevel ? ' is-block-level' : ''}${
+          finding.key === activeFindingKey ? ' is-active' : ''
+        }${isAdopted ? ' is-adopted' : ''}${isSelected ? ' is-selected' : ''}${
+          ignored ? ' is-ignored' : ''
+        }${appealed ? ' is-appealed' : ''}`}
         onClick={located ? () => onJumpToFinding?.(finding) : undefined}
         onMouseEnter={
           located
@@ -404,13 +468,29 @@ export default function ActionCard({
           aria-hidden="true"
         />
         <div className="ct-finding-main">
-          <div className="ct-finding-text">{finding.text}</div>
-          {finding.quote && (
+          <div className="ct-finding-line">
+            <span className={`ct-finding-sev is-${hard ? 'hard' : 'advice'}`}>
+              {severityLabel(finding)}
+            </span>
+            <span className={`ct-finding-text${expanded ? '' : ' is-clip'}`}>{finding.text}</span>
+            <button
+              type="button"
+              className="ct-finding-more"
+              onClick={(e) => {
+                e.stopPropagation();
+                toggleExpanded(finding);
+              }}
+              aria-expanded={expanded}
+            >
+              {expanded ? '收起' : '展开'}
+            </button>
+          </div>
+          {expanded && finding.quote && (
             <div className="ct-finding-quote" title={finding.quote}>
               原文：{finding.quote}
             </div>
           )}
-          {located && (
+          {expanded && located && (
             <span className="ct-finding-tag is-located">
               {isBlockLevel
                 ? '针对整段'
@@ -424,14 +504,111 @@ export default function ActionCard({
               这条对不上：{REASON_LABEL[finding.reason] || '正文已经改过'}
             </span>
           )}
-          {!located && !stale && (
+          {!located && !stale && expanded && (
             <span className="ct-finding-tag">
               不属于某一段：{REASON_LABEL[finding.reason] || '只能按整章参考'}
             </span>
           )}
+
+          {ignored && (
+            <div className="ct-finding-review is-ignored">
+              已忽略：{review?.reason || '（没有填写理由）'}
+            </div>
+          )}
+          {appealed && (
+            <div className="ct-finding-review is-appealed">
+              <div>申诉：{review?.reason || ''}</div>
+              {review?.reply ? (
+                <div className="ct-finding-reply">AI 回应：{review.reply}</div>
+              ) : (
+                <div className="ct-finding-reply is-empty">AI 这次没有回应</div>
+              )}
+            </div>
+          )}
+
+          {!ignored && (
+            <div className="ct-finding-acts" onClick={(e) => e.stopPropagation()}>
+              {located && (
+                <button
+                  type="button"
+                  className="ct-finding-act"
+                  onClick={() => onJumpToFinding?.(finding)}
+                >
+                  定位
+                </button>
+              )}
+              {located && (
+                <button
+                  type="button"
+                  className="ct-finding-act is-primary"
+                  onClick={() => onFixFinding?.(finding)}
+                >
+                  去改
+                </button>
+              )}
+              <button
+                type="button"
+                className="ct-finding-act"
+                onClick={() => openReviewForm(finding, 'ignored')}
+              >
+                忽略
+              </button>
+              <button
+                type="button"
+                className="ct-finding-act"
+                onClick={() => openReviewForm(finding, 'appealed')}
+              >
+                申诉
+              </button>
+            </div>
+          )}
+
+          {formOpen && (
+            <div className="ct-finding-form" onClick={(e) => e.stopPropagation()}>
+              <textarea
+                value={reviewForm.reason}
+                rows={2}
+                placeholder={
+                  reviewForm.verdict === 'appealed'
+                    ? '写下你的申诉理由，审稿人会回应'
+                    : '写一句为什么忽略这一条（必填）'
+                }
+                onChange={(e) =>
+                  setReviewForm((prev) => ({ ...prev, reason: e.target.value, error: '' }))
+                }
+              />
+              {reviewForm.error && (
+                <div className="ct-finding-form-error">{reviewForm.error}</div>
+              )}
+              <div className="ct-finding-form-acts">
+                <button
+                  type="button"
+                  className="ct-finding-act is-primary"
+                  disabled={reviewBusy}
+                  onClick={() => submitReview(finding, reviewForm.verdict)}
+                >
+                  {reviewBusy
+                    ? '提交中…'
+                    : reviewForm.verdict === 'appealed'
+                      ? '提交申诉'
+                      : '确认忽略'}
+                </button>
+                <button
+                  type="button"
+                  className="ct-finding-act"
+                  disabled={reviewBusy}
+                  onClick={() => setReviewForm({ key: '', verdict: '', reason: '', error: '' })}
+                >
+                  取消
+                </button>
+              </div>
+            </div>
+          )}
         </div>
         <span className="ct-finding-check" onClick={(e) => e.stopPropagation()}>
-          {stale ? (
+          {ignored ? (
+            <span className="ct-finding-tag">已忽略</span>
+          ) : stale ? (
             <button
               type="button"
               className="ct-finding-clear"
@@ -460,6 +637,13 @@ export default function ActionCard({
         <div className="ct-finding-head">
           <span className="ct-finding-head-title">审稿意见</span>
           <span className="ct-finding-head-count">{visibleFindings.length} 条</span>
+          {visibleFindings.some((finding) => !isIgnored(finding)) && (
+            <span className="ct-finding-head-mix">
+              硬伤 {visibleFindings.filter((f) => !isIgnored(f) && severityOf(f) === 'hard').length}
+              {' · '}
+              建议 {visibleFindings.filter((f) => !isIgnored(f) && severityOf(f) === 'advice').length}
+            </span>
+          )}
           <span style={{ flex: 1 }} />
           <span className="ct-finding-head-hint">点一条，跳到正文</span>
         </div>

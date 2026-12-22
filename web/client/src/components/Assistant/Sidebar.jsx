@@ -33,6 +33,7 @@ import {
   dropBlockScan,
 } from './proposalScan';
 import { collectCriticFindings, sendAdoptionBatch } from './findings';
+import { isIgnored, submitFindingReview } from './findingReview';
 import {
   clearChapterConversation,
   mapConversationMessages,
@@ -359,9 +360,11 @@ export default function AssistantSidebar() {
     );
     return {
       total: visible.length,
-      open: visible.filter((f) => f.status !== 'stale' && !adopted.has(f.key)).length,
-      adopted: visible.filter((f) => adopted.has(f.key)).length,
-      stale: visible.filter((f) => f.status === 'stale').length,
+      // 忽略过的不再算待办，但仍留在「已忽略」里可回看理由。
+      open: visible.filter((f) => f.status !== 'stale' && !adopted.has(f.key) && !isIgnored(f)).length,
+      adopted: visible.filter((f) => adopted.has(f.key) && !isIgnored(f)).length,
+      stale: visible.filter((f) => f.status === 'stale' && !isIgnored(f)).length,
+      ignored: visible.filter((f) => isIgnored(f)).length,
     };
   }, [criticFindings, clearedFindingKeys, adoptedFindingKeys]);
 
@@ -893,6 +896,30 @@ export default function AssistantSidebar() {
       setResumeTick((tick) => tick + 1);
     }
   }, [chapter?.id, toast]);
+
+  /**
+   * 正文「找茬」统一到右侧审稿面板。
+   *
+   * 章节头只负责把选中的那段递过来，意见由审稿人角色按同一套 findings 产出：
+   * 不再弹一个只能读、不能定位也不能忽略的对话框。
+   */
+  useEffect(() => {
+    const onReviewSelection = (event) => {
+      const text = String(event.detail?.text || '').trim();
+      if (!text) return;
+      if (sending) {
+        toast.info('这一轮生成结束后再审这段');
+        return;
+      }
+      dispatch({ type: 'role/set', roleKey: 'critic' });
+      send(
+        `请以审稿人视角审下面这段，按条列出问题，不要改写：\n「${text}」`,
+        { roleKey: 'critic' }
+      );
+    };
+    window.addEventListener('ct:review-selection', onReviewSelection);
+    return () => window.removeEventListener('ct:review-selection', onReviewSelection);
+  }, [send, sending, dispatch, toast]);
 
   /**
    * 输入区的统一入口：能发就发，正在生成或队列里还压着消息就入队。
@@ -1786,6 +1813,89 @@ export default function AssistantSidebar() {
     );
   }, []);
 
+  /**
+   * 「去改」：打开正文的行内改写，并把这条意见预填成指令。
+   *
+   * 不直接发请求：预填的指令作者还能改，确认之后才动稿。
+   * 句级锚点用 range；只定位到整段的意见选整段。
+   */
+  const fixFinding = useCallback(
+    (finding) => {
+      if (!finding?.blockId) return;
+      const block = blocks.find((b) => b.id === finding.blockId);
+      if (!block) return;
+      const start = Number.isFinite(finding.range?.start) ? finding.range.start : 0;
+      const end = Number.isFinite(finding.range?.end)
+        ? finding.range.end
+        : String(block.content || '').length;
+      jumpToFinding(finding);
+      window.dispatchEvent(
+        new CustomEvent('ct:rewrite-finding', {
+          detail: {
+            blockId: finding.blockId,
+            start,
+            end,
+            instruction: `按审稿意见改：${String(finding.text || '').trim()}`,
+          },
+        })
+      );
+    },
+    [blocks, jumpToFinding]
+  );
+
+  /**
+   * 忽略 / 申诉：先落库，再把结果贴回这条消息。
+   *
+   * 只改本地状态是不够的——刷新后意见会原样回来，等于没忽略。
+   */
+  const reviewFinding = useCallback(
+    async (finding, verdict, reason) => {
+      const messageId = finding?.messageId;
+      // 刚生成的消息本地是临时 id，落库要用服务端消息 id。
+      const serverMessageId = finding?.serverMessageId || messageId;
+      const findingId = finding?.id;
+      if (!messageId || !findingId) return { ok: false, error: '这条意见缺少标识' };
+      if (!serverMessageId || String(serverMessageId).startsWith('a-')) {
+        return { ok: false, error: '这条回复还没有存好，稍后再试' };
+      }
+      try {
+        const data = await submitFindingReview({
+          messageId: serverMessageId,
+          findingId,
+          verdict,
+          reason,
+          chapterId: chapter?.id || '',
+        });
+        const review = data.review || { verdict, reason, reply: '' };
+        const msg = messages.find((m) => m.id === messageId);
+        if (msg && Array.isArray(msg.findings)) {
+          dispatch({
+            type: 'message/update',
+            id: messageId,
+            patch: {
+              findings: msg.findings.map((item) =>
+                item && String(item.id) === String(findingId)
+                  ? { ...item, review }
+                  : item
+              ),
+            },
+          });
+        }
+        if (verdict === 'ignored') {
+          toast.success('已忽略，可在「已忽略」里回看');
+        } else if (data.replyError) {
+          toast.warning(`申诉已记下：${data.replyError}`);
+        } else {
+          toast.success('申诉已提交，审稿人已回应');
+        }
+        return { ok: true };
+      } catch (e) {
+        return { ok: false, error: e.message || '没记下来，稍后再试' };
+      }
+    },
+    [messages, chapter?.id, dispatch, toast]
+  );
+
   // 正文沟槽 → 侧栏：滚到那条意见并选中。
   //
   // 不调用 scrollIntoView：它会把外层页面一起滚，而且消息卡片很高时
@@ -2066,6 +2176,7 @@ export default function AssistantSidebar() {
               ['all', '全部', findingStats.total],
               ['adopted', '已采纳', findingStats.adopted],
               ['stale', '失效', findingStats.stale],
+              ['ignored', '已忽略', findingStats.ignored],
             ].map(([value, label, count]) => (
               <button
                 key={value}
@@ -2126,6 +2237,8 @@ export default function AssistantSidebar() {
           onClearFinding={clearFinding}
           onAdoptFindings={adoptFindings}
           onJumpToFinding={jumpToFinding}
+          onFixFinding={fixFinding}
+          onReviewFinding={reviewFinding}
           onChoosePlan={decidePlan}
           onAbandonPlan={abandonPlan}
           onEditChain={editPlanChain}

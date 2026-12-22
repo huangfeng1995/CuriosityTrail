@@ -73,6 +73,8 @@ export default function MessageList({
   onClearFinding,
   onAdoptFindings,
   onJumpToFinding,
+  onFixFinding,
+  onReviewFinding,
   onDismissSystem,
   onChoosePlan,
   onAbandonPlan,
@@ -252,6 +254,8 @@ export default function MessageList({
                     onClearFinding={onClearFinding}
                     onAdoptFindings={onAdoptFindings}
                     onJumpToFinding={onJumpToFinding}
+                    onFixFinding={onFixFinding}
+                    onReviewFinding={onReviewFinding}
                     shapeRepair={msg.shapeRepair || null}
                     shapeShortfall={msg.shapeShortfall || []}
                     onApplyRepair={() => onApplyRepair?.(msg)}
