@@ -4018,6 +4018,140 @@ body.ct-resizing * {
   color: var(--text-tertiary);
 }
 
+/* ---- 空章第一屏：我先写 / 让写手问我三个问题 ----
+   一题一屏，答完给一张开工卡；不铺八字段表单，也不占正文位置。 */
+.ct-kickoff {
+  margin: 8px 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-elevated);
+}
+.ct-kickoff-intro {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ct-kickoff-badge {
+  align-self: flex-start;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--bg-sunken);
+  color: var(--text-tertiary);
+  font-size: 11px;
+}
+.ct-kickoff-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.ct-kickoff-desc,
+.ct-kickoff-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+.ct-kickoff-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.ct-kickoff-step {
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+.ct-kickoff-dots {
+  display: flex;
+  gap: 4px;
+}
+.ct-kickoff-dots i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--border);
+}
+.ct-kickoff-dots i.is-done {
+  background: var(--accent);
+}
+.ct-kickoff-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0;
+}
+.ct-kickoff-chips.is-column {
+  flex-direction: column;
+}
+.ct-kickoff-chip {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 100%;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-container);
+  color: var(--text-primary);
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+}
+.ct-kickoff-chip b {
+  font-weight: 500;
+}
+.ct-kickoff-chip span {
+  color: var(--text-tertiary);
+  font-size: 11px;
+}
+.ct-kickoff-chip.is-active {
+  border-color: var(--accent);
+  background: var(--accent-dim);
+}
+.ct-kickoff-input {
+  margin-bottom: 4px;
+}
+.ct-kickoff-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+.ct-kickoff-card {
+  margin: 6px 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+/* 标签与内容同一行：开工卡只有四项，横排之后一屏就能看全，
+   「就按这个写」不会被挤到滚动区外面。 */
+.ct-kickoff-card > div {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.ct-kickoff-card dt {
+  flex: 0 0 74px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+.ct-kickoff-card dd {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-primary);
+}
+.ct-kickoff-role {
+  color: var(--text-tertiary);
+  font-size: 11.5px;
+}
+
 /* ---- 整章待定稿：逐段接受后再落笔 ---- */
 .ct-draft {
   margin-bottom: 10px;

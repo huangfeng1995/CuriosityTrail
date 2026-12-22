@@ -273,8 +273,18 @@ export default function ChapterEditor() {
     return () => window.removeEventListener('ct:adopt-result', onAdoptResult);
   }, []);
 
-  /** 正文沟槽点序号 → 选中该条意见并让侧栏滚过去。 */
-  const focusFinding = useCallback((finding) => {
+  // 空章第一屏点「我先写」：把焦点放回正文，别的什么都不做。
+  // 这里不新建面板也不落库，作者点完就能直接敲字。
+  useEffect(() => {
+    const onFocusEditor = () => {
+      const target = editorRef.current?.querySelector('textarea');
+      target?.focus();
+    };
+    window.addEventListener('ct:focus-editor', onFocusEditor);
+    return () => window.removeEventListener('ct:focus-editor', onFocusEditor);
+  }, []);
+
+  /** 正文沟槽点序号 → 选中该条意见并让侧栏滚过去。 */  const focusFinding = useCallback((finding) => {
     setActiveFindingKey(finding.key);
     setFindingFocusSeq((n) => n + 1);
     window.dispatchEvent(
