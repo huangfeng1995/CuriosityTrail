@@ -77,6 +77,10 @@ let db = new sqlite3.Database(config.dbPath);
  *              只加空列，老章保持空串；生成逻辑在没有视角时行为不变。
  *              由 ensureColumn 每次启动补齐，旧代码不读这一列，
  *              与 card_fill_proposals 同一先例，不必靠抬版本逼旧进程停服。
+ * 版本 26 内增量（不提高 user_version）：AI 改动账本（ai_changes 表 +
+ *              chapters.ai_baseline_version_id）。表只增不改，老库启动建空表；
+ *              基线列只加空列，老章保持空串。旧代码不读这一列，也不查这张表，
+ *              与上一条同一先例。
  */
 const SCHEMA_VERSION = 26;
 
@@ -188,6 +192,38 @@ CREATE TABLE IF NOT EXISTS chapter_versions (
 );
 CREATE INDEX IF NOT EXISTS idx_chapter_versions_chapter
   ON chapter_versions(chapter_id, created_at);
+
+-- AI 改动账本。
+--
+-- 每次 AI 改正文（行内改写、整章写入、质量修订）在这里记一条：
+-- 改前、改后、理由、段落位置。作者回头能看清 AI 到底动过哪儿，
+-- 能单条还原，也能整章退回第一次 AI 改动前。
+--
+-- 不存整章正文：改前/改后只存被改动的那一段，账本是「哪一段变了」，
+-- 不是又一份版本链——整章退回靠 chapters.ai_baseline_version_id 指向的
+-- chapter_versions 快照。
+CREATE TABLE IF NOT EXISTS ai_changes (
+  id           TEXT PRIMARY KEY,
+  work_id      TEXT NOT NULL,
+  chapter_id   TEXT NOT NULL REFERENCES chapters(id) ON DELETE CASCADE,
+  -- 来路：inline 行内改写 / chapter 整章写入 / quality 质量修订
+  source       TEXT NOT NULL,
+  action       TEXT DEFAULT 'replace',
+  -- 段落位置：块 id 与记录时的块序号（块可能之后被删，id 是主线索）
+  block_id     TEXT DEFAULT '',
+  block_index  INTEGER DEFAULT 0,
+  before_text  TEXT DEFAULT '',
+  after_text   TEXT DEFAULT '',
+  reason       TEXT DEFAULT '',
+  instruction  TEXT DEFAULT '',
+  -- active 有效 / restored 已单条还原 / superseded 已被后续改动覆盖 /
+  -- rolled_back 整章退回
+  status       TEXT NOT NULL DEFAULT 'active',
+  restored_at  TEXT,
+  created_at   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ai_changes_chapter
+  ON ai_changes(chapter_id, created_at);
 
 -- 情节卡。作者在动笔前把关键节点、伏笔、冲突先列成卡片挂在章节上。
 CREATE TABLE IF NOT EXISTS plot_cards (
@@ -1219,6 +1255,9 @@ async function migrate(fromVersion) {
     await ensureColumn('chapters', 'word_count', 'INTEGER DEFAULT 0');
     // 26 内增量：建章卡的视角。只加空列，老章保持空串。
     await ensureColumn('chapters', 'perspective', "TEXT NOT NULL DEFAULT ''");
+    // 26 内增量：AI 改动账本的整章退回基线（chapter_versions 的版本 id）。
+    // 只加空列，老章为空即「没有基线」，第一次 AI 改动时才建。
+    await ensureColumn('chapters', 'ai_baseline_version_id', "TEXT NOT NULL DEFAULT ''");
     // 17 → 18：章节摘要。只加空列，老章不回填、正文不动；
     // 依赖的查询走既有 idx_chapters_work，不需要补建索引。
     await ensureColumn('chapters', 'summary', 'TEXT');

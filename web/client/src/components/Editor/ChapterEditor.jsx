@@ -29,6 +29,14 @@ import BlockPalette from './BlockPalette';
 import BlockToolbar, { ACTIONS as INLINE_ACTIONS } from './BlockToolbar';
 import StoryChainPanel from './StoryChainPanel';
 import VersionHistoryPanel from './VersionHistoryPanel';
+import AiChangeLedger from './AiChangeLedger';
+import {
+  anchorWords,
+  fetchAiChanges,
+  recordAiChanges,
+  restoreAiChange,
+  rollbackAiChanges,
+} from './aiLedger';
 import EmptyState from '../EmptyState';
 import ChapterCreateModal from '../ChapterCreateModal';
 import { useIsNarrow } from '../../hooks/useMediaQuery';
@@ -120,6 +128,7 @@ export default function ChapterEditor() {
     future,
     saveStatus,
     dispatch,
+    setBlocks,
     renameChapter,
     saveChapterOutline,
   } = useWorkspace();
@@ -179,6 +188,77 @@ export default function ChapterEditor() {
     outlineSavingRef.current = false;
   }, [chapter?.id]);
 
+  // ---- AI 改动账本 ----
+  // 换章重拉；侧栏/编辑器写进 AI 结果后广播事件，这里跟着重拉。
+  // 拉不到就当没有：账本挂了不该挡住写作。
+  useEffect(() => {
+    let alive = true;
+    setAiChanges([]);
+    if (!chapter?.id) return () => {};
+    const load = () => {
+      fetchAiChanges(chapter.id).then((list) => {
+        if (alive) setAiChanges(list);
+      });
+    };
+    load();
+    const onChanged = (e) => {
+      if (e?.detail?.chapterId && e.detail.chapterId !== chapter.id) return;
+      load();
+    };
+    window.addEventListener('ct:ai-changes-changed', onChanged);
+    return () => {
+      alive = false;
+      window.removeEventListener('ct:ai-changes-changed', onChanged);
+    };
+  }, [chapter?.id]);
+
+  /** 账本里点「定位」：滚到那一段并标出改后的句子。 */
+  const locateAiChange = useCallback((change) => {
+    const words = anchorWords(change);
+    window.dispatchEvent(
+      new CustomEvent(CARD_HIGHLIGHT_EVENT, {
+        detail: { blockId: change.blockId, words, label: '这处 AI 改动' },
+      })
+    );
+    setLedgerOpen(false);
+  }, []);
+
+  /** 单条还原：只退这一段。被后续改动覆盖时引导整章退回，不假装成功。 */
+  const restoreOneAiChange = useCallback(
+    async (change) => {
+      if (!chapter?.id) return;
+      setLedgerBusy(true);
+      const result = await restoreAiChange(chapter.id, change.id);
+      setLedgerBusy(false);
+      if (!result.ok) {
+        if (result.code === 'SUPERSEDED') {
+          message.warning('这一段之后又被改过，不能单条还原；可用「整章退回」回到第一次 AI 改动前');
+        } else {
+          message.error(result.error || '还原失败');
+        }
+        return;
+      }
+      const next = JSON.parse(result.chapter.blocks || '[]');
+      setBlocks(next);
+      message.success('已还原这一段');
+    },
+    [chapter?.id, setBlocks]
+  );
+
+  /** 整章退回：回到第一次 AI 改动之前。 */
+  const rollbackAiChapter = useCallback(async () => {
+    if (!chapter?.id) return;
+    setLedgerBusy(true);
+    const result = await rollbackAiChanges(chapter.id);
+    setLedgerBusy(false);
+    if (!result.ok) {
+      message.error(result.error || '整章退回失败');
+      return;
+    }
+    setBlocks(JSON.parse(result.chapter.blocks || '[]'));
+    message.success('已退回第一次 AI 改动前');
+  }, [chapter?.id, setBlocks]);
+
   const [activeBlockId, setActiveBlockId] = useState(null);
   const [activeFindingKey, setActiveFindingKey] = useState('');
   // 侧栏采纳成功后，回执里带着这一批的 key。正文据此把对应序号收成已验证，
@@ -196,6 +276,11 @@ export default function ChapterEditor() {
   // 侧栏悬停只点亮对应句；和「点击定位」分开，避免鼠标一动正文就滚。
   const [hoverFindingKey, setHoverFindingKey] = useState('');
   const [historyOpen, setHistoryOpen] = useState(false);
+  // AI 改动账本。章节头显示条数，抽屉看明细；数据只在这里存一份，
+  // 侧栏改完正文会广播 ct:ai-changes-changed，这里重拉。
+  const [aiChanges, setAiChanges] = useState([]);
+  const [ledgerOpen, setLedgerOpen] = useState(false);
+  const [ledgerBusy, setLedgerBusy] = useState(false);
   // 侧栏选了某张人物卡 / 设定卡时，正文里命中的块整块标黄。
   // 纯视图状态：换章、关面板、换作品都靠事件清掉，不落库。
   const [cardHighlight, setCardHighlight] = useState(null);
@@ -493,6 +578,25 @@ export default function ChapterEditor() {
             return;
           }
 
+          // 先记账再落笔：账本里的基线必须是改动前的整章，
+          // 落笔之后再取就已经是改后的正文了。
+          recordAiChanges({
+            chapterId: chapter.id,
+            source: 'inline',
+            baselineBlocks: blocks,
+            changes: [
+              {
+                blockId: target.id,
+                blockIndex: blocks.findIndex((b) => b.id === target.id),
+                before: target.content,
+                after: next,
+                action: 'replace',
+                reason: data.reason || '',
+                instruction: instruction || '',
+              },
+            ],
+          });
+
           updateBlock(target.id, { content: next });
           // 记住写回后的区间、改写前的原句与模式：
           // 「再来一次」只在这段文字仍然原样时出现，「撤回」按原区间精确还原，
@@ -513,6 +617,23 @@ export default function ChapterEditor() {
           // 模型没按格式返回时服务端也会塞成 append，那种文本只有续写才敢直接落笔。
           (action === 'continue' || !data.parseFailed)
         ) {
+          const appended = target.content + data.content;
+          recordAiChanges({
+            chapterId: chapter.id,
+            source: 'inline',
+            baselineBlocks: blocks,
+            changes: [
+              {
+                blockId: target.id,
+                blockIndex: blocks.findIndex((b) => b.id === target.id),
+                before: target.content,
+                after: appended,
+                action: 'append',
+                reason: data.reason || '',
+                instruction: instruction || '',
+              },
+            ],
+          });
           updateBlock(target.id, {
             content: target.content + data.content,
           });
@@ -806,6 +927,20 @@ export default function ChapterEditor() {
                 {chapter.quality.status === 'pass' ? '可交付' : '草稿'}
               </button>
             </Popover>
+          ) : null}
+
+          {/* AI 改动账本入口：这一章被 AI 改过几处。没改过就不摆这个入口，
+              空账本不该占章节头。 */}
+          {aiChanges.length ? (
+            <Tooltip title="看 AI 改过这一章哪些地方，可单条还原或整章退回">
+              <button
+                type="button"
+                className="ct-ledger-chip"
+                onClick={() => setLedgerOpen(true)}
+              >
+                改动 {aiChanges.length} 处
+              </button>
+            </Tooltip>
           ) : null}
 
           <Space size={6} wrap className="ct-editor-tools">
@@ -1130,6 +1265,17 @@ export default function ChapterEditor() {
       />
 
       <VersionHistoryPanel open={historyOpen} onClose={() => setHistoryOpen(false)} />
+
+      <AiChangeLedger
+        open={ledgerOpen}
+        changes={aiChanges}
+        chapterTitle={chapter.title}
+        busy={ledgerBusy}
+        onClose={() => setLedgerOpen(false)}
+        onLocate={locateAiChange}
+        onRestore={restoreOneAiChange}
+        onRollback={rollbackAiChapter}
+      />
     </div>
   );
 }
