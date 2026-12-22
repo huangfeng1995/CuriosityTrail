@@ -7830,6 +7830,33 @@ textarea.ant-input:-webkit-autofill {
   gap: 8px;
 }
 
+/* 弹窗里的一句说明：只解释下一步是什么，不抢输入框的注意力。 */
+.ct-form-hint {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-tertiary);
+}
+
+/* 建章卡：标题、一句大纲、视角三行，底部给「建章并开写」与「先建空章」两个出口。 */
+.ct-card-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 12px;
+}
+.ct-card-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.ct-card-label .ct-card-optional {
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
 /* ---------- 生成中的排队提示 ----------
    生成一轮要几分钟，输入框不再禁用：说出口的话先排进队列，本轮结束后
    自动发出。这一条只占一行，不新开面板、不挤压正文与输入区高度。 */

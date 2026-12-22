@@ -109,7 +109,7 @@ function configuredChapterWords(work) {
  *
  * 只填「能从已有数据确定」的项，并且不覆盖作者已经写过的内容：
  *   - 要发生什么 ← 本章大纲；没有大纲时退到作品大纲
- *   - 谁在场/视角 ← 上一章摘要里的人物
+ *   - 谁在场/视角 ← 上一章摘要里的人物 + 建章卡记下的本章视角
  *   - 目标字数 ← 作品写法配置；没有就 5000
  *
  * @param {Object} params
@@ -128,7 +128,12 @@ export function autofillChapterTask({ current, chapter, work } = {}) {
   const prev = chapters.find((item) => item && Number(item.seq) === seq - 1);
   if (!text(base.cast)) {
     const names = summaryCharacters(prev);
-    if (names) base.cast = names;
+    // 建章卡里选的视角也带进来：人物在前、视角在后，
+    // 与作者自己在「谁在场 / 视角」里手写的顺序一致。
+    const perspective = text(chapter && chapter.perspective, 40);
+    if (names && perspective) base.cast = `${names}；${perspective}`;
+    else if (names) base.cast = names;
+    else if (perspective) base.cast = perspective;
   }
 
   const words = Number(base.targetWords);

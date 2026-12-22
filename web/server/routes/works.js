@@ -375,7 +375,7 @@ router.get('/:id/chapters', async (req, res) => {
 });
 
 router.post('/:id/chapters', async (req, res) => {
-  const { title, volume, status, outline } = req.body || {};
+  const { title, volume, status, outline, perspective } = req.body || {};
   try {
     const work = await ownedWork(req.params.id, req.userId);
     if (!work) return res.status(404).json({ error: '作品不存在' });
@@ -389,8 +389,9 @@ router.post('/:id/chapters', async (req, res) => {
     const id = crypto.randomUUID();
     const ts = now();
     await run(
-      `INSERT INTO chapters (id, work_id, title, seq, volume, status, content, blocks, outline, created_at, modified_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO chapters (id, work_id, title, seq, volume, status, content, blocks, outline,
+         perspective, created_at, modified_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         id,
         req.params.id,
@@ -401,6 +402,8 @@ router.post('/:id/chapters', async (req, res) => {
         '',
         JSON.stringify([]),
         outline ? String(outline) : '',
+        // 建章卡里的视角：老客户端不传时保持空串，与老章一致。
+        perspective ? String(perspective).slice(0, 80) : '',
         ts,
         ts,
       ]

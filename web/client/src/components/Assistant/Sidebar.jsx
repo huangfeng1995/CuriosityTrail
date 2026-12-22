@@ -93,6 +93,9 @@ export default function AssistantSidebar() {
   // 本章任务书：写作台的开写入口。按章保存在 localStorage，
   // 切章自动带出本章大纲/上一章人物/作品字数口径。
   const [task, setTask] = useState(() => emptyChapterTask());
+  // 任务书的展开状态。平时由作者自己点开收起；建章卡点「建章并开写」时
+  // 由 ct:open-task-sheet 事件摊开，作者接着填「这一章要发生什么」。
+  const [taskSheetOpen, setTaskSheetOpen] = useState(false);
   // 中断进度：切章、以及每次生成结束（done/error）后重拉一次。
   const [resumeTick, setResumeTick] = useState(0);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -939,6 +942,15 @@ export default function AssistantSidebar() {
       // 本地存储写不进去（隐私模式/配额满）不影响开写。
     }
   }, [chapter?.id, task]);
+
+  // 建章卡「建章并开写」：把任务书摊开。监听挂在这里而不是任务书自身，
+  // 因为第一册书建第一章时侧栏此前没有章节、任务书还没挂载，
+  // 事件必须由一直在的侧栏接住，等章节到位后再带着展开状态渲染。
+  useEffect(() => {
+    const onOpenTaskSheet = () => setTaskSheetOpen(true);
+    window.addEventListener('ct:open-task-sheet', onOpenTaskSheet);
+    return () => window.removeEventListener('ct:open-task-sheet', onOpenTaskSheet);
+  }, []);
 
   /**
    * 按任务书开写。
@@ -1972,6 +1984,8 @@ export default function AssistantSidebar() {
           onStart={startFromTask}
           sending={sending}
           disabled={!chapter?.id}
+          open={taskSheetOpen}
+          onOpenChange={setTaskSheetOpen}
         />
         {queueInfo && (
           <div className="ct-ai-queue" role="status">

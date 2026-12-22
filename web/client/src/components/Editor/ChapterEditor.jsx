@@ -30,6 +30,7 @@ import BlockToolbar, { ACTIONS as INLINE_ACTIONS } from './BlockToolbar';
 import StoryChainPanel from './StoryChainPanel';
 import VersionHistoryPanel from './VersionHistoryPanel';
 import EmptyState from '../EmptyState';
+import ChapterCreateModal from '../ChapterCreateModal';
 import { useIsNarrow } from '../../hooks/useMediaQuery';
 import {
   CARD_HIGHLIGHT_EVENT,
@@ -121,8 +122,6 @@ export default function ChapterEditor() {
     dispatch,
     renameChapter,
     saveChapterOutline,
-    loadWork,
-    loadChapter,
   } = useWorkspace();
 
   const autoPreparedRef = useRef(new Set());
@@ -191,7 +190,6 @@ export default function ChapterEditor() {
   const [retrying, setRetrying] = useState(false);
   // 对照默认折起，作者要看全文再展开；换一次改写就回到折起状态。
   const [compareOpen, setCompareOpen] = useState(false);
-  const [creatingChapter, setCreatingChapter] = useState(false);
   // 同一块意见被反复点击时，key 不变但作者仍然期望「再滚一次」。
   // 用递增序号触发块内的定位副作用，不把滚动逻辑塞进事件回调里。
   const [findingFocusSeq, setFindingFocusSeq] = useState(0);
@@ -657,21 +655,9 @@ export default function ChapterEditor() {
     }
   }, [blocks, chapter]);
 
-  // 空作品的第一屏：直接建第一章并载入，作者点完就能写，
+  // 空作品的第一屏：点「新建第一章」先出建章卡，建完直接开写，
   // 不必先去左栏找那行小字。
-  const createFirstChapter = useCallback(async () => {
-    if (!work || creatingChapter) return;
-    setCreatingChapter(true);
-    try {
-      const res = await api.post(`/works/${work.id}/chapters`, {});
-      await loadWork(work.id);
-      await loadChapter(res.data.id);
-    } catch (e) {
-      message.error(e.response?.data?.error || '新建章节失败');
-    } finally {
-      setCreatingChapter(false);
-    }
-  }, [work, creatingChapter, loadWork, loadChapter]);
+  const [chapterCardOpen, setChapterCardOpen] = useState(false);
 
   // 导出范围：整部作品 + 本章。放在「⋯」的子菜单里，章节头只留一个入口。
   const exportMenuItems = useMemo(() => {
@@ -747,17 +733,27 @@ export default function ChapterEditor() {
     // 一本还没章节的书：第一屏就放一个能点的开始，不必去左栏找那行小字。
     const canCreate = Boolean(work) && !hasChapters;
     return (
-      <EmptyState
-        className="ct-empty-fill"
-        text={canCreate ? '这本书还没有章节' : '从左侧选择一个章节开始写作'}
-        action={
-          canCreate ? (
-            <Button type="primary" loading={creatingChapter} onClick={createFirstChapter}>
-              新建第一章
-            </Button>
-          ) : null
-        }
-      />
+      <>
+        <EmptyState
+          className="ct-empty-fill"
+          text={canCreate ? '这本书还没有章节' : '从左侧选择一个章节开始写作'}
+          action={
+            canCreate ? (
+              <Button type="primary" onClick={() => setChapterCardOpen(true)}>
+                新建第一章
+              </Button>
+            ) : null
+          }
+        />
+        {canCreate && (
+          <ChapterCreateModal
+            open={chapterCardOpen}
+            workId={work.id}
+            chapters={chapters}
+            onClose={() => setChapterCardOpen(false)}
+          />
+        )}
+      </>
     );
   }
 
