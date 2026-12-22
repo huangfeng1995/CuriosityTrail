@@ -108,7 +108,7 @@ router.get('/:id', async (req, res) => {
 });
 
 router.put('/:id', async (req, res) => {
-  const { title, volume, status, blocks, content, outline } = req.body || {};
+  const { title, volume, status, blocks, content, outline, perspective } = req.body || {};
 
   try {
     const existing = await ownedChapter(req.params.id, req.userId);
@@ -137,7 +137,7 @@ router.put('/:id', async (req, res) => {
 
     await run(
       `UPDATE chapters SET title = ?, volume = ?, status = ?, content = ?, blocks = ?,
-         outline = ?, word_count = ?, modified_at = ?
+         outline = ?, perspective = ?, word_count = ?, modified_at = ?
        WHERE id = ?`,
       [
         title !== undefined ? String(title).trim() : existing.title,
@@ -146,6 +146,9 @@ router.put('/:id', async (req, res) => {
         nextContent,
         nextBlocks,
         outline !== undefined ? outline : existing.outline,
+        perspective !== undefined
+          ? String(perspective === null ? '' : perspective).slice(0, 80)
+          : existing.perspective,
         nextWordCount,
         now(),
         req.params.id,

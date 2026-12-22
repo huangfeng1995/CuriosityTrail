@@ -11,6 +11,8 @@ import {
 import { useNavigate } from 'react-router-dom';
 import api from '../../api/client';
 import { useWorkspace } from '../../store/workspace';
+import WorkCreateModal from '../WorkCreateModal';
+import ChapterCreateModal from '../ChapterCreateModal';
 
 /**
  * 章节行的悬停提示：有摘要就顺带把摘要摊开，没有就只显示标题。
@@ -57,11 +59,10 @@ export default function WorkTree({
   issueCounts,
   onShowIssues,
 }) {
-  const { loadWork, loadChapter, dispatch } = useWorkspace();
+  const { loadWork, dispatch } = useWorkspace();
   const navigate = useNavigate();
   const [works, setWorks] = useState([]);
   const [creating, setCreating] = useState(false);
-  const [newTitle, setNewTitle] = useState('');
 
   const loadWorks = async () => {
     try {
@@ -75,20 +76,6 @@ export default function WorkTree({
   useEffect(() => {
     loadWorks();
   }, []);
-
-  const createWork = async () => {
-    const title = newTitle.trim();
-    if (!title) return;
-    try {
-      const res = await api.post('/works', { title });
-      setNewTitle('');
-      setCreating(false);
-      await loadWorks();
-      navigate(`/works/${res.data.id}`);
-    } catch (e) {
-      message.error(e.response?.data?.error || '创建失败');
-    }
-  };
 
   const deleteWork = async (work) => {
     Modal.confirm({
@@ -110,23 +97,6 @@ export default function WorkTree({
         }
       },
     });
-  };
-
-  const createChapter = async (workId, outline = '') => {
-    try {
-      // 有本章大纲就一起带上：服务端按 outline 决定生成时走大纲模式，
-      // 不带则保持原来的「只传标题」行为。
-      const res = await api.post(
-        `/works/${workId}/chapters`,
-        outline ? { outline } : {}
-      );
-      if (workId === currentWorkId) {
-        await loadWork(workId);
-      }
-      await loadChapter(res.data.id);
-    } catch (e) {
-      message.error(e.response?.data?.error || '创建章节失败');
-    }
   };
 
   return (
@@ -194,24 +164,14 @@ export default function WorkTree({
         );
       })}
 
-      {creating && (
-        <Modal
-          open
-          title="新建作品"
-          okText="创建"
-          cancelText="取消"
-          onOk={createWork}
-          onCancel={() => setCreating(false)}
-        >
-          <Input
-            autoFocus
-            value={newTitle}
-            onChange={(e) => setNewTitle(e.target.value)}
-            onPressEnter={createWork}
-            placeholder="书名"
-          />
-        </Modal>
-      )}
+      <WorkCreateModal
+        open={creating}
+        onClose={() => setCreating(false)}
+        onCreated={async (work) => {
+          await loadWorks();
+          navigate(`/works/${work.id}`);
+        }}
+      />
     </div>
   );
 }
@@ -219,6 +179,8 @@ export default function WorkTree({
 function ChapterList({ workId, currentChapterId, issueCounts, onShowIssues }) {
   const { chapters, loadChapter, loadWork, renameChapter, dispatch, dropPending } =
     useWorkspace();
+  // 建章卡：点「新建章节」先出一张卡，而不是直接落一个空章。
+  const [cardOpen, setCardOpen] = useState(false);
 
   const list = chapters.filter((c) => c.work_id === workId);
 
@@ -356,13 +318,18 @@ function ChapterList({ workId, currentChapterId, issueCounts, onShowIssues }) {
       <button
         type="button"
         className="ct-tree-add"
-        onClick={async () => {
-          await createChapter(workId);
-        }}
+        onClick={() => setCardOpen(true)}
       >
         <PlusOutlined />
         新建章节
       </button>
+
+      <ChapterCreateModal
+        open={cardOpen}
+        workId={workId}
+        chapters={chapters}
+        onClose={() => setCardOpen(false)}
+      />
     </div>
   );
 }

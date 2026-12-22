@@ -73,6 +73,10 @@ let db = new sqlite3.Database(config.dbPath);
  *              所以要么恢复升级前备份，要么执行
  *              `ALTER TABLE works DROP COLUMN writing_config; PRAGMA user_version = 23;`
  *              再把服务端退回上一版。
+ * 版本 26 内增量（不提高 user_version）：建章卡的视角（chapters.perspective）。
+ *              只加空列，老章保持空串；生成逻辑在没有视角时行为不变。
+ *              由 ensureColumn 每次启动补齐，旧代码不读这一列，
+ *              与 card_fill_proposals 同一先例，不必靠抬版本逼旧进程停服。
  */
 const SCHEMA_VERSION = 26;
 
@@ -151,6 +155,8 @@ CREATE TABLE IF NOT EXISTS chapters (
   content      TEXT,
   blocks       TEXT,
   outline      TEXT,
+  -- 本章视角（建章卡填写）。'' 表示未指定，生成时按老口径推断。
+  perspective  TEXT NOT NULL DEFAULT '',
   -- 章节摘要（v18）。JSON：{progress, open_threads, setting, characters}。
   -- 只给后续章节的上下文用；作者直接写的正文才是权威数据。
   summary      TEXT,
@@ -1211,6 +1217,8 @@ async function migrate(fromVersion) {
     await ensureColumn('prompt_overrides', 'thinking', 'INTEGER');
     await ensureColumn('chapters', 'outline', 'TEXT');
     await ensureColumn('chapters', 'word_count', 'INTEGER DEFAULT 0');
+    // 26 内增量：建章卡的视角。只加空列，老章保持空串。
+    await ensureColumn('chapters', 'perspective', "TEXT NOT NULL DEFAULT ''");
     // 17 → 18：章节摘要。只加空列，老章不回填、正文不动；
     // 依赖的查询走既有 idx_chapters_work，不需要补建索引。
     await ensureColumn('chapters', 'summary', 'TEXT');

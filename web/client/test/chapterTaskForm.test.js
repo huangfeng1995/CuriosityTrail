@@ -56,6 +56,23 @@ test('自动填充：上一章摘要里的人物带出「谁在场」，字数�
   assert.strictEqual(task.targetWords, 3200);
 });
 
+test('自动填充：建章卡选的视角也带进「谁在场 / 视角」', () => {
+  const withCast = autofillChapterTask({
+    current: null,
+    chapter: { id: 'c2', seq: 2, outline: '', perspective: '第三人称·主角' },
+    work,
+  });
+  assert.strictEqual(withCast.cast, '杨平、司马朗；第三人称·主角');
+
+  // 上一章没有人物摘要时，只有视角也要带上
+  const onlyPerspective = autofillChapterTask({
+    current: null,
+    chapter: { id: 'c2', seq: 2, outline: '', perspective: '第一人称·主角' },
+    work: { ...work, chapters: [{ id: 'c1', seq: 1, summary: '' }] },
+  });
+  assert.strictEqual(onlyPerspective.cast, '第一人称·主角');
+});
+
 test('自动填充：没有写法配置时用默认字数，不填 0', () => {
   const task = autofillChapterTask({
     current: null,

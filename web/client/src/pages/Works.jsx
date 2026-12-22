@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { Button, Input, message, Spin, Modal } from 'antd';
+import { Button, message, Spin } from 'antd';
 import { PlusOutlined, BookOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import api from '../api/client';
 import ExportButton from '../components/ExportButton';
 import EmptyState from '../components/EmptyState';
+import WorkCreateModal from '../components/WorkCreateModal';
 
 /**
  * 作品列表页。
@@ -14,7 +15,6 @@ export default function Works() {
   const [works, setWorks] = useState([]);
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
-  const [title, setTitle] = useState('');
 
   const load = async () => {
     setLoading(true);
@@ -35,18 +35,6 @@ export default function Works() {
     window.addEventListener('works:changed', onWorksChanged);
     return () => window.removeEventListener('works:changed', onWorksChanged);
   }, []);
-
-  const create = async () => {
-    if (!title.trim()) return;
-    try {
-      const res = await api.post('/works', { title: title.trim() });
-      setCreating(false);
-      setTitle('');
-      navigate(`/works/${res.data.id}`);
-    } catch (e) {
-      message.error(e.response?.data?.error || '创建失败');
-    }
-  };
 
   if (loading) {
     return (
@@ -120,22 +108,11 @@ export default function Works() {
         </div>
       )}
 
-      <Modal
+      <WorkCreateModal
         open={creating}
-        title="新建作品"
-        okText="创建"
-        cancelText="取消"
-        onOk={create}
-        onCancel={() => setCreating(false)}
-      >
-        <Input
-          autoFocus
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          onPressEnter={create}
-          placeholder="书名"
-        />
-      </Modal>
+        onClose={() => setCreating(false)}
+        onCreated={(work) => navigate(`/works/${work.id}`)}
+      />
     </div>
   );
 }

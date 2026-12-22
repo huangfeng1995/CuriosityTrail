@@ -50,8 +50,23 @@ function Field({ field, value, onChange, disabled }) {
  *
  * 表单状态由父级持有：切章、排队、重新生成都要用同一份任务书。
  */
-export default function ChapterTaskSheet({ task, onChange, onStart, disabled, sending }) {
-  const [open, setOpen] = useState(false);
+export default function ChapterTaskSheet({
+  task,
+  onChange,
+  onStart,
+  disabled,
+  sending,
+  open: openProp,
+  onOpenChange,
+}) {
+  const [innerOpen, setInnerOpen] = useState(false);
+  // 给 open 就受控（建章后由侧栏摊开），不给就保持原来的折叠记忆。
+  const open = openProp === undefined ? innerOpen : openProp;
+  const setOpen = (next) => {
+    const value = typeof next === 'function' ? next(open) : next;
+    onOpenChange?.(value);
+    setInnerOpen(value);
+  };
   const [showMore, setShowMore] = useState(false);
   const ready = isTaskReady(task);
 

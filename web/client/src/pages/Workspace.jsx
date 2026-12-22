@@ -188,6 +188,17 @@ export default function Workspace() {
     }
   }, [workId, chapters, chapter, loadChapter, deepLinkChapter]);
 
+  // 「建章并开写」：右栏如果被收起（或窄屏抽屉没开），先露出来再谈任务书。
+  // 任务书本身由侧栏接住同一个事件摊开。
+  useEffect(() => {
+    const onOpenTaskSheet = () => {
+      if (isMobile) setRightOpen(true);
+      else if (collapsed.right) toggleRight();
+    };
+    window.addEventListener('ct:open-task-sheet', onOpenTaskSheet);
+    return () => window.removeEventListener('ct:open-task-sheet', onOpenTaskSheet);
+  }, [isMobile, collapsed.right, toggleRight]);
+
   // 左栏三个卡片面板的「待确认」共用这一份数据：
   // 角标、面板顶部列表、确认/丢弃后的刷新必须同源，否则会出现
   // 「角标还有、点进去是空的」。
