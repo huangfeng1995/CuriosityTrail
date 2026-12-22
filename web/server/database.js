@@ -81,6 +81,9 @@ let db = new sqlite3.Database(config.dbPath);
  *              chapters.ai_baseline_version_id）。表只增不改，老库启动建空表；
  *              基线列只加空列，老章保持空串。旧代码不读这一列，也不查这张表，
  *              与上一条同一先例。
+ * 版本 26 内增量（不提高 user_version）：审稿意见的忽略/申诉记录（finding_reviews 表）。
+ *              新表只增不改，老库启动建空表；意见本体与 handled 仍留在
+ *              messages.payload.findings 里，旧代码不查这张表，行为不变。
  */
 const SCHEMA_VERSION = 26;
 
@@ -628,6 +631,35 @@ CREATE TABLE IF NOT EXISTS messages (
                     CHECK (status IN ('complete','interrupted'))
 );
 CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id, created_at);
+
+-- 审稿意见的处理记录（忽略 / 申诉）。
+--
+-- 意见本体仍存在 messages.payload.findings 里（与 handled 同处），
+-- 这里只记作者对某一条意见的动作与理由：忽略必须写一句原因（忽略后不复活），
+-- 申诉要把理由和 AI 的回应一起留下来。按 (message_id, finding_id) 唯一，
+-- 重复提交只更新状态，不会堆出第二条。
+--
+-- 单独建表而不是塞进 quality_feedback：后者是「质量自审规则」维度的反馈，
+-- verdict 的 CHECK 只有 useful/irrelevant，且以 rule_id 为主键线索；
+-- 审稿意见没有 rule_id，也不能把 ignore/appeal 混进规则免报里。
+CREATE TABLE IF NOT EXISTS finding_reviews (
+  id           TEXT PRIMARY KEY,
+  user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  work_id      TEXT NOT NULL DEFAULT '',
+  chapter_id   TEXT NOT NULL DEFAULT '',
+  message_id   TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  finding_id   TEXT NOT NULL,
+  -- ignored：不再作为待办出现；appealed：作者有异议，等 AI 回应
+  verdict      TEXT NOT NULL CHECK (verdict IN ('ignored','appealed')),
+  reason       TEXT NOT NULL DEFAULT '',
+  reply        TEXT NOT NULL DEFAULT '',
+  created_at   TEXT NOT NULL,
+  updated_at   TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_finding_reviews_unique
+  ON finding_reviews(message_id, finding_id);
+CREATE INDEX IF NOT EXISTS idx_finding_reviews_chapter
+  ON finding_reviews(chapter_id, created_at);
 
 -- 提示词覆盖（每个用户一份）。
 -- 主键是 (user_id, id)：同一个角色在不同用户下各有一份覆盖。

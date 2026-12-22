@@ -354,6 +354,45 @@ test('collectCriticFindings: 已处理意见不占号，保留 handled 供整块
   assert.equal(list.filter((f) => f.handled).length, 2);
 });
 
+test('collectCriticFindings: 硬伤/建议与忽略状态随意见带出；已忽略不占号', () => {
+  const messages = [
+    {
+      id: 'a1',
+      role: 'assistant',
+      roleKey: 'critic',
+      action: 'comment',
+      findings: [
+        { id: 'f1', blockId: 'b1', quote: '林叙把灯芯挑亮', text: '时间线对不上。', severity: 'hard' },
+        { id: 'f2', blockId: 'b2', quote: '陈默把伞收了', text: '措辞可以更克制。', severity: 'advice' },
+        {
+          id: 'f3',
+          blockId: 'b3',
+          quote: '门外有人',
+          text: '这句我不同意。',
+          severity: 'advice',
+          review: { verdict: 'ignored', reason: '有意留白' },
+        },
+        // 没标 severity 的旧意见按建议处理，不升格成硬伤
+        { id: 'f4', quote: '十点整，雨落下来', text: '旧意见。' },
+      ],
+    },
+  ];
+
+  const list = collectCriticFindings(messages, blocks);
+  const byId = new Map(list.map((finding) => [finding.id, finding]));
+
+  assert.equal(byId.get('f1').severity, 'hard');
+  assert.equal(byId.get('f2').severity, 'advice');
+  assert.equal(byId.get('f4').severity, 'advice');
+  assert.equal(byId.get('f3').review.verdict, 'ignored');
+  // 已忽略不占正文编号：f4、f1、f2 拿 1、2、3，f3 排在后面且 marker=0
+  assert.equal(byId.get('f3').marker, 0);
+  assert.deepEqual(
+    list.map((f) => f.marker),
+    [1, 2, 3, 0]
+  );
+});
+
 test('collectCriticFindings: 可定位意见带段落标签，供界面替代全局编号', () => {
   const messages = [
     {

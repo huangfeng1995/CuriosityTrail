@@ -368,7 +368,13 @@ function normalizeAction(payload) {
           if (!quote || !text || quote.replace(/\s+/g, '').length < 6) return null;
           const id = toText(f.id).trim() || `f${i + 1}`;
           const blockId = toText(f.blockId).trim();
-          return blockId ? { id, quote, text, blockId } : { id, quote, text };
+          // 硬伤 / 建议分层：硬伤是逻辑、设定、事实层面的错，建议是风格与节奏。
+          // 模型没标或标了别的值时按建议处理——宁可让作者少看一条「必须改」，
+          // 也不能把可选的润色冒充成硬伤。
+          const severity = f.severity === 'hard' ? 'hard' : 'advice';
+          return blockId
+            ? { id, quote, text, blockId, severity }
+            : { id, quote, text, severity };
         })
         .filter(Boolean)
     : [];
@@ -5742,6 +5748,157 @@ router.post('/messages/:messageId/findings/handled', async (req, res) => {
 });
 
 // ---------------------------------------------------------------------------
+// 审稿意见的忽略 / 申诉
+//
+// 审稿意见分散在每条助手消息的 payload 里，作者对单条意见的处理
+// （忽略、申诉）原先完全没有落点：刷新就丢，忽略过的意见还会原样回来。
+// 这里把动作与理由单独记进 finding_reviews，读消息时再贴回 findings。
+// ---------------------------------------------------------------------------
+
+const FINDING_VERDICTS = new Set(['ignored', 'appealed']);
+
+/** 申诉回应用的提示词：只解释，不改稿。 */
+function buildAppealMessages(finding, reason) {
+  return [
+    {
+      role: 'system',
+      content:
+        '你是严格的文学审稿人。作者对你的一条审稿意见提出了申诉。' +
+        '请直接回应他的理由：他说得对就承认并撤回这条意见；仍然成立就用原文证据解释清楚。' +
+        '不超过 150 字，不要客套，不要改写正文。',
+    },
+    {
+      role: 'user',
+      content: [
+        `原文片段：「${finding.quote || ''}」`,
+        `你提的意见：${finding.text || ''}`,
+        `作者的申诉：${reason}`,
+      ].join('\n'),
+    },
+  ];
+}
+
+router.post('/messages/:messageId/findings/review', async (req, res) => {
+  const findingId = String(req.body?.findingId || '').trim();
+  const verdict = String(req.body?.verdict || '').trim();
+  const reason = String(req.body?.reason || '').trim();
+
+  if (!findingId) return res.status(400).json({ error: '缺少意见 id' });
+  if (!FINDING_VERDICTS.has(verdict)) {
+    return res.status(400).json({ error: '未知的处理方式' });
+  }
+  // 忽略与申诉都必须留下理由：一句「为什么不认」比一个静默消失的条目有用。
+  if (!reason) {
+    return res.status(400).json({ error: verdict === 'ignored' ? '说说为什么忽略这一条' : '说说你的申诉理由' });
+  }
+  if (reason.length > 1000) {
+    return res.status(400).json({ error: '理由太长了，1000 字以内就好' });
+  }
+
+  try {
+    // 归属校验写进 SQL：别人的消息一律当作不存在
+    const row = await get(
+      `SELECT m.id, m.payload
+         FROM messages m
+         JOIN conversations c ON c.id = m.conversation_id
+        WHERE m.id = ? AND c.user_id = ?`,
+      [req.params.messageId, req.userId]
+    );
+    if (!row) return res.status(404).json({ error: '消息不存在' });
+
+    let payload = null;
+    try {
+      payload = row.payload ? JSON.parse(row.payload) : null;
+    } catch (e) {
+      payload = null;
+    }
+    const findings = Array.isArray(payload && payload.findings) ? payload.findings : [];
+    const finding = findings.find((item) => item && String(item.id) === findingId);
+    if (!finding) return res.status(404).json({ error: '这条意见不存在' });
+
+    // 章节归属只用于后续按章筛选；章节不存在时不阻断处理，记空即可。
+    let workId = '';
+    let chapterId = '';
+    const claimedChapterId = String(req.body?.chapterId || '').trim();
+    if (claimedChapterId) {
+      const chapter = await get(
+        `SELECT c.id, c.work_id
+           FROM chapters c
+           JOIN works w ON w.id = c.work_id
+          WHERE c.id = ? AND w.user_id = ?`,
+        [claimedChapterId, req.userId]
+      );
+      if (chapter) {
+        chapterId = chapter.id;
+        workId = chapter.work_id;
+      }
+    }
+
+    // 申诉要当场拿到 AI 的回应。拿不到也照记：作者写的理由不能丢，
+    // 只是这一次没有回应，前端会说明原因。
+    let reply = '';
+    let replyError = '';
+    if (verdict === 'appealed') {
+      try {
+        const { provider } = resolveProvider(aiConfig.getConfig());
+        const out = await provider.chat({
+          messages: buildAppealMessages(finding, reason),
+          temperature: 0.3,
+          maxTokens: 400,
+        });
+        reply = String((out && out.content) || '').trim();
+        if (!reply) replyError = 'AI 这次没有给出回应';
+      } catch (e) {
+        replyError = e.message || 'AI 暂时没有回应';
+      }
+    }
+
+    const now = new Date().toISOString();
+    await run(
+      `INSERT INTO finding_reviews
+         (id, user_id, work_id, chapter_id, message_id, finding_id,
+          verdict, reason, reply, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(message_id, finding_id) DO UPDATE SET
+         verdict = excluded.verdict,
+         reason = excluded.reason,
+         reply = excluded.reply,
+         work_id = excluded.work_id,
+         chapter_id = excluded.chapter_id,
+         updated_at = excluded.updated_at`,
+      [
+        crypto.randomUUID(),
+        req.userId,
+        workId,
+        chapterId,
+        row.id,
+        findingId,
+        verdict,
+        reason,
+        reply,
+        now,
+        now,
+      ]
+    );
+
+    res.json({
+      ok: true,
+      review: {
+        messageId: row.id,
+        findingId,
+        verdict,
+        reason,
+        reply,
+        updatedAt: now,
+      },
+      replyError,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ---------------------------------------------------------------------------
 // GET /api/ai/conversations —— 历史对话列表
 // ---------------------------------------------------------------------------
 
@@ -5832,6 +5989,39 @@ router.get('/conversations/:id/messages', async (req, res) => {
     const roleList = await roles.listRoles(req.userId);
     const roleMap = new Map(roleList.map((r) => [r.key, r]));
 
+    // 忽略/申诉状态单独落库，读消息时一次取回再贴到对应的意见上：
+    // 前端刷新后不用额外请求，「忽略过的不再复活」也不依赖 localStorage。
+    const reviewMap = new Map();
+    if (rows.length) {
+      const placeholders = rows.map(() => '?').join(',');
+      const reviewRows = await all(
+        `SELECT message_id, finding_id, verdict, reason, reply, updated_at
+           FROM finding_reviews
+          WHERE user_id = ? AND message_id IN (${placeholders})`,
+        [req.userId, ...rows.map((r) => r.id)]
+      );
+      reviewRows.forEach((review) => {
+        reviewMap.set(`${review.message_id}:${review.finding_id}`, {
+          verdict: review.verdict,
+          reason: review.reason || '',
+          reply: review.reply || '',
+          updatedAt: review.updated_at,
+        });
+      });
+    }
+
+    /** 把作者对单条意见的忽略/申诉状态贴回 findings。 */
+    const decorateFindings = (messageId, findings) => {
+      if (!Array.isArray(findings) || !findings.length) return [];
+      return findings.map((finding) => {
+        const review =
+          finding && finding.id
+            ? reviewMap.get(`${messageId}:${finding.id}`)
+            : null;
+        return review ? { ...finding, review } : finding;
+      });
+    };
+
     const messages = rows.map((row) => {
       const role = roleMap.get(row.role_key);
       let payload = null;
@@ -5883,8 +6073,12 @@ router.get('/conversations/:id/messages', async (req, res) => {
         anchorViolations: Array.isArray(payload && payload.anchorViolations)
           ? payload.anchorViolations
           : [],
-        // 审稿意见的锚点随消息一起读回；旧消息没有这个字段时为空数组
-        findings: Array.isArray(payload && payload.findings) ? payload.findings : [],
+        // 审稿意见的锚点随消息一起读回；旧消息没有这个字段时为空数组。
+        // 顺手贴上忽略/申诉状态：刷新后仍然是「已忽略」，申诉回应也还在。
+        findings: decorateFindings(
+          row.id,
+          Array.isArray(payload && payload.findings) ? payload.findings : []
+        ),
         // 工具过程落库在 payload.skills 里，重载时一并还原：
         // 作者回到旧对话，仍然能核对当时 AI 现查了什么
         toolTrace: Array.isArray(payload && payload.skills)

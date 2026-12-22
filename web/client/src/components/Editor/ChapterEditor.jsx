@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Space, message, Modal, Input, Tooltip, Dropdown, Spin, Popover } from 'antd';
+import { Button, Space, message, Input, Tooltip, Dropdown, Spin, Popover } from 'antd';
 import {
   SaveOutlined,
   UndoOutlined,
@@ -275,6 +275,9 @@ export default function ChapterEditor() {
   const [findingFocusSeq, setFindingFocusSeq] = useState(0);
   // 侧栏悬停只点亮对应句；和「点击定位」分开，避免鼠标一动正文就滚。
   const [hoverFindingKey, setHoverFindingKey] = useState('');
+  // 审稿意见「去改」带过来的预填指令与目标区间。
+  // 只在这一条意见的原文仍原样选中时显示，作者一换选区就收起。
+  const [inlineSeed, setInlineSeed] = useState(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   // AI 改动账本。章节头显示条数，抽屉看明细；数据只在这里存一份，
   // 侧栏改完正文会广播 ct:ai-changes-changed，这里重拉。
@@ -292,6 +295,16 @@ export default function ChapterEditor() {
   const pendingFocusRef = useRef('');
   // 动作条显示的字数：只报选中的字数。没选中时动作条置灰，不显示数字。
   const selectedChars = countChars(selection?.text || '');
+  // 预填指令只在「去改」选中的那一段仍然原样选着时生效；
+  // 作者换选区后自动收起，不会拿上一条意见的指令去改别处。
+  const seedInstruction =
+    inlineSeed &&
+    selection &&
+    inlineSeed.blockId === selection.blockId &&
+    inlineSeed.start === selection.start &&
+    inlineSeed.end === selection.end
+      ? inlineSeed.instruction
+      : '';
   // 放不下三栏时（工作区改成抽屉布局）没有侧栏可藏，专注模式不成立。
   const isNarrow = useIsNarrow();
   const { focusMode, enterFocus, exitFocus } = useFocus();
@@ -310,6 +323,8 @@ export default function ChapterEditor() {
       // 已处理的意见不再回正文：它们要么已经改完，要么原文已被改到对不上，
       // 再挂一个号码就是「处理完了还在催办」。号码只留给待办的意见。
       if (finding.handled) return;
+      // 忽略过的意见不再占正文编号：作者已经明确不要它了。
+      if (finding.review?.verdict === 'ignored') return;
       // 采纳过的意见仍留在沟槽里（号码要跟侧栏对得上），
       // 但标记成已验证，正文不再整块标黄——改完的段落不该继续像待办。
       const item = { ...finding, adopted: adoptedFindingKeys.has(finding.key) };
@@ -368,6 +383,43 @@ export default function ChapterEditor() {
     window.addEventListener('ct:focus-editor', onFocusEditor);
     return () => window.removeEventListener('ct:focus-editor', onFocusEditor);
   }, []);
+
+  /**
+   * 侧栏「去改」：把这条意见锚定的原文选起来，并预填改写指令。
+   *
+   * 只准备入口，不发请求——作者看清指令、确认之后才真的动稿。
+   */
+  useEffect(() => {
+    const onRewriteFinding = (event) => {
+      const detail = event.detail || {};
+      const block = blocks.find((item) => item.id === detail.blockId);
+      if (!block) return;
+      const length = String(block.content || '').length;
+      const start = Math.max(0, Math.min(Number(detail.start) || 0, length));
+      const end = Math.max(start, Math.min(Number(detail.end) || length, length));
+      if (end <= start) return;
+      dispatch({
+        type: 'selection/set',
+        selection: {
+          blockId: block.id,
+          start,
+          end,
+          text: String(block.content || '').slice(start, end),
+        },
+      });
+      setInlineSeed({
+        blockId: block.id,
+        start,
+        end,
+        instruction: String(detail.instruction || ''),
+      });
+      window.dispatchEvent(
+        new CustomEvent('ct:focus-block', { detail: { blockId: block.id } })
+      );
+    };
+    window.addEventListener('ct:rewrite-finding', onRewriteFinding);
+    return () => window.removeEventListener('ct:rewrite-finding', onRewriteFinding);
+  }, [blocks, dispatch]);
 
   /** 正文沟槽点序号 → 选中该条意见并让侧栏滚过去。 */  const focusFinding = useCallback((finding) => {
     setActiveFindingKey(finding.key);
@@ -528,6 +580,18 @@ export default function ChapterEditor() {
       const target = blocks.find((b) => b.id === target0.blockId);
       if (!target) return;
 
+      // 找茬统一交回右侧审稿面板：这里只把选中的原文递过去，
+      // 由审稿人角色按同一套 findings 产出意见，不再弹只读对话框。
+      if (action === 'critique') {
+        window.dispatchEvent(
+          new CustomEvent('ct:review-selection', {
+            detail: { text: target0.text, blockId: target0.blockId },
+          })
+        );
+        dispatch({ type: 'selection/set', selection: null });
+        return;
+      }
+
       const post = async (extra) => {
         const res = await fetch('/api/ai/inline', {
           method: 'POST',
@@ -646,20 +710,6 @@ export default function ChapterEditor() {
             end: target.content.length + data.content.length,
             text: data.content,
           });
-        } else if (action === 'critique') {
-          // 找茬本来就只要建议，不动稿。
-          setLastInline(null);
-          Modal.info({
-            title: data.reason || 'AI 的建议',
-            content: (
-              <div style={{ whiteSpace: 'pre-wrap', maxHeight: 400, overflow: 'auto' }}>
-                {data.content}
-              </div>
-            ),
-            okText: '知道了',
-          });
-          dispatch({ type: 'selection/set', selection: null });
-          return;
         } else {
           // 没拿到正文：原文保留，选区留着，作者可以直接再点一次。
           message.warning('这次没有改出来，原文已保留');
@@ -1131,8 +1181,12 @@ export default function ChapterEditor() {
           {selectedChars > 0 ? (
             <BlockToolbar
               selectedChars={selectedChars}
+              seedInstruction={seedInstruction}
               onRun={runInline}
-              onClose={() => dispatch({ type: 'selection/set', selection: null })}
+              onClose={() => {
+                setInlineSeed(null);
+                dispatch({ type: 'selection/set', selection: null });
+              }}
             />
           ) : retryable ? (
             /* 改写对照：新版已经落进正文，这里并排留一份原文供比对。

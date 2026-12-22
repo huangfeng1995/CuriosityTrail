@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Spin } from 'antd';
+import React, { useEffect, useState } from 'react';
+import { Input, Spin } from 'antd';
 import { X } from 'lucide-react';
 
 /**
@@ -26,9 +26,21 @@ export const ACTIONS = [
   { key: 'colloquialize', label: '口语化' },
 ];
 
-export default function BlockToolbar({ selectedChars = 0, onRun, onClose }) {
+export default function BlockToolbar({
+  selectedChars = 0,
+  // 审稿意见「去改」带过来的指令：预填在输入框里，作者可改、确认后才发。
+  seedInstruction = '',
+  onRun,
+  onClose,
+}) {
   const [busy, setBusy] = useState('');
   const [toneOpen, setToneOpen] = useState(false);
+  const [seed, setSeed] = useState(seedInstruction);
+
+  // 换了一条意见（或取消了选区）就跟着换指令，不把上一条留在输入框里。
+  useEffect(() => {
+    setSeed(seedInstruction);
+  }, [seedInstruction]);
 
   const disabled = !!busy;
 
@@ -65,9 +77,37 @@ export default function BlockToolbar({ selectedChars = 0, onRun, onClose }) {
     <div
       className="ct-inline-toolbar is-active"
       // 点按钮时别让 textarea 失焦：失焦会清掉选区，按钮就不知道改哪一段了。
-      onMouseDown={(e) => e.preventDefault()}
+      // 输入框例外——点进去要能打字。
+      onMouseDown={(e) => {
+        if (e.target.closest?.('.ct-inline-seed-input')) return;
+        e.preventDefault();
+      }}
     >
       <span className="ct-scope-chip">已选 {selectedChars} 字</span>
+
+      {seedInstruction && (
+        <span className="ct-inline-seed">
+          <span className="ct-inline-seed-tag">按意见改</span>
+          <Input
+            size="small"
+            value={seed}
+            className="ct-inline-seed-input"
+            onChange={(e) => setSeed(e.target.value)}
+            onPressEnter={() => {
+              const text = seed.trim();
+              if (text && !disabled) run('rewrite', text);
+            }}
+          />
+          <button
+            type="button"
+            className="ct-inline-btn is-primary"
+            disabled={disabled || !seed.trim()}
+            onClick={() => run('rewrite', seed.trim())}
+          >
+            <span className="ct-inline-label">改写这段</span>
+          </button>
+        </span>
+      )}
 
       {ACTIONS.map((a) => {
         if (a.key === 'tone') {
