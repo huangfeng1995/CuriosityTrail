@@ -346,6 +346,34 @@ export default function Block({
           </div>
         );
 
+      case 'citation':
+        return (
+          <div className="ct-citation">
+            <span className="ct-citation-tag">引用</span>
+            <div className="ct-citation-body">
+              <HighlightTextarea
+                textRef={textRef}
+                rows={1}
+                value={block.content}
+                highlightRange={activeRange}
+                onChange={(e) => onChange({ content: e.target.value })}
+                onFocus={onFocus}
+                onSelect={handleSelect}
+                onBlur={handleBlur}
+                placeholder="引用的原文…"
+                className="ct-block-text ct-citation-text"
+              />
+              <input
+                value={block.source || ''}
+                onChange={(e) => onChange({ source: e.target.value })}
+                onFocus={onFocus}
+                placeholder="来源（书名 / 网页 / 链接）"
+                className="ct-citation-source"
+              />
+            </div>
+          </div>
+        );
+
       default:
         return (
           <HighlightTextarea

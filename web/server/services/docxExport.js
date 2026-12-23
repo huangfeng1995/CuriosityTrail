@@ -150,6 +150,25 @@ function blockToParagraphs(block) {
     ];
   }
 
+  if (block.type === 'citation') {
+    const source = String(block.source || '').trim();
+    return [
+      new Paragraph({
+        spacing: { before: 120, after: 120, line: LINE_SPACING },
+        indent: { left: convertMillimetersToTwip(8) },
+        children: [
+          new TextRun({
+            text: source ? `〔引用：${content}〕（来源：${source}）` : `〔引用：${content}〕`,
+            font: FONT,
+            size: 21,
+            color: '666666',
+            italics: true,
+          }),
+        ],
+      }),
+    ];
+  }
+
   if (block.type === 'dialogue') {
     const speaker = (block.speaker || '').trim();
     return [

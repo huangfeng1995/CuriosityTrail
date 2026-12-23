@@ -11,6 +11,7 @@ export const BLOCK_TYPES = [
   { type: 'scene_break', label: '分场', hint: '场景分隔' },
   { type: 'image', label: '插图', hint: '插图与图注' },
   { type: 'setting_ref', label: '设定', hint: '引用一条世界观设定' },
+  { type: 'citation', label: '引用', hint: '带来源的资料引用' },
 ];
 
 export const BLOCK_TYPE_MAP = new Map(BLOCK_TYPES.map((b) => [b.type, b]));
@@ -48,6 +49,9 @@ export function createBlock(type = 'paragraph', patch = {}) {
   if (type === 'scene_break') {
     base.content = '';
   }
+  if (type === 'citation') {
+    base.source = '';
+  }
 
   return { ...base, ...patch };
 }
@@ -76,6 +80,7 @@ export function convertBlock(block, type) {
   let speaker = block.speaker;
   let url = block.url;
   let fileName = block.fileName;
+  let source = block.source;
 
   if (block.type === 'dialogue' && type !== 'dialogue' && speaker) {
     content = `${speaker}：${content}`;
@@ -93,11 +98,13 @@ export function convertBlock(block, type) {
     url = undefined;
     fileName = undefined;
   }
+  if (type === 'citation' && !source) source = '';
+  if (type !== 'citation') source = undefined;
   if (type === 'scene_break') {
     content = '';
   }
 
-  return { ...block, type, content, speaker, url, fileName };
+  return { ...block, type, content, speaker, url, fileName, source };
 }
 
 /**

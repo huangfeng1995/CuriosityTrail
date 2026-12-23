@@ -8827,3 +8827,201 @@ textarea.ant-input:-webkit-autofill {
   color: var(--cinnabar);
   cursor: help;
 }
+
+/* ---------- 引用块（资料员现场查 · 插入引用） ----------
+   与设定引用同一套稿纸节奏：占满一格、不进正文提示词，
+   区别是引用块自带「来源」一行，导出时会一起带上。 */
+.ct-citation {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 12px;
+  border-left: 2px solid var(--gold);
+  border-radius: 0 var(--ct-r-inner) var(--ct-r-inner) 0;
+  background: var(--gold-dim);
+}
+.ct-citation-tag {
+  flex-shrink: 0;
+  padding-top: 3px;
+  font-size: 12px;
+  letter-spacing: 0.05em;
+  color: var(--gold);
+}
+.ct-citation-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ct-citation-text {
+  font-family: var(--font-kai);
+  color: var(--text-primary);
+}
+.ct-citation-source {
+  border: none;
+  background: transparent;
+  color: var(--text-tertiary);
+  outline: none;
+  font-size: var(--fs-micro);
+  font-family: inherit;
+  padding: 0;
+}
+.ct-citation-source::placeholder {
+  color: var(--text-quaternary);
+}
+
+/* ---------- 资料员现场查结果面板 ----------
+   固定在右栏消息区上方：查完就处理，处理完关掉。
+   不进对话消息、不占历史，切章后由作者自己关。 */
+.ct-research {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px var(--ct-ai-pad) 0;
+  padding: var(--ct-card-pad);
+  max-height: 46vh;
+  overflow-y: auto;
+  border: var(--ct-card-line);
+  border-radius: var(--ct-r-card);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-card);
+}
+.ct-research-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ct-research-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ct-research-count {
+  flex-shrink: 0;
+  font-size: var(--fs-micro);
+  color: var(--text-quaternary);
+  font-variant-numeric: tabular-nums;
+}
+.ct-research-close {
+  margin-left: auto;
+  flex-shrink: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-quaternary);
+  cursor: pointer;
+  padding: 2px;
+  line-height: 1;
+}
+.ct-research-close:hover {
+  color: var(--text-secondary);
+}
+.ct-research-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  font-size: var(--fs-mini);
+  color: var(--text-tertiary);
+}
+.ct-research-error {
+  padding: 8px 10px;
+  border-radius: var(--ct-r-inner);
+  background: var(--cinnabar-dim);
+  color: var(--cinnabar);
+  font-size: var(--fs-mini);
+  line-height: 1.6;
+}
+.ct-research-notice {
+  font-size: var(--fs-micro);
+  line-height: 1.6;
+  color: var(--amber);
+}
+.ct-research-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ct-research-item {
+  padding: 8px 10px;
+  border: 1px solid var(--border-faint);
+  border-left-width: 3px;
+  border-radius: var(--ct-r-inner);
+  background: var(--bg-sunken);
+}
+.ct-research-item.is-sourced {
+  border-left-color: var(--bamboo);
+}
+.ct-research-item.is-inferable {
+  border-left-color: var(--amber);
+}
+.ct-research-item.is-missing {
+  border-left-color: var(--ink-4);
+  opacity: 0.85;
+}
+.ct-research-item-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+.ct-research-badge {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: var(--ct-r-pill);
+  font-size: var(--fs-micro);
+  line-height: 1.7;
+}
+.ct-research-badge.is-sourced {
+  color: var(--bamboo);
+  background: var(--bamboo-dim);
+}
+.ct-research-badge.is-inferable {
+  color: var(--amber);
+  background: var(--amber-dim);
+}
+.ct-research-badge.is-missing {
+  color: var(--text-tertiary);
+  background: rgba(120, 108, 82, 0.08);
+}
+.ct-research-claim {
+  font-size: var(--fs-mini);
+  line-height: 1.6;
+  color: var(--text-primary);
+}
+.ct-research-quote {
+  margin: 6px 0 0;
+  padding: 4px 8px;
+  border-left: 2px solid var(--border-strong);
+  font-family: var(--font-kai);
+  font-size: var(--fs-mini);
+  line-height: 1.65;
+  color: var(--text-secondary);
+}
+.ct-research-source,
+.ct-research-basis {
+  margin-top: 5px;
+  font-size: var(--fs-micro);
+  line-height: 1.6;
+  color: var(--text-tertiary);
+}
+.ct-research-source a {
+  color: var(--bamboo);
+  text-decoration: none;
+}
+.ct-research-source a:hover {
+  text-decoration: underline;
+}
+.ct-research-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 8px;
+}

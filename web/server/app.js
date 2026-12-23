@@ -47,6 +47,7 @@ const qualityRouter = require('./routes/quality');
 const decisionsRouter = require('./routes/decisions');
 const pipelineRouter = require('./routes/pipeline');
 const occurrencesRouter = require('./routes/occurrences');
+const researchRouter = require('./routes/research');
 
 const app = express();
 
@@ -137,6 +138,7 @@ app.use('/api/quality', qualityRouter);
 app.use('/api/decisions', decisionsRouter);
 app.use('/api/pipeline', pipelineRouter);
 app.use('/api/occurrences', occurrencesRouter);
+app.use('/api/research', aiLimiter, researchRouter);
 
 // 未匹配的 /api/* 一律回 JSON 404，不能落到下面的静态资源与 SPA 回退。
 // 放在所有 API 路由之后、静态与 SPA 回退之前：

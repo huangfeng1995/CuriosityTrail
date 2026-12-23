@@ -592,6 +592,24 @@ export default function ChapterEditor() {
         return;
       }
 
+      // 查资料：把选中的原文与当前章/作品交给资料员，结果显示在右侧面板。
+      // 这里不发 /api/ai/inline——它是一次独立的现场查，不改正文，
+      // 作者在结果面板里自己决定插引用、取事实还是存素材。
+      if (action === 'research') {
+        window.dispatchEvent(
+          new CustomEvent('ct:research-selection', {
+            detail: {
+              text: target0.text,
+              blockId: target0.blockId,
+              chapterId: chapter.id,
+              workId: chapter.work_id,
+            },
+          })
+        );
+        dispatch({ type: 'selection/set', selection: null });
+        return;
+      }
+
       const post = async (extra) => {
         const res = await fetch('/api/ai/inline', {
           method: 'POST',

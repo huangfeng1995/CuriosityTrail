@@ -66,6 +66,10 @@ function blocksToParagraphs(chapter) {
       if (b.type === 'scene_break') return '---';
       if (b.type === 'dialogue') return b.speaker ? `「${b.content}」——${b.speaker}` : `「${b.content}」`;
       if (b.type === 'setting_ref') return `〔设定：${b.content}〕`;
+      if (b.type === 'citation') {
+        const source = String(b.source || '').trim();
+        return source ? `〔引用：${b.content}〕（来源：${source}）` : `〔引用：${b.content}〕`;
+      }
       if (b.type === 'image') {
         const caption = b.content || b.fileName || '插图';
         // 导出的是相对路径，随备份 zip 一起带走
