@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Spin } from 'antd';
 import { Bookmark, BookmarkCheck } from 'lucide-react';
 import ActionCard from './ActionCard';
@@ -7,6 +7,8 @@ import DraftReviewCard from './DraftReviewCard';
 import MemoryPanel from './MemoryPanel';
 import PlanPauseCard from './PlanPauseCard';
 import ToolPanel from './ToolPanel';
+import HandoffCard from './HandoffCard';
+import { handoffContext, handoffFor } from './handoff';
 import EmptyState from '../EmptyState';
 
 /**
@@ -82,6 +84,8 @@ export default function MessageList({
   onApplyRepair,
   onKeepRepair,
   onCancelRepair,
+  onHandoff,
+  chapterTitle,
   workId,
 }) {
   // 占位提示的文案。
@@ -92,6 +96,15 @@ export default function MessageList({
   const last = messages.length ? messages[messages.length - 1] : null;
   const pendingLabel =
     (last && last.role === 'assistant' && last.thinking) || '正在思考…';
+
+  // 作者关掉的交接卡：按消息 id 记，刷新后重新出现（不落库，也不打扰历史）。
+  const [closedHandoffs, setClosedHandoffs] = useState(() => new Set());
+
+  /** 这条消息是否该给交接卡：必须是完整回复，且属于当前章。 */
+  const handoffOf = (msg) => {
+    if (msg.chapterId && currentChapterId && msg.chapterId !== currentChapterId) return null;
+    return handoffFor(msg, { findings: findingsByMessage?.get(msg.id) || msg.findings });
+  };
 
   if (!messages.length && !streaming) {
     return (
@@ -277,6 +290,27 @@ export default function MessageList({
                 <RememberButton msg={msg} onRemember={onRemember} />
                 <CitationBadge citations={msg.citations} />
               </div>
+
+              {/* 交接卡只挂在完整回复的末尾；作者关掉后这一次会话内不再出现。 */}
+              {(() => {
+                const suggestion = handoffOf(msg);
+                if (!suggestion || closedHandoffs.has(msg.id)) return null;
+                const context = handoffContext({ chapter: { seq: chapterSeq, title: chapterTitle } });
+                return (
+                  <HandoffCard
+                    suggestion={suggestion}
+                    context={context}
+                    onGo={(next) => onHandoff?.(next, msg)}
+                    onDismiss={() =>
+                      setClosedHandoffs((prev) => {
+                        const next = new Set(prev);
+                        next.add(msg.id);
+                        return next;
+                      })
+                    }
+                  />
+                );
+              })()}
             </div>
           )}
         </div>

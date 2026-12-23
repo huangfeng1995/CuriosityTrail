@@ -9025,3 +9025,75 @@ textarea.ant-input:-webkit-autofill {
   gap: 4px;
   margin-top: 8px;
 }
+
+/* ---------- 角色交接卡 ----------
+   只在一次完整回复的末尾出现，给一句下一步建议。
+   点击只切角色、把上下文预填进输入框，不自动发请求。 */
+.ct-handoff {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--ct-r-inner);
+  background: var(--bg-sunken);
+}
+.ct-handoff-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.ct-handoff-title {
+  font-size: var(--fs-mini);
+  color: var(--text-secondary);
+}
+.ct-handoff-title strong {
+  color: var(--cinnabar);
+  font-weight: 600;
+}
+.ct-handoff-reason {
+  font-size: var(--fs-micro);
+  line-height: 1.5;
+  color: var(--text-tertiary);
+}
+.ct-handoff-context {
+  font-size: var(--fs-micro);
+  color: var(--text-quaternary);
+}
+.ct-handoff-acts {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.ct-handoff-go {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--ct-r-pill);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--fs-micro);
+  padding: 3px 9px;
+  cursor: pointer;
+}
+.ct-handoff-go:hover {
+  border-color: var(--cinnabar);
+  color: var(--cinnabar);
+}
+.ct-handoff-close {
+  border: none;
+  background: transparent;
+  color: var(--text-quaternary);
+  font-size: 14px;
+  line-height: 1;
+  padding: 2px 4px;
+  cursor: pointer;
+}
+.ct-handoff-close:hover {
+  color: var(--text-secondary);
+}
