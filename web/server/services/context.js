@@ -1001,6 +1001,15 @@ async function assembleContext(params = {}) {
           );
         }
       }
+      const recapNote = String(chapter.recap_note || '').trim();
+      if (recapNote) {
+        addPart(
+          `## 作者确认的前情（本章必须沿用）\n${truncate(recapNote, 300)}`,
+          PRIORITY.CONTENT,
+          false,
+          { label: '作者确认的前情' }
+        );
+      }
     } else {
       // 写作步：跨章承接必须看到上一章原文，而不只是 500 字摘要。
       // 先给可执行落点（时间地点/在场人物/末句语气），再给原文结尾。
@@ -1022,6 +1031,17 @@ async function assembleContext(params = {}) {
       }
 
       const body = chapterBodyText;
+      const recapNote = String(chapter.recap_note || '').trim();
+      if (recapNote) {
+        // 作者在「前情」里改的那一句：作为硬前情直接进请求，
+        // 与模型自己从摘要里读到的东西分开标，冲突时以作者为准。
+        addPart(
+          `## 作者确认的前情（本章必须沿用）\n${truncate(recapNote, 300)}`,
+          PRIORITY.CONTENT,
+          false,
+          { label: '作者确认的前情' }
+        );
+      }
       if (body) {
         addPart(
           `## 当前章节正文\n${truncate(body, CONTENT_LIMIT)}`,

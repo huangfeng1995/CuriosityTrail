@@ -1290,6 +1290,8 @@ async function migrate(fromVersion) {
     // 26 内增量：AI 改动账本的整章退回基线（chapter_versions 的版本 id）。
     // 只加空列，老章为空即「没有基线」，第一次 AI 改动时才建。
     await ensureColumn('chapters', 'ai_baseline_version_id', "TEXT NOT NULL DEFAULT ''");
+    // 26 内增量：跨章前情里作者改的那一句。只加空列，老章为空即「没改」。
+    await ensureColumn('chapters', 'recap_note', "TEXT NOT NULL DEFAULT ''");
     // 17 → 18：章节摘要。只加空列，老章不回填、正文不动；
     // 依赖的查询走既有 idx_chapters_work，不需要补建索引。
     await ensureColumn('chapters', 'summary', 'TEXT');

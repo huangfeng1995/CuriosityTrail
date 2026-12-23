@@ -27,6 +27,7 @@ const MIN_OUTLINE_CHARS = 40;
 import Block from './Block';
 import BlockPalette from './BlockPalette';
 import BlockToolbar, { ACTIONS as INLINE_ACTIONS } from './BlockToolbar';
+import ChapterRecap from './ChapterRecap';
 import StoryChainPanel from './StoryChainPanel';
 import VersionHistoryPanel from './VersionHistoryPanel';
 import AiChangeLedger from './AiChangeLedger';
@@ -1191,6 +1192,10 @@ export default function ChapterEditor() {
             </div>
           )}
         </div>
+
+        {/* 跨章前情：上一章摘要、未解线索、在场人物。
+            新章顶部常驻，作者改的那一句会随生成请求带上。 */}
+        <ChapterRecap key={chapter.id} chapter={chapter} />
 
         {/* 动作条固定在章节头：不再跟着光标飘、不压正文。
             没选中文字时连槽位内容一起不渲染；槽位本身保留高度，
