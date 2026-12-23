@@ -25,6 +25,7 @@ import {
   factConstraint,
   insertionIndex,
 } from './researchItems';
+import { handoffDraft } from './handoff';
 import {
   emptyChapterTask,
   autofillChapterTask,
@@ -135,6 +136,8 @@ export default function AssistantSidebar() {
   const [historyLoading, setHistoryLoading] = useState(false);
   const abortRef = useRef(null);
   const listRef = useRef(null);
+  // 交接卡切完角色要把光标放进输入框：草稿已预填，作者接着改。
+  const inputRef = useRef(null);
   // 停止按钮的三态：idle（可停）→ stopping（正在中断）→ stopped（已停，短暂显示）。
   // 中断是瞬间完成的，只在 sending 上做二元切换的话，作者点下去只会看到
   // 按钮"啪"地变回发送，看不出到底停没停。
@@ -359,6 +362,16 @@ export default function AssistantSidebar() {
     });
     return map;
   }, [criticFindings]);
+
+  /** 当前定位的那条意见：交接卡要把它一起带过去。 */
+  const activeFinding = useMemo(() => {
+    if (!activeFindingKey) return null;
+    for (const list of findingsByMessage.values()) {
+      const hit = list.find((finding) => finding.key === activeFindingKey);
+      if (hit) return hit;
+    }
+    return null;
+  }, [activeFindingKey, findingsByMessage]);
 
   // 固定筛选条的计数：与卡片列表用同一套过滤规则（清除、已处理、已采纳）。
   const findingStats = useMemo(() => {
@@ -1036,6 +1049,31 @@ export default function AssistantSidebar() {
       }
     },
     [toast]
+  );
+
+  /**
+   * 角色交接卡：只切角色并把上下文放进输入框，绝不自动发送。
+   *
+   * 带过去的是当前章 + 当前定位的那条审稿意见；作者可以改掉草稿再发。
+   */
+  const applyHandoff = useCallback(
+    (suggestion, msg) => {
+      if (!suggestion) return;
+      if (sending) {
+        toast.info('这一轮生成结束后再交接');
+        return;
+      }
+      if (msg?.chapterId && chapter?.id && msg.chapterId !== chapter.id) {
+        toast.info('这条回复出自另一章，先切回那一章再交接');
+        return;
+      }
+      dispatch({ type: 'role/set', roleKey: suggestion.roleKey });
+      const draft = handoffDraft({ suggestion, chapter, finding: activeFinding });
+      setInput((prev) => (prev.trim() ? `${prev.trim()}\n${draft}` : draft));
+      window.setTimeout(() => inputRef.current?.focus?.(), 0);
+      toast.success(`已切到${suggestion.roleName}，内容已放进输入框，确认后再发送`);
+    },
+    [activeFinding, chapter, dispatch, sending, toast]
   );
 
   /**
@@ -2374,6 +2412,8 @@ export default function AssistantSidebar() {
           onApplyRepair={applyShapeRepair}
           onKeepRepair={keepShapeRepair}
           onCancelRepair={cancelShapeRepair}
+          onHandoff={applyHandoff}
+          chapterTitle={chapter?.title || ''}
           workId={work?.id || ''}
         />
         )}
@@ -2428,6 +2468,7 @@ export default function AssistantSidebar() {
           </div>
         )}
         <Input.TextArea
+          ref={inputRef}
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onPressEnter={(e) => {
