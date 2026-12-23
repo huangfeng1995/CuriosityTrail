@@ -9097,3 +9097,133 @@ textarea.ant-input:-webkit-autofill {
 .ct-handoff-close:hover {
   color: var(--text-secondary);
 }
+
+/* ---------- 跨章前情 ----------
+   编辑区顶部一行：上一章摘要 / 未解线索 / 在场人物 + 作者改的那一句。
+   只读三条用标签+文字，编辑框单独一行，不抢正文的注意力。 */
+.ct-recap {
+  margin: 2px 0 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-faint);
+  border-left: 2px solid var(--bamboo);
+  border-radius: var(--ct-r-inner);
+  background: var(--bg-sunken);
+}
+.ct-recap.is-empty {
+  border-left-color: var(--ink-4);
+}
+.ct-recap-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.ct-recap-icon {
+  color: var(--bamboo);
+  flex-shrink: 0;
+}
+.ct-recap-title {
+  font-size: var(--fs-mini);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.ct-recap-source {
+  font-size: var(--fs-micro);
+  color: var(--text-tertiary);
+}
+.ct-recap-count {
+  margin-left: auto;
+  font-size: var(--fs-micro);
+  color: var(--text-quaternary);
+  font-variant-numeric: tabular-nums;
+}
+.ct-recap-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 5px;
+}
+.ct-recap-item {
+  display: flex;
+  gap: 6px;
+  font-size: var(--fs-micro);
+  line-height: 1.6;
+}
+.ct-recap-label {
+  flex-shrink: 0;
+  color: var(--bamboo);
+}
+.ct-recap-text {
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ct-recap-empty {
+  margin-top: 4px;
+  font-size: var(--fs-micro);
+  color: var(--text-quaternary);
+}
+.ct-recap-edit {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+.ct-recap-edit-label {
+  flex-shrink: 0;
+  font-size: var(--fs-micro);
+  color: var(--text-tertiary);
+}
+
+/* 右栏生成前的参考条数：一行常驻，点开是完整清单。 */
+.ct-recap-ref {
+  flex: none;
+  margin: 0 var(--ct-ai-pad) 2px;
+}
+.ct-recap-ref-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  padding: 2px 0;
+  border: none;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: var(--fs-micro);
+  cursor: pointer;
+  text-align: left;
+}
+.ct-recap-ref-line strong {
+  color: var(--bamboo);
+  font-weight: 600;
+}
+.ct-recap-ref-caret {
+  transition: transform 0.15s ease;
+}
+.ct-recap-ref-caret.is-open {
+  transform: rotate(180deg);
+}
+.ct-recap-ref-list {
+  margin: 4px 0 6px;
+  padding: 6px 8px;
+  list-style: none;
+  border: 1px solid var(--border-faint);
+  border-radius: var(--ct-r-inner);
+  background: var(--bg-sunken);
+  max-height: 160px;
+  overflow-y: auto;
+}
+.ct-recap-ref-list li {
+  display: flex;
+  gap: 6px;
+  font-size: var(--fs-micro);
+  line-height: 1.6;
+}
+.ct-recap-ref-label {
+  flex-shrink: 0;
+  color: var(--bamboo);
+}
+.ct-recap-ref-text {
+  color: var(--text-secondary);
+}

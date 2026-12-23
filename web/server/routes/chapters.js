@@ -25,6 +25,7 @@ const prepare = require('../services/materials/prepare');
 const qualityDelivery = require('../services/quality/delivery');
 const generationProgress = require('../services/agent/generationProgress');
 const aiChanges = require('../services/aiChanges');
+const chapterRecap = require('../services/agent/chapterRecap');
 
 const router = express.Router();
 const now = () => new Date().toISOString();
@@ -155,6 +156,39 @@ router.post('/:id/ai-changes/:changeId/restore', async (req, res) => {
     res.json(result);
   } catch (err) {
     res.status(err.status || 500).json({ error: err.message, code: err.code || '' });
+  }
+});
+
+/**
+ * 跨章前情。
+ *
+ *   GET /api/chapters/:id/recap   上一章摘要 / 未解线索 / 在场人物 + 作者改的那一句
+ *   PUT /api/chapters/:id/recap   保存作者改的那一句（生成时随上下文带上）
+ */
+router.get('/:id/recap', async (req, res) => {
+  try {
+    const recap = await chapterRecap.loadRecap({
+      userId: req.userId,
+      chapterId: req.params.id,
+    });
+    if (!recap) return res.status(404).json({ error: '章节不存在' });
+    res.json(recap);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.put('/:id/recap', async (req, res) => {
+  try {
+    const recap = await chapterRecap.saveNote({
+      userId: req.userId,
+      chapterId: req.params.id,
+      note: req.body?.note,
+    });
+    if (!recap) return res.status(404).json({ error: '章节不存在' });
+    res.json(recap);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
 });
 

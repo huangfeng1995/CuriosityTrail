@@ -59,6 +59,7 @@ import {
 import { useIsNarrow } from '../../hooks/useMediaQuery';
 import RoleTabs from './RoleTabs';
 import MessageList from './MessageList';
+import RecapReference from './RecapReference';
 import HistoryPanel from './HistoryPanel';
 import EmptyState from '../EmptyState';
 
@@ -2418,6 +2419,9 @@ export default function AssistantSidebar() {
         />
         )}
       </div>
+
+      {/* 生成前先让作者知道 AI 记得什么：前情 N 条，点开是清单。 */}
+      <RecapReference chapterId={chapter?.id} />
 
       <div className="ct-ai-input">
         {/* 上次整章生成中断：只有库里留着进度行时才出现 */}
