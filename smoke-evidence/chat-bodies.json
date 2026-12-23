@@ -1,0 +1,12 @@
+[
+  {
+    "roleKey": "writer",
+    "message": "按本章任务书写这一章：第 1 章（本章作用：推进）",
+    "chapterTask": true
+  },
+  {
+    "roleKey": "critic",
+    "message": "审一下这一章，先挑硬伤",
+    "chapterTask": false
+  }
+]
