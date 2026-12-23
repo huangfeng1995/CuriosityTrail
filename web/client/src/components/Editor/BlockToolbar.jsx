@@ -23,6 +23,7 @@ export const ACTIONS = [
   { key: 'tone', label: '换语气' },
   { key: 'continue', label: '续写' },
   { key: 'critique', label: '找茬' },
+  { key: 'research', label: '查资料' },
   { key: 'colloquialize', label: '口语化' },
 ];
 

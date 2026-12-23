@@ -19,6 +19,12 @@ import ChapterTaskSheet from './ChapterTaskSheet';
 import ChapterKickoff from './ChapterKickoff';
 import DraftFullScreen from './DraftFullScreen';
 import GenerationResumeCard from './GenerationResumeCard';
+import ResearchPanel from './ResearchPanel';
+import {
+  appendMustKeep,
+  factConstraint,
+  insertionIndex,
+} from './researchItems';
 import {
   emptyChapterTask,
   autofillChapterTask,
@@ -108,6 +114,11 @@ export default function AssistantSidebar() {
   // 待定稿全屏预览：只记打开的是哪条消息（id），不复制一份待定稿进 state，
   // 否则全屏和右栏卡片会各存一份勾选，写进正文时对不上。
   const [draftFullFor, setDraftFullFor] = useState('');
+  // 资料员现场查：一次查完的结果面板。null 表示没查过/已关闭。
+  // 只存这一次的结果，切章或关闭即丢弃，不进对话历史。
+  const [research, setResearch] = useState(null);
+  const [researchSaved, setResearchSaved] = useState([]);
+  const researchSeqRef = useRef(0);
   // 中断进度：切章、以及每次生成结束（done/error）后重拉一次。
   const [resumeTick, setResumeTick] = useState(0);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -920,6 +931,112 @@ export default function AssistantSidebar() {
     window.addEventListener('ct:review-selection', onReviewSelection);
     return () => window.removeEventListener('ct:review-selection', onReviewSelection);
   }, [send, sending, dispatch, toast]);
+
+  /**
+   * 正文动作条「查资料」：把选中原文交给资料员现场查。
+   *
+   * 只查一次、只改面板，不改正文也不发对话消息。作者在结果里自己决定
+   * 插引用 / 取事实 / 存素材。连续点击时只认最后一次（seq 守卫）。
+   */
+  useEffect(() => {
+    const onResearchSelection = async (event) => {
+      const selection = String(event.detail?.text || '').trim();
+      if (!selection) return;
+      const chapterId = String(event.detail?.chapterId || chapter?.id || '');
+      const workId = String(event.detail?.workId || work?.id || '');
+      const blockId = String(event.detail?.blockId || '');
+      const seq = researchSeqRef.current + 1;
+      researchSeqRef.current = seq;
+
+      setResearchSaved([]);
+      setResearch({
+        loading: true,
+        query: selection.slice(0, 60),
+        items: [],
+        error: '',
+        notice: '',
+        blockId,
+        chapterId,
+        workId,
+      });
+      // 资料员接手：作者能一眼看出这次是谁在查。
+      dispatch({ type: 'role/set', roleKey: 'researcher' });
+
+      try {
+        const res = await api.post('/research/lookup', { workId, chapterId, selection });
+        if (researchSeqRef.current !== seq) return;
+        setResearch({
+          ...res.data,
+          loading: false,
+          error: '',
+          blockId,
+          chapterId,
+          workId,
+        });
+      } catch (e) {
+        if (researchSeqRef.current !== seq) return;
+        setResearch({
+          loading: false,
+          query: selection.slice(0, 60),
+          items: [],
+          error: e.response?.data?.error || '查资料失败，请稍后再试',
+          notice: '',
+          blockId,
+          chapterId,
+          workId,
+        });
+      }
+    };
+    window.addEventListener('ct:research-selection', onResearchSelection);
+    return () => window.removeEventListener('ct:research-selection', onResearchSelection);
+  }, [chapter?.id, work?.id, dispatch]);
+
+  /**
+   * 插入引用：在选中段之后插一个带来源的引用块。
+   *
+   * 结果属于另一章时不动笔——否则会把上一章的引用插到当前章里。
+   */
+  const insertResearchCitation = useCallback(
+    (item, block) => {
+      if (!block) return;
+      if (research?.chapterId && chapter?.id && research.chapterId !== chapter.id) {
+        toast.info('这条结果属于另一章，先切回那一章再插入');
+        return;
+      }
+      insertBlock(insertionIndex(blocks, research?.blockId), createBlock('citation', block));
+      toast.success('已插入引用，正文里带着来源');
+    },
+    [blocks, chapter?.id, insertBlock, research, toast]
+  );
+
+  /** 只取事实：写进本章任务书的「必须保留」，开写时随 chapterTask 提交。 */
+  const useResearchFact = useCallback(
+    (item) => {
+      const line = factConstraint(item);
+      if (!line) return;
+      setTask((prev) => ({
+        ...prev,
+        mustKeep: appendMustKeep(prev.mustKeep, line),
+      }));
+      toast.success('已写进本章任务书的「必须保留」，开写时会带上');
+    },
+    [toast]
+  );
+
+  /** 存素材：按可信档走素材库同一套机械约束。 */
+  const saveResearchMaterial = useCallback(
+    async (item, payload) => {
+      if (!payload) return;
+      try {
+        await api.post('/materials', payload);
+        setResearchSaved((prev) => [...prev, item.id]);
+        toast.success('已存进素材库');
+      } catch (e) {
+        toast.error(e.response?.data?.error || '存素材失败，请稍后再试');
+      }
+    },
+    [toast]
+  );
 
   /**
    * 输入区的统一入口：能发就发，正在生成或队列里还压着消息就入队。
@@ -2194,6 +2311,17 @@ export default function AssistantSidebar() {
           </span>
         </div>
       )}
+
+      {/* 资料员现场查：结果固定摆在消息区上方，处理完可关。
+          与审稿筛选条一样不进滚动流，避免作者往下翻消息时把它滚丢。 */}
+      <ResearchPanel
+        state={research}
+        savedIds={new Set(researchSaved)}
+        onClose={() => setResearch(null)}
+        onInsertCitation={insertResearchCitation}
+        onUseFact={useResearchFact}
+        onSaveMaterial={saveResearchMaterial}
+      />
 
       <div ref={listRef} className="ct-ai-scroll">
         {showKickoff ? (
