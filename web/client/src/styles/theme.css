@@ -9227,3 +9227,103 @@ textarea.ant-input:-webkit-autofill {
 .ct-recap-ref-text {
   color: var(--text-secondary);
 }
+
+/* ---------- 导出前检查 ----------
+   弹窗里一眼看清：范围、每章质量档、格式。
+   质量档沿用交付门禁的三档：可交付 / 草稿 / 未检查。 */
+.ct-export {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ct-export-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 18px 0;
+  color: var(--text-tertiary);
+  font-size: var(--fs-mini);
+}
+.ct-export-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ct-export-label {
+  flex-shrink: 0;
+  font-size: var(--fs-mini);
+  color: var(--text-tertiary);
+}
+.ct-export-hint {
+  font-size: var(--fs-micro);
+  color: var(--text-quaternary);
+}
+.ct-export-list {
+  max-height: 240px;
+  overflow-y: auto;
+  border: 1px solid var(--border-faint);
+  border-radius: var(--ct-r-inner);
+  background: var(--bg-sunken);
+  padding: 4px 8px;
+}
+.ct-export-chapter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--border-faint);
+  font-size: var(--fs-mini);
+  cursor: default;
+}
+.ct-export-chapter:last-child {
+  border-bottom: none;
+}
+.ct-export-chapter.is-dim {
+  opacity: 0.65;
+}
+.ct-export-seq {
+  flex-shrink: 0;
+  color: var(--text-quaternary);
+  font-variant-numeric: tabular-nums;
+}
+.ct-export-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+.ct-export-volume {
+  flex-shrink: 0;
+  font-size: var(--fs-micro);
+  color: var(--text-quaternary);
+}
+.ct-export-badge {
+  flex-shrink: 0;
+  padding: 1px 7px;
+  border-radius: var(--ct-r-pill);
+  font-size: var(--fs-micro);
+  line-height: 1.7;
+}
+.ct-export-badge.is-pass {
+  color: var(--bamboo);
+  background: var(--bamboo-dim);
+}
+.ct-export-badge.is-draft {
+  color: var(--amber);
+  background: var(--amber-dim);
+}
+.ct-export-badge.is-unchecked {
+  color: var(--text-tertiary);
+  background: rgba(120, 108, 82, 0.08);
+}
+.ct-export-summary {
+  padding-top: 2px;
+  font-size: var(--fs-mini);
+  color: var(--text-secondary);
+}
+.ct-export-summary strong {
+  color: var(--cinnabar);
+}

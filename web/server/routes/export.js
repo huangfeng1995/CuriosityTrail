@@ -25,6 +25,7 @@ const config = require('../config');
 const { all, get, close: closeDb, reopen: reopenDb } = require('../database');
 const docxExport = require('../services/docxExport');
 const backup = require('../services/backup');
+const qualityDelivery = require('../services/quality/delivery');
 const { ownedChapter, isAdmin } = require('../services/scope');
 
 const router = express.Router();
@@ -81,24 +82,92 @@ function blocksToParagraphs(chapter) {
 
 /**
  * 读取当前用户名下作品的全部章节。
+ *
+ * chapterIds 可选：导出前检查表里作者只勾了一部分章节时，只导这些。
+ * 不传（老调用方）仍是整部作品，行为不变。
  */
-async function loadWorkChapters(workId, userId) {
+async function loadWorkChapters(workId, userId, chapterIds = null) {
   const work = await get('SELECT * FROM works WHERE id = ? AND user_id = ?', [
     workId,
     userId,
   ]);
   if (!work) return null;
 
-  const chapters = await all(
+  let chapters = await all(
     'SELECT * FROM chapters WHERE work_id = ? ORDER BY seq, created_at',
     [workId]
   );
+  if (Array.isArray(chapterIds) && chapterIds.length) {
+    const wanted = new Set(chapterIds);
+    chapters = chapters.filter((chapter) => wanted.has(chapter.id));
+  }
   return { work, chapters };
 }
 
+/** 把 ?chapters=id1,id2 解析成数组；没传返回 null（= 整部作品）。 */
+function parseChapterIds(query) {
+  const raw = query && query.chapters;
+  if (raw === undefined || raw === null || raw === '') return null;
+  return String(raw)
+    .split(',')
+    .map((id) => id.trim())
+    .filter(Boolean);
+}
+
+/**
+ * 导出前检查表。
+ *
+ * 一次返回全书的章节与各自的质量档：
+ *   pass      可交付
+ *   draft     草稿（质量门禁没过）
+ *   unchecked 未检查（没跑过门禁）
+ * 前端据此默认只勾可交付，未检查的也标出来，不让作者误以为都是成品。
+ */
+router.get('/work/:id/checklist', async (req, res) => {
+  try {
+    const work = await get('SELECT id, title FROM works WHERE id = ? AND user_id = ?', [
+      req.params.id,
+      req.userId,
+    ]);
+    if (!work) return res.status(404).json({ error: '作品不存在' });
+
+    const rows = await all(
+      `SELECT id, title, seq, volume, word_count, status
+         FROM chapters
+        WHERE work_id = ?
+        ORDER BY seq, created_at`,
+      [req.params.id]
+    );
+
+    const chapters = [];
+    for (const row of rows) {
+      const quality = await qualityDelivery
+        .readDeliveryStatus({
+          userId: req.userId,
+          workId: req.params.id,
+          chapterId: row.id,
+        })
+        .catch(() => ({ status: 'unchecked', reasons: [], checkedAt: '' }));
+      chapters.push({
+        id: row.id,
+        title: row.title,
+        seq: row.seq,
+        volume: row.volume || '',
+        wordCount: row.word_count || 0,
+        status: row.status || 'draft',
+        quality,
+      });
+    }
+
+    res.json({ work, chapters });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 router.get('/work/:id/txt', async (req, res) => {
   try {
-    const data = await loadWorkChapters(req.params.id, req.userId);
+    const data = await loadWorkChapters(req.params.id, req.userId, parseChapterIds(req.query));
     if (!data) return res.status(404).json({ error: '作品不存在' });
 
     const { work, chapters } = data;
@@ -126,7 +195,7 @@ router.get('/work/:id/txt', async (req, res) => {
 
 router.get('/work/:id/markdown', async (req, res) => {
   try {
-    const data = await loadWorkChapters(req.params.id, req.userId);
+    const data = await loadWorkChapters(req.params.id, req.userId, parseChapterIds(req.query));
     if (!data) return res.status(404).json({ error: '作品不存在' });
 
     const { work, chapters } = data;
@@ -187,7 +256,7 @@ router.get('/chapter/:id/txt', async (req, res) => {
 
 router.get('/work/:id/docx', async (req, res) => {
   try {
-    const data = await loadWorkChapters(req.params.id, req.userId);
+    const data = await loadWorkChapters(req.params.id, req.userId, parseChapterIds(req.query));
     if (!data) return res.status(404).json({ error: '作品不存在' });
 
     const buffer = await docxExport.buildWorkDocx(data.work, data.chapters);

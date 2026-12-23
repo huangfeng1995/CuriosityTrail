@@ -28,6 +28,7 @@ import Block from './Block';
 import BlockPalette from './BlockPalette';
 import BlockToolbar, { ACTIONS as INLINE_ACTIONS } from './BlockToolbar';
 import ChapterRecap from './ChapterRecap';
+import ExportDialog from '../ExportDialog';
 import StoryChainPanel from './StoryChainPanel';
 import VersionHistoryPanel from './VersionHistoryPanel';
 import AiChangeLedger from './AiChangeLedger';
@@ -68,12 +69,7 @@ const SAVE_LABEL = {
   error: '保存失败',
 };
 
-// 导出格式。章节头的「⋯」里按作品 / 本章两个范围各列一遍。
-const EXPORT_FORMATS = [
-  { ext: 'docx', label: 'Word 文档（.docx）' },
-  { ext: 'md', label: 'Markdown（.md）' },
-  { ext: 'txt', label: '纯文本（.txt）' },
-];
+// 导出格式在「导出前检查」弹窗里选，章节头只留一个入口。
 
 /**
  * 交付质量徽标的原因弹层。
@@ -859,25 +855,8 @@ export default function ChapterEditor() {
   // 不必先去左栏找那行小字。
   const [chapterCardOpen, setChapterCardOpen] = useState(false);
 
-  // 导出范围：整部作品 + 本章。放在「⋯」的子菜单里，章节头只留一个入口。
-  const exportMenuItems = useMemo(() => {
-    if (!chapter) return [];
-    return [
-      { scope: 'work', id: chapter.work_id, prefix: '整部作品' },
-      { scope: 'chapter', id: chapter.id, prefix: '本章' },
-    ]
-      .filter((s) => s.id)
-      .map((s) => ({
-        key: s.scope,
-        label: s.prefix,
-        children: EXPORT_FORMATS.map((f) => ({
-          key: `${s.scope}:${f.ext}`,
-          label: f.label,
-          onClick: () =>
-            window.open(`/api/export/${s.scope}/${s.id}/${f.ext}`, '_blank'),
-        })),
-      }));
-  }, [chapter]);
+  // 导出前检查：范围 / 质量档 / 格式，先看清再下载。
+  const [exportOpen, setExportOpen] = useState(false);
 
   // ---- 本章大纲入口 ----
   // 40 字是服务端判定「按大纲拆拍」的下限（services/agent/planGrounding.js），
@@ -1069,8 +1048,8 @@ export default function ChapterEditor() {
                   {
                     key: 'export',
                     icon: <DownloadOutlined />,
-                    label: '导出',
-                    children: exportMenuItems,
+                    label: '导出…',
+                    onClick: () => setExportOpen(true),
                   },
                 ],
               }}
@@ -1352,6 +1331,14 @@ export default function ChapterEditor() {
         onLocate={locateAiChange}
         onRestore={restoreOneAiChange}
         onRollback={rollbackAiChapter}
+      />
+
+      <ExportDialog
+        open={exportOpen}
+        workId={chapter.work_id}
+        currentChapterId={chapter.id}
+        currentVolume={chapter.volume || ''}
+        onClose={() => setExportOpen(false)}
       />
     </div>
   );
