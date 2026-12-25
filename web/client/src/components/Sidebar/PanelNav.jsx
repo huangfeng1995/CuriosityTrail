@@ -5,6 +5,7 @@ import {
   PartitionOutlined,
   BulbOutlined,
   DatabaseOutlined,
+  MenuFoldOutlined,
 } from '@ant-design/icons';
 
 /**
@@ -23,7 +24,7 @@ import {
  * 「检查」面板已移除：它和右栏审稿人重复，规则检查改为后台静默跑，
  * 只有高优先级问题时才在章节行点一个圆点。
  */
-const PANELS = [
+export const PANELS = [
   { key: 'characters', label: '人物', icon: <UserOutlined /> },
   { key: 'settings', label: '设定', icon: <BookOutlined /> },
   { key: 'plot', label: '情节', icon: <PartitionOutlined /> },
@@ -31,7 +32,7 @@ const PANELS = [
   { key: 'memories', label: '记忆', icon: <DatabaseOutlined /> },
 ];
 
-export default function PanelNav({ activeKey, onChange, badges = {} }) {
+export default function PanelNav({ activeKey, onChange, badges = {}, onCollapse }) {
   return (
     <nav className="ct-panel-nav" role="tablist" aria-label="作品资料面板">
       {PANELS.map((p) => {
@@ -61,6 +62,22 @@ export default function PanelNav({ activeKey, onChange, badges = {} }) {
           </button>
         );
       })}
+      {/* 收起入口常驻在面板栏末尾：左栏不能再拖拽调宽，
+          鼠标用户必须有一个看得见的收起按钮，不能只靠快捷键。 */}
+      {onCollapse && (
+        <button
+          type="button"
+          className="ct-panel-tab is-collapse"
+          onClick={onCollapse}
+          title="收起左栏（⌘/Ctrl+Shift+\）"
+          aria-label="收起左栏"
+        >
+          <span className="ct-panel-tab-icon">
+            <MenuFoldOutlined />
+          </span>
+          <span className="ct-panel-tab-label">收起</span>
+        </button>
+      )}
     </nav>
   );
 }

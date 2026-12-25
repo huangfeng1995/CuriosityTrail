@@ -12,15 +12,28 @@ const COLLAPSE_KEY = 'ct.workspace.collapsed';
 /**
  * 各栏宽度上下限。
  *
- * 左栏装目录树与 7 个资料面板，再窄就挤成一团；
- * 右栏装 AI 对话与输入框，过宽会让正文失去主次。
+ * 左栏装目录树与资料面板：宽度固定，不再做拖拽——拖窄了面板里的按钮会换行，
+ * 拖宽了正文被挤，作者每次进工作区还得先调一次。只保留显示 / 隐藏。
+ * 右栏装 AI 对话与输入框，继续可拖，并给出明确的上下限。
  */
 export const LIMITS = {
-  left: { min: 220, max: 520 },
+  left: { min: 240, max: 240 },
   right: { min: 280, max: 620 },
 };
 
-const DEFAULTS = { left: 240, right: 288 };
+/** 固定左栏宽度。折叠成图标栏时另算（见 Workspace）。 */
+export const LEFT_WIDTH = 240;
+
+/**
+ * 右栏松手吸附的位置。
+ *
+ * 作者拖到接近某个常用宽度时自动对齐，免得每次停在 387 这种数字上。
+ * 吸附阈值只有 24px：再大就会「拖不动」，手感变粘。
+ */
+const RIGHT_STOPS = [336, 380, 420, 480, 560];
+const SNAP_THRESHOLD = 24;
+
+const DEFAULTS = { left: LEFT_WIDTH, right: 288 };
 /** v1 时代的默认宽度。用来判断旧值到底是"没动过"还是"手动拖过"。 */
 const LEGACY_DEFAULTS = { left: 288, right: 352 };
 /** v2 时代的右栏默认宽度，迁移时用来识别「没拖过」。 */
@@ -60,7 +73,8 @@ function readStoredWidths() {
     if (raw) {
       const saved = JSON.parse(raw);
       return {
-        left: clamp(Number(saved.left) || fallback.left, LIMITS.left),
+        // 左栏宽度固定：旧值不再沿用，避免老用户停在 288/520 上。
+        left: LEFT_WIDTH,
         right: clamp(Number(saved.right) || fallback.right, LIMITS.right),
       };
     }
@@ -74,10 +88,9 @@ function readStoredWidths() {
     const prevRaw = localStorage.getItem(PREV_STORAGE_KEY);
     if (prevRaw) {
       const prev = JSON.parse(prevRaw);
-      const left = clamp(Number(prev.left) || DEFAULTS.left, LIMITS.left);
       const right = clamp(Number(prev.right) || PREV_RIGHT_DEFAULT, LIMITS.right);
       return {
-        left,
+        left: LEFT_WIDTH,
         right: right === PREV_RIGHT_DEFAULT ? fallback.right : right,
       };
     }
@@ -89,10 +102,9 @@ function readStoredWidths() {
     const legacyRaw = localStorage.getItem(LEGACY_STORAGE_KEY);
     if (legacyRaw) {
       const old = JSON.parse(legacyRaw);
-      const left = clamp(Number(old.left) || LEGACY_DEFAULTS.left, LIMITS.left);
       const right = clamp(Number(old.right) || LEGACY_DEFAULTS.right, LIMITS.right);
-      if (left !== LEGACY_DEFAULTS.left || right !== LEGACY_DEFAULTS.right) {
-        return { left, right };
+      if (right !== LEGACY_DEFAULTS.right) {
+        return { left: LEFT_WIDTH, right };
       }
     }
   } catch {
@@ -166,8 +178,35 @@ export default function useColumnWidths() {
     });
   }, []);
 
-  const setLeft = useCallback((v) => setWidth('left', v), [setWidth]);
   const setRight = useCallback((v) => setWidth('right', v), [setWidth]);
+
+  /**
+   * 右栏松手吸附。
+   *
+   * 拖动过程不吸附（跟手），松手时如果离常用宽度不到 24px，就贴过去；
+   * 贴到最窄时正好是右栏下限——「拖到最窄」是作者常用的一个停点。
+   */
+  const snapRight = useCallback((value) => {
+    setWidths((prev) => {
+      const room = window.innerWidth - LEFT_WIDTH - CENTER_MIN;
+      const limit = {
+        min: LIMITS.right.min,
+        max: Math.max(LIMITS.right.min, Math.min(LIMITS.right.max, room)),
+      };
+      const clamped = clamp(value, limit);
+      let best = clamped;
+      let bestDistance = SNAP_THRESHOLD;
+      for (const stop of [limit.min, ...RIGHT_STOPS]) {
+        if (stop > limit.max) continue;
+        const distance = Math.abs(clamped - stop);
+        if (distance < bestDistance) {
+          best = stop;
+          bestDistance = distance;
+        }
+      }
+      return { ...prev, right: best };
+    });
+  }, []);
 
   /** 双击把手：回到默认宽度。右栏的默认值按当前视口算。 */
   const reset = useCallback((side) => {
@@ -185,22 +224,22 @@ export default function useColumnWidths() {
   const toggleLeft = useCallback(() => toggleCollapse('left'), [toggleCollapse]);
   const toggleRight = useCallback(() => toggleCollapse('right'), [toggleCollapse]);
 
-  // 窗口缩小后重新收敛栏宽，避免正文被挤没
+  // 窗口缩小后重新收敛右栏宽度，避免正文被挤没（左栏固定，不再参与缩放）
   useEffect(() => {
     const onResize = () => {
       setWidths((prev) => {
-        const maxSum = window.innerWidth - CENTER_MIN;
-        if (prev.left + prev.right <= maxSum) return prev;
-        const scale = maxSum / (prev.left + prev.right);
-        return {
-          left: clamp(Math.round(prev.left * scale), LIMITS.left),
-          right: clamp(Math.round(prev.right * scale), LIMITS.right),
-        };
+        const maxRight = window.innerWidth - LEFT_WIDTH - CENTER_MIN;
+        const nextRight = clamp(
+          Math.min(prev.right, maxRight),
+          { min: LIMITS.right.min, max: Math.max(LIMITS.right.min, Math.min(LIMITS.right.max, maxRight)) }
+        );
+        if (nextRight === prev.right) return prev;
+        return { ...prev, right: nextRight };
       });
     };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
-  return { widths, collapsed, setLeft, setRight, reset, toggleLeft, toggleRight };
+  return { widths, collapsed, setRight, snapRight, reset, toggleLeft, toggleRight };
 }

@@ -11,6 +11,7 @@ import React, { useEffect, useRef, useState } from 'react';
  * @param {number} min 最小宽度
  * @param {number} max 最大宽度
  * @param {(v: number) => void} onChange 拖动过程中的宽度
+ * @param {(v: number) => void} [onCommit] 松手时的最终宽度（用于吸附到常用停点）
  * @param {() => void} onReset 双击复位
  * @param {() => void} [onCollapse] 收起本栏（可选，传入则在把手顶部显示折叠按钮）
  * @param {boolean} [hidden] 隐藏把手（专注模式用；用 CSS 隐藏而不是卸载，
@@ -22,6 +23,7 @@ export default function Resizer({
   min,
   max,
   onChange,
+  onCommit,
   onReset,
   onCollapse,
   hidden,
@@ -29,12 +31,15 @@ export default function Resizer({
   const [dragging, setDragging] = useState(false);
   // 记录起点：每次按下都从这里算，拖到边界再拖回来不会累积误差
   const anchor = useRef(null);
+  // 松手时用：最后一次拖动到的宽度（父组件的 value 更新是异步的，不能直接读）
+  const lastValue = useRef(value);
 
   const handleDown = (e) => {
     if (e.button !== 0) return;
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
     anchor.current = { x: e.clientX, value };
+    lastValue.current = value;
     setDragging(true);
     document.body.classList.add('ct-resizing');
   };
@@ -43,7 +48,10 @@ export default function Resizer({
     if (!anchor.current) return;
     const delta = e.clientX - anchor.current.x;
     // 右栏的把手在栏的左缘，往右拖栏变窄
-    onChange(side === 'left' ? anchor.current.value + delta : anchor.current.value - delta);
+    const next =
+      side === 'left' ? anchor.current.value + delta : anchor.current.value - delta;
+    lastValue.current = next;
+    onChange(next);
   };
 
   const handleUp = (e) => {
@@ -54,6 +62,8 @@ export default function Resizer({
     if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
+    // 松手才吸附：拖动过程中跟手，不提前贴到停点上。
+    if (onCommit) onCommit(lastValue.current);
   };
 
   // 拖到一半切走标签页：把手的状态要收干净，别把整页光标卡在 col-resize

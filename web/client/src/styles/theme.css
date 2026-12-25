@@ -767,6 +767,90 @@ body.ct-resizing * {
   border-left: 1px solid var(--border);
 }
 
+/* ---------- 左栏收起后的图标栏 ----------
+   左栏宽度固定、不能拖；收起后保留一排面板图标，
+   点哪个就展开并切到那个面板，而不是只剩一条细线。 */
+.ct-left-rail {
+  flex: 0 0 44px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 0;
+  border-right: 1px solid var(--border);
+  background: var(--bg-sunken);
+}
+.ct-left-rail-btn {
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 15px;
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+.ct-left-rail-btn:hover {
+  background: var(--bg-sunken);
+  color: var(--text-primary);
+}
+.ct-left-rail-btn.is-active {
+  background: var(--accent-dim);
+  color: var(--accent);
+}
+.ct-left-rail-btn.is-toggle {
+  margin-bottom: 4px;
+  color: var(--text-tertiary);
+}
+.ct-left-rail-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* ---------- 右栏窄态：卡片上下堆叠、按钮不换行溢出 ----------
+   用容器查询而不是视口查询：左栏固定后，作者把右栏拖到最窄时
+   视口可能还很宽，但右栏里的卡片必须按窄栏重排。 */
+.ct-col-right {
+  container-type: inline-size;
+}
+@container (max-width: 340px) {
+  .ct-kickoff-actions,
+  .ct-task-actions,
+  .ct-mode-prompt-actions,
+  .ct-review-entry,
+  .ct-insp-acts,
+  .ct-insp-head {
+    flex-wrap: wrap;
+  }
+  /* 按钮本身不折行：折行的是按钮组，不是「就按这个写」里的字。 */
+  .ct-kickoff-actions .ant-btn,
+  .ct-task-actions .ant-btn,
+  .ct-kickoff-actions button,
+  .ct-task-actions button,
+  .ct-insp-act {
+    white-space: nowrap;
+  }
+  /* 弹簧占位在窄栏会把按钮挤到下一行最右侧，窄态直接去掉。 */
+  .ct-kickoff-spacer {
+    display: none;
+  }
+  /* 开工卡的「标签｜内容」一行在窄栏改为上下两行。 */
+  .ct-kickoff-card > div {
+    flex-direction: column;
+    gap: 2px;
+  }
+  .ct-kickoff-card dt {
+    flex: none;
+  }
+  .ct-insp-dims {
+    flex-wrap: wrap;
+  }
+}
+
 .ct-left-inner {
   display: flex;
   flex-direction: column;
@@ -791,6 +875,11 @@ body.ct-resizing * {
   /* 左右留白与 .ct-panel-body 对齐，tab / 分段控件 / 新建按钮同一条左缘 */
   padding: 10px 12px 6px;
   flex-shrink: 0;
+}
+/* 收起入口比面板 tab 窄：它不是面板，只占一个图标位。 */
+.ct-panel-tab.is-collapse {
+  flex: 0 0 36px;
+  color: var(--text-tertiary);
 }
 .ct-panel-tab {
   flex: 1 1 0;

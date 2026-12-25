@@ -10,7 +10,7 @@ import AssistantMark from '../components/Assistant/AssistantMark';
 import EmptyState from '../components/EmptyState';
 import Resizer from '../components/Resizer';
 import { useIsNarrow } from '../hooks/useMediaQuery';
-import useColumnWidths, { LIMITS } from '../hooks/useColumnWidths';
+import useColumnWidths, { LIMITS, LEFT_WIDTH } from '../hooks/useColumnWidths';
 import { panelCollapseSide } from '../utils/shortcuts';
 import { pendingActions } from '../components/Assistant/pendingActions';
 import WorkTree from '../components/Sidebar/WorkTree';
@@ -19,7 +19,7 @@ import SettingPanel from '../components/Sidebar/SettingPanel';
 import InspirationPanel from '../components/Sidebar/InspirationPanel';
 import PlotCardPanel from '../components/Sidebar/PlotCardPanel';
 import MemoryManagePanel from '../components/Sidebar/MemoryManagePanel';
-import PanelNav from '../components/Sidebar/PanelNav';
+import PanelNav, { PANELS } from '../components/Sidebar/PanelNav';
 import usePendingProposals from '../components/Sidebar/usePendingProposals';
 import useRuleIssues, { groupHighIssues } from '../components/Sidebar/ruleIssues';
 
@@ -58,7 +58,7 @@ export default function Workspace() {
   const [panelKey, setPanelKey] = useState('characters');
   const activePanelKey = PANEL_KEYS.includes(panelKey) ? panelKey : 'characters';
   const isMobile = useIsNarrow();
-  const { widths, collapsed, setLeft, setRight, reset, toggleLeft, toggleRight } = useColumnWidths();
+  const { widths, collapsed, setRight, snapRight, reset, toggleLeft, toggleRight } = useColumnWidths();
   const { focusMode, setFocusMode, setCurrentWorkId } = useFocus();
   const { message: toast } = AntApp.useApp();
 
@@ -285,6 +285,7 @@ export default function Workspace() {
       <PanelNav
         activeKey={activePanelKey}
         onChange={setPanelKey}
+        onCollapse={toggleLeft}
         badges={{
           characters: proposalCounts.character,
           settings: proposalCounts.setting,
@@ -415,45 +416,47 @@ export default function Workspace() {
       */}
       <aside
         className="ct-col-left"
-        style={{ width: widths.left }}
+        style={{ width: LEFT_WIDTH }}
         data-hidden={hideLeft ? 'true' : undefined}
       >
         {leftPanel}
       </aside>
 
-      <Resizer
-        side="left"
-        value={widths.left}
-        min={LIMITS.left.min}
-        max={LIMITS.left.max}
-        onChange={setLeft}
-        onReset={() => reset('left')}
-        onCollapse={toggleLeft}
-        hidden={hideLeft}
-      />
-
-      {/* 左栏展开条：左栏收起时露出来，贴在编辑区左缘。
-          放在左 Resizer 之后、中栏之前，收起后它正好占据左栏的位置，
-          不会跑到屏幕最右侧去。
-
-          图标 + Tooltip 两件套：11px 细条加一个 › 字形
-          在 1440 宽屏上几乎看不见，作者收起后就找不到回来的路。
-          入口必须始终可见，不能只在悬停时才告诉作者这里能点。 */}
-      <button
-        type="button"
-        className="ct-col-toggle is-left"
-        data-hidden={!collapsed.left || focusMode ? 'true' : undefined}
-        onClick={toggleLeft}
-        aria-label="展开左栏（目录与资料）"
-      >
-        {/* Tooltip 挂在图标上而不是整条按钮上：按钮是通栏高的，
-            挂在按钮上提示会出现在屏幕纵向正中，离图标很远。 */}
-        <Tooltip title="展开目录与资料（⌘/Ctrl+Shift+\）" placement="right">
-          <span className="ct-col-toggle-glyph">
-            <PanelLeft size={15} aria-hidden="true" />
-          </span>
-        </Tooltip>
-      </button>
+      {/*
+        左栏收起后的图标栏。
+        左栏宽度固定、不做拖拽，但显示/隐藏必须留着：收起后不是只剩一条
+        14px 细线，而是五个面板图标都在——点哪个图标就展开左栏并切到那个面板。
+        这样「收起」只是省空间，不是把功能藏起来。
+      */}
+      {collapsed.left && !focusMode ? (
+        <nav className="ct-left-rail" aria-label="左栏图标导航">
+          <Tooltip title="展开目录与资料（⌘/Ctrl+Shift+\）" placement="right">
+            <button
+              type="button"
+              className="ct-left-rail-btn is-toggle"
+              onClick={toggleLeft}
+              aria-label="展开左栏（目录与资料）"
+            >
+              <PanelLeft size={15} aria-hidden="true" />
+            </button>
+          </Tooltip>
+          {PANELS.map((panel) => (
+            <Tooltip key={panel.key} title={panel.label} placement="right">
+              <button
+                type="button"
+                className={`ct-left-rail-btn${activePanelKey === panel.key ? ' is-active' : ''}`}
+                aria-label={`打开${panel.label}面板`}
+                onClick={() => {
+                  setPanelKey(panel.key);
+                  if (collapsed.left) toggleLeft();
+                }}
+              >
+                {panel.icon}
+              </button>
+            </Tooltip>
+          ))}
+        </nav>
+      ) : null}
 
       <main className="ct-col-center">
         <ChapterEditor />
@@ -465,6 +468,7 @@ export default function Workspace() {
         min={LIMITS.right.min}
         max={LIMITS.right.max}
         onChange={setRight}
+        onCommit={snapRight}
         onReset={() => reset('right')}
         onCollapse={toggleRight}
         hidden={hideRight}
