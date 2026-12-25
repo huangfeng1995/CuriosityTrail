@@ -618,14 +618,36 @@ CREATE TRIGGER IF NOT EXISTS materials_ad AFTER DELETE ON materials BEGIN
 END;
 
 -- 灵感速记（每个用户一份）
+--
+-- work_id / chapter_id 决定它归哪部作品、哪一章：灵感的上下文注入与列表都按这两个
+-- 字段隔离，绝不跨作品或跨章串用。pinned 用于置顶；content_hash 用于同一作品同一章
+-- 去重（同一条内容不会被反复收进来）。
 CREATE TABLE IF NOT EXISTS inspirations (
   id           TEXT PRIMARY KEY,
   user_id      TEXT REFERENCES users(id) ON DELETE CASCADE,
+  work_id      TEXT,
+  chapter_id   TEXT,
   text         TEXT NOT NULL,
   tags         TEXT,
   consumed     INTEGER DEFAULT 0,
+  pinned       INTEGER NOT NULL DEFAULT 0,
+  content_hash TEXT NOT NULL DEFAULT '',
   created_at   TEXT NOT NULL
 );
+
+-- 被作者忽略的灵感方向。按作品 / 章节 / 内容指纹去重，重开面板时按它过滤，
+-- 全部忽略就显示空态，不会又冒出来。
+CREATE TABLE IF NOT EXISTS inspiration_ignores (
+  user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  work_id      TEXT NOT NULL,
+  chapter_id   TEXT NOT NULL DEFAULT '',
+  content_hash TEXT NOT NULL,
+  text         TEXT NOT NULL,
+  created_at   TEXT NOT NULL,
+  PRIMARY KEY (user_id, work_id, chapter_id, content_hash)
+);
+CREATE INDEX IF NOT EXISTS idx_inspiration_ignores_work
+  ON inspiration_ignores (user_id, work_id, chapter_id);
 
 -- AI 会话（每个用户一份；work_id 可为空表示不挂作品的通用对话）
 CREATE TABLE IF NOT EXISTS conversations (
@@ -1145,6 +1167,9 @@ CREATE INDEX IF NOT EXISTS idx_setting_risks_work
 -- v20：章节拍表。按章取最近一次规划，索引同样放在补列之后。
 CREATE INDEX IF NOT EXISTS idx_chapter_plans_chapter
   ON chapter_plans (chapter_id, updated_at);
+-- 26 内增量：灵感按作品 / 章节归档。老库这几列由 ensureColumn 补，索引必须在其后建。
+CREATE INDEX IF NOT EXISTS idx_inspirations_work
+  ON inspirations (user_id, work_id, chapter_id);
 `;
 
 /** 需要 user_id 的业务表。 */
@@ -1398,6 +1423,21 @@ async function migrate(fromVersion) {
     await ensureColumn('characters', 'psych_belief', 'TEXT');
     // 26 内增量：情节卡待同步标记。只加空列，老卡默认 0（正常）。
     await ensureColumn('plot_cards', 'stale', 'INTEGER NOT NULL DEFAULT 0');
+    // 26 内增量：灵感归属与置顶。老便签没有归属，下面统一回填到作者最近改过的作品，
+    // 避免旧数据在新列表里消失，也避免它跨作品出现。
+    await ensureColumn('inspirations', 'work_id', 'TEXT');
+    await ensureColumn('inspirations', 'chapter_id', 'TEXT');
+    await ensureColumn('inspirations', 'pinned', 'INTEGER NOT NULL DEFAULT 0');
+    await ensureColumn('inspirations', 'content_hash', "TEXT NOT NULL DEFAULT ''");
+    await run(
+      `UPDATE inspirations
+       SET work_id = (
+         SELECT w.id FROM works w
+         WHERE w.user_id = inspirations.user_id
+         ORDER BY w.modified_at DESC LIMIT 1
+       )
+       WHERE work_id IS NULL`
+    );
 
     // prompt_overrides 需要复合主键，老库要重建一次（数据整体保留）
     await ensurePromptOverridesPk();

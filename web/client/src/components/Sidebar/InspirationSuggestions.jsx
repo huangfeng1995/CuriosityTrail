@@ -35,6 +35,7 @@ export default function InspirationSuggestions({
   workId,
   chapterId,
   chapters = [],
+  chapterWordCount = 0,
   onSaved,
 }) {
   const AUTO_COUNT = 3;
@@ -45,6 +46,8 @@ export default function InspirationSuggestions({
   const [generatedAt, setGeneratedAt] = useState('');
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState('');
+  // 全部忽略后的空态：不能悄悄自动重生成，让作者自己决定换不换。
+  const [allIgnored, setAllIgnored] = useState(false);
   const [dismissed, setDismissed] = useState([]);
   // promptId -> 'saved' | 'plot' | 'setting'
   const [handled, setHandled] = useState({});
@@ -54,6 +57,7 @@ export default function InspirationSuggestions({
 
   const requestRef = useRef(0);
   const autoKeyRef = useRef('');
+  const autoGrowRef = useRef('');
   const generateRef = useRef(null);
 
   useEffect(() => {
@@ -78,6 +82,7 @@ export default function InspirationSuggestions({
       requestRef.current = seq;
       setLoading(true);
       setNotice('');
+      setAllIgnored(false);
 
       try {
         const res = await api.post('/inspirations/suggestions', {
@@ -92,7 +97,9 @@ export default function InspirationSuggestions({
         const data = res.data || {};
         const nextGroups = capGroups(data.groups, AUTO_COUNT);
         if (nextGroups.length === 0) {
+          setAllIgnored(Boolean(data.allIgnored));
           setNotice(data.reason || '这次没有生成可用的方向，可以再试一次。');
+          setGroups([]);
           return;
         }
 
@@ -102,10 +109,12 @@ export default function InspirationSuggestions({
         if (data.degraded) {
           setNotice(data.reason || '这次用了备用模型，结果可能不够稳。');
         }
+        // 缓存记下当前正文长度：下次打开时只有「本章明显写了新内容」才自动换一批。
         writeCache(workId, chapterId, {
           dimension,
           groups: nextGroups,
           generatedAt: data.generatedAt || '',
+          wordCount: Number(chapterWordCount) || 0,
         });
       } catch (e) {
         if (seq !== requestRef.current) return;
@@ -114,7 +123,7 @@ export default function InspirationSuggestions({
         if (seq === requestRef.current) setLoading(false);
       }
     },
-    [workId, chapterId, groups, dismissed]
+    [workId, chapterId, groups, dismissed, chapterWordCount]
   );
 
   useEffect(() => {
@@ -137,6 +146,7 @@ export default function InspirationSuggestions({
 
     setHandled({});
     setDismissed([]);
+    setAllIgnored(false);
 
     const cached = readCache(workId, chapterId);
     if (cached) {
@@ -147,12 +157,29 @@ export default function InspirationSuggestions({
       return;
     }
 
+    // 没有缓存：保持空态，等作者手动触发。
     setGroups([]);
     setGeneratedAt('');
     setActiveDimension('');
     setNotice('');
-    if (!cached) generateRef.current?.('');
   }, [workId, chapterId]);
+
+  // 「本章明显写了新内容」才自动换一批：正文字数比上次生成时差 300 字以上。
+  // 单独一个 effect：写作过程中每次保存都触发，不能借它重置已处理的条目。
+  useEffect(() => {
+    if (!workId || !chapterId) return;
+    const cached = readCache(workId, chapterId);
+    if (!cached) return;
+    const cachedWords = Number(cached.wordCount);
+    if (!Number.isFinite(cachedWords)) return;
+    const delta = Math.abs((Number(chapterWordCount) || 0) - cachedWords);
+    if (delta < 300) return;
+
+    const key = `${workId}:${chapterId}:${chapterWordCount}`;
+    if (autoGrowRef.current === key) return;
+    autoGrowRef.current = key;
+    generateRef.current?.('');
+  }, [workId, chapterId, chapterWordCount]);
 
   const saveAsInspiration = async (group, prompt) => {
     if (!workId || handled[prompt.id]) return;
@@ -160,6 +187,8 @@ export default function InspirationSuggestions({
       await api.post('/inspirations', {
         text: prompt.text,
         tags: `灵感提示，${group.label}`,
+        workId,
+        chapterId: chapterId || undefined,
       });
       setHandled((prev) => ({ ...prev, [prompt.id]: 'saved' }));
       onSaved?.();
@@ -245,16 +274,34 @@ export default function InspirationSuggestions({
     }
   };
 
-  const dismiss = (prompt) => {
+  /**
+   * 忽略一条方向：先落库（按作品/章节/内容指纹），再从当前列表移走。
+   *
+   * 只改本地状态的话，关掉面板再打开同一条又会出现——
+   * 作者点过「忽略」就是明确不想再看到它。
+   */
+  const dismiss = async (prompt) => {
     setDismissed((prev) => [...prev, prompt.text].slice(-40));
-    setGroups((prev) =>
-      prev
-        .map((group) => ({
-          ...group,
-          prompts: group.prompts.filter((p) => p.id !== prompt.id),
-        }))
-        .filter((group) => group.prompts.length > 0)
-    );
+    const remaining = groups
+      .map((group) => ({
+        ...group,
+        prompts: group.prompts.filter((p) => p.id !== prompt.id),
+      }))
+      .filter((group) => group.prompts.length > 0);
+    setGroups(remaining);
+    if (!remaining.length) setAllIgnored(true);
+
+    if (!workId) return;
+    try {
+      await api.post('/inspirations/ignore', {
+        workId,
+        chapterId: chapterId || '',
+        text: prompt.text,
+      });
+    } catch (e) {
+      // 落库失败时下不为例：这一条本轮仍然隐藏，但重开可能再出现
+      message.warning('忽略没有存上，重开面板时它可能还会出现');
+    }
   };
 
   if (!workId) return null;
@@ -341,7 +388,7 @@ export default function InspirationSuggestions({
             </div>
           )}
 
-          {!loading && groups.length === 0 && !notice && (
+          {!loading && groups.length === 0 && !notice && !allIgnored && (
             <button
               type="button"
               className="ct-insp-empty"
@@ -349,6 +396,16 @@ export default function InspirationSuggestions({
             >
               生成一组方向
             </button>
+          )}
+
+          {/* 全部忽略后的空态：不自动重生成，给作者一个「换一批」的主动入口。 */}
+          {!loading && groups.length === 0 && allIgnored && (
+            <div className="ct-insp-notice">
+              <span>这些方向都被你忽略过了。</span>
+              <button type="button" onClick={() => generate('')} disabled={loading}>
+                换一批
+              </button>
+            </div>
           )}
 
           {groups.map((group) => (

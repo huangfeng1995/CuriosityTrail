@@ -516,6 +516,10 @@ router.delete('/:id', async (req, res) => {
     const cards = await all('SELECT id FROM plot_cards WHERE chapter_id = ?', [req.params.id]);
 
     await run('DELETE FROM plot_cards WHERE chapter_id = ?', [req.params.id]);
+    // 本章的灵感便签不删，退回「未分章」：作者写下的念头不该因为删章一起消失。
+    await run('UPDATE inspirations SET chapter_id = NULL WHERE chapter_id = ?', [
+      req.params.id,
+    ]);
     const result = await run('DELETE FROM chapters WHERE id = ?', [req.params.id]);
     if (!result.changes) return res.status(404).json({ error: '章节不存在' });
 

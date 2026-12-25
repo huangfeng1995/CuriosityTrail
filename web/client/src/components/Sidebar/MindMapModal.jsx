@@ -191,7 +191,7 @@ function MindNode({
  * 一屏里做三件事：把发散的节点摆出来、存回这条灵感、把结构转成设定。
  * 存的是缩进大纲，所以关掉脑图之后，列表里、AI 上下文里读到的仍是可读文字。
  */
-export default function MindMapModal({ item, workId, onClose, onSaved }) {
+export default function MindMapModal({ item, workId, chapterId, onClose, onSaved }) {
   const open = item !== undefined;
 
   const initialRoot = useMemo(() => {
@@ -287,7 +287,11 @@ export default function MindMapModal({ item, workId, onClose, onSaved }) {
       await api.put(`/inspirations/${item.id}`, { text });
       return item.id;
     }
-    const res = await api.post('/inspirations', { text });
+    const res = await api.post('/inspirations', {
+      text,
+      workId,
+      chapterId: item?.chapter_id || chapterId || undefined,
+    });
     return res.data?.id;
   };
 

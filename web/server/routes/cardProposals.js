@@ -228,12 +228,27 @@ async function confirmOne(row, title) {
     const text = row.content && row.content !== title
       ? `${title}\n${row.content}`
       : title;
+    // 归属跟着提案走：灵感必须落在同一部作品 / 同一章，
+    // 否则换作品写新故事时旧念头会串进来。
+    const contentHash = crypto
+      .createHash('sha1')
+      .update(String(text).replace(/\s+/g, ' ').trim())
+      .digest('hex');
     await transaction([
       {
         sql: `INSERT INTO inspirations
-                (id, user_id, text, tags, consumed, created_at)
-              VALUES (?, ?, ?, ?, 0, ?)`,
-        params: [id, row.user_id, text, payload.tags || 'AI提案', ts],
+                (id, user_id, work_id, chapter_id, text, tags, consumed, content_hash, created_at)
+              VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+        params: [
+          id,
+          row.user_id,
+          row.work_id,
+          row.chapter_id || null,
+          text,
+          payload.tags || 'AI提案',
+          contentHash,
+          ts,
+        ],
       },
       {
         sql: `UPDATE card_proposals

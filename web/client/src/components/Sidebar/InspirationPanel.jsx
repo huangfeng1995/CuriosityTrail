@@ -1,30 +1,28 @@
 import React, { useEffect, useState } from 'react';
-import { Input, Modal, Form, message, Empty, Tooltip, Button } from 'antd';
+import { Input, Modal, Form, message, Empty, Tooltip, Button, Select } from 'antd';
 import {
   PlusOutlined,
   EditOutlined,
   DeleteOutlined,
   CheckOutlined,
   PartitionOutlined,
+  PushpinOutlined,
 } from '@ant-design/icons';
 import api from '../../api/client';
 import MindMapModal from './MindMapModal';
-import InspirationSuggestions from './InspirationSuggestions';
-import PendingProposals from '../Assistant/PendingProposals';
 import { countNodes, isOutline, linesToOutline, parseOutline, toRoot } from './outlineModel';
+import { groupNotes } from './inspirationNotes';
 
 /**
- * 灵感速记面板。
+ * 灵感便签面板（左栏）。
  *
- * 作者随手记下的念头，AI 看不到素材库以外的东西——但这些恰恰是最个人的素材。
- * 灵感师角色会优先消费这里的内容（上下文装配器的"灵感层"）。
- *
- * 「已用」标记是作者的判断，不是 AI 的：AI 提了方向，作者采纳了才勾。
+ * 这里只放**作者已经存下的便签**：按章归档、可置顶、可删除。
+ * AI 生成方向不再放在左栏——它只有一个入口，就是右侧的灵感师。
  *
  * 一条灵感如果写成缩进大纲，就按脑图打开：发散的念头先在树上铺开，
- * 想清楚了可以一键转成设定（一个分支一条，或收成一张对照表）。
+ * 想清楚了可以一键转成设定。
  */
-export default function InspirationPanel({ workId, chapterId, chapters = [], proposals = [] }) {
+export default function InspirationPanel({ workId, chapterId, chapters = [] }) {
   const [items, setItems] = useState([]);
   const [editing, setEditing] = useState(null);
   // undefined = 关着；null = 新建；对象 = 编辑这一条
@@ -33,9 +31,8 @@ export default function InspirationPanel({ workId, chapterId, chapters = [], pro
   const textValue = Form.useWatch('text', form) || '';
 
   // 多行灵感可以就地摊成一层脑图：第一行当中心，其余行当分支。
-  // 只在已经存在的条目上给这个入口，新写的几条走「画脑图」。
-  const canSpread = Boolean(editing?.id) &&
-    textValue.split('\n').filter((line) => line.trim()).length >= 2;
+  const canSpread =
+    Boolean(editing?.id) && textValue.split('\n').filter((line) => line.trim()).length >= 2;
 
   const spreadToMindMap = () => {
     const text = String(form.getFieldValue('text') || '');
@@ -44,8 +41,9 @@ export default function InspirationPanel({ workId, chapterId, chapters = [], pro
   };
 
   const load = async () => {
+    if (!workId) return;
     try {
-      const res = await api.get('/inspirations');
+      const res = await api.get(`/inspirations?workId=${encodeURIComponent(workId)}`);
       setItems(res.data);
     } catch (e) {
       message.error('灵感加载失败');
@@ -54,25 +52,32 @@ export default function InspirationPanel({ workId, chapterId, chapters = [], pro
 
   useEffect(() => {
     load();
-    // 待确认区点「留作灵感」后服务端已经写入 inspirations，这里重拉一次，
-    // 否则新条目要等切面板才出现。
+    // 待确认区点「留作灵感」后服务端已经写入 inspirations，这里重拉一次
     const onCards = () => load();
     window.addEventListener('ct:cards-changed', onCards);
     return () => window.removeEventListener('ct:cards-changed', onCards);
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workId]);
 
   const openEditor = (item) => {
     setEditing(item || {});
-    form.setFieldsValue(item || { text: '', tags: '' });
+    form.setFieldsValue(
+      item || { text: '', tags: '', chapterId: chapterId || undefined }
+    );
   };
 
   const save = async () => {
     const values = await form.validateFields();
     try {
+      const payload = {
+        text: values.text,
+        tags: values.tags,
+        chapterId: values.chapterId || undefined,
+      };
       if (editing?.id) {
-        await api.put(`/inspirations/${editing.id}`, values);
+        await api.put(`/inspirations/${editing.id}`, payload);
       } else {
-        await api.post('/inspirations', values);
+        await api.post('/inspirations', { ...payload, workId });
       }
       setEditing(null);
       message.success('已保存');
@@ -85,6 +90,7 @@ export default function InspirationPanel({ workId, chapterId, chapters = [], pro
   const remove = (item) => {
     Modal.confirm({
       title: '删除这条灵感？',
+      content: '删掉的方向不会再被 AI 当作候选重新提出来。',
       okText: '删除',
       okButtonProps: { danger: true },
       cancelText: '取消',
@@ -95,9 +101,7 @@ export default function InspirationPanel({ workId, chapterId, chapters = [], pro
     });
   };
 
-  /**
-   * 切换「已用」状态。已用的灵感不再注入 AI 上下文。
-   */
+  /** 切换「已用」状态。已用的灵感不再注入 AI 上下文。 */
   const toggleConsumed = async (item) => {
     try {
       await api.put(`/inspirations/${item.id}`, { consumed: item.consumed ? 0 : 1 });
@@ -107,8 +111,15 @@ export default function InspirationPanel({ workId, chapterId, chapters = [], pro
     }
   };
 
-  const pending = items.filter((i) => !i.consumed);
-  const used = items.filter((i) => i.consumed);
+  /** 置顶：同一章里排在最前，重新打开仍然有效。 */
+  const togglePinned = async (item) => {
+    try {
+      await api.put(`/inspirations/${item.id}`, { pinned: item.pinned ? 0 : 1 });
+      load();
+    } catch (e) {
+      message.error('置顶失败');
+    }
+  };
 
   const renderItem = (item) => {
     const outline = isOutline(item.text);
@@ -138,6 +149,16 @@ export default function InspirationPanel({ workId, chapterId, chapters = [], pro
           )}
         </button>
         <div className="ct-item-actions">
+          <Tooltip title={item.pinned ? '取消置顶' : '置顶'}>
+            <button
+              type="button"
+              className={`ct-item-act${item.pinned ? ' is-on' : ''}`}
+              aria-label={item.pinned ? '取消置顶' : '置顶'}
+              onClick={() => togglePinned(item)}
+            >
+              <PushpinOutlined />
+            </button>
+          </Tooltip>
           <Tooltip title={item.consumed ? '标记为未用' : '标记为已用'}>
             <button
               type="button"
@@ -171,24 +192,14 @@ export default function InspirationPanel({ workId, chapterId, chapters = [], pro
     );
   };
 
+  if (!workId) {
+    return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="先选一个作品" />;
+  }
+
+  const groups = groupNotes(items, chapters);
+
   return (
     <div className="ct-panel">
-      {/* AI 从正文里识别出的灵感先在这里待确认：确认只写灵感速记，
-          转情节卡/设定仍要作者在下方条目上手动点。 */}
-      <PendingProposals
-        proposals={proposals}
-        heading="待确认灵感"
-        showKind={false}
-        variant="panel"
-      />
-
-      <InspirationSuggestions
-        workId={workId}
-        chapterId={chapterId}
-        chapters={chapters}
-        onSaved={load}
-      />
-
       <div className="ct-add-row">
         <button type="button" className="ct-add-btn" onClick={() => openEditor(null)}>
           <PlusOutlined />
@@ -205,17 +216,17 @@ export default function InspirationPanel({ workId, chapterId, chapters = [], pro
         </button>
       </div>
 
-      {pending.map(renderItem)}
-
-      {used.length > 0 && (
-        <div>
-          <div className="ct-group-label">已用（{used.length}）</div>
-          {used.map(renderItem)}
+      {groups.map((group) => (
+        <div key={group.key} className="ct-insp-note-group">
+          <div className="ct-group-label">
+            {group.title}（{group.notes.length}）
+          </div>
+          {group.notes.map(renderItem)}
         </div>
-      )}
+      ))}
 
       {items.length === 0 && (
-        <p className="ct-hint">还没有灵感。</p>
+        <p className="ct-hint">还没有灵感。这里只放你自己记下的便签；想找方向去右侧找灵感师。</p>
       )}
 
       <Modal
@@ -254,12 +265,23 @@ export default function InspirationPanel({ workId, chapterId, chapters = [], pro
           <Form.Item name="tags" label="标签">
             <Input placeholder="用逗号分隔，例如：第二卷，伏笔" />
           </Form.Item>
+          <Form.Item name="chapterId" label="归到哪一章" help="不选就归到「未分章」，只属于这部作品。">
+            <Select
+              allowClear
+              placeholder="不选则归到未分章"
+              options={chapters.map((chapter) => ({
+                value: chapter.id,
+                label: `第 ${chapter.seq} 章·${chapter.title}`,
+              }))}
+            />
+          </Form.Item>
         </Form>
       </Modal>
 
       <MindMapModal
         item={mindItem}
         workId={workId}
+        chapterId={chapterId}
         onClose={() => setMindItem(undefined)}
         onSaved={load}
       />

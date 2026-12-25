@@ -17,6 +17,7 @@ import {
 } from './draftParagraphs';
 import ChapterTaskSheet from './ChapterTaskSheet';
 import ChapterKickoff from './ChapterKickoff';
+import InspirationSuggestions from '../Sidebar/InspirationSuggestions';
 import { emptyKickoffState } from './kickoffQuestions';
 import DraftFullScreen from './DraftFullScreen';
 import GenerationResumeCard from './GenerationResumeCard';
@@ -85,6 +86,7 @@ export default function AssistantSidebar() {
   const {
     work,
     chapter,
+    chapters,
     chapterEpoch,
     blocks,
     roleKey,
@@ -2722,6 +2724,17 @@ export default function AssistantSidebar() {
               审
             </Button>
           </div>
+        ) : null}
+        {/* 灵感师是灵感方向唯一的 AI 入口：只有切到它才出现生成/换一批/忽略。
+            左栏的「灵感」只放作者自己存下的便签。 */}
+        {roleKey === 'inspiler' ? (
+          <InspirationSuggestions
+            workId={work?.id}
+            chapterId={chapter?.id}
+            chapters={chapters || []}
+            chapterWordCount={chapter?.word_count || 0}
+            onSaved={() => window.dispatchEvent(new CustomEvent('ct:cards-changed'))}
+          />
         ) : null}
         {queueInfo && (
           <div className="ct-ai-queue" role="status">
