@@ -101,3 +101,31 @@ test('没有章节时草稿仍然读得通', () => {
   const draft = handoffDraft({ suggestion: { roleKey: 'writer' }, chapter: null });
   assert.equal(draft, '承接当前章，继续。');
 });
+
+test('审稿交接带完整意见：逐条列全，不截 80 字', () => {
+  const longOpinion =
+    '这一段把主角的犹豫写成了三段解释，读者看不到他在做什么；删掉解释，只留他反复摸钥匙的动作，再让他把钥匙放回口袋。';
+  const draft = handoffDraft({
+    suggestion: { roleKey: 'writer', reason: '照意见改' },
+    chapter: { seq: 3, title: '门外' },
+    findings: [
+      { severity: 'hard', text: longOpinion, quote: '他犹豫了很久，心里想了许多。' },
+      { severity: 'advice', text: '章末没有钩子，收得太干净。', quote: '他终于松了口气。' },
+    ],
+  });
+  assert.ok(draft.includes(longOpinion), '长意见必须完整保留');
+  assert.ok(draft.includes('[硬伤]'));
+  assert.ok(draft.includes('[建议]'));
+  assert.ok(draft.includes('原文片段「他犹豫了很久，心里想了许多。」'));
+  assert.ok(draft.includes('只改这几处'));
+});
+
+test('审稿交接：只有一条选中意见时也引用完整原文', () => {
+  const quote = '他站在门口，像是想说什么，又像是早就知道说了也没用，最后只是把手收回去。';
+  const draft = handoffDraft({
+    suggestion: { roleKey: 'writer', reason: '改这一句' },
+    chapter: { seq: 2, title: '第 2 章' },
+    finding: { quote },
+  });
+  assert.ok(draft.includes(quote));
+});

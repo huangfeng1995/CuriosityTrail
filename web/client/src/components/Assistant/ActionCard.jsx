@@ -368,6 +368,20 @@ export default function ActionCard({
     if (result?.ok) setSelectedKeys([]);
   };
 
+  // 一键回写手：不等作者逐条勾选，把所有还能改的意见一次交过去。
+  const allAdoptable = visibleFindings.filter(
+    (finding) =>
+      finding.status !== 'stale' && !adopted.has(finding.key) && !isIgnored(finding)
+  );
+
+  const adoptAll = async () => {
+    if (!allAdoptable.length || adopting) return;
+    setAdopting(true);
+    const result = await onAdoptFindings?.(allAdoptable);
+    setAdopting(false);
+    if (result?.ok) setSelectedKeys([]);
+  };
+
   // 展开状态：默认硬伤展开、建议折叠；作者手动点过之后以手动为准。
   // 只活在这个卡片里，刷新/切章不持久化——展开与否不是数据。
   const [expandedKeys, setExpandedKeys] = useState({});
@@ -661,6 +675,15 @@ export default function ActionCard({
           )}
         </div>
         <div className="ct-finding-batch">
+          {/* 一键回写手：全部意见一起交过去，不用先逐条勾选。 */}
+          <Button
+            size="small"
+            disabled={!allAdoptable.length || adopting}
+            onClick={adoptAll}
+            title="把所有还能改的意见一次交给写手"
+          >
+            全部交写手（{allAdoptable.length}）
+          </Button>
           <Button
             size="small"
             type="primary"

@@ -104,8 +104,11 @@ export function handoffContext({ chapter, finding } = {}) {
  *
  * 只是把上下文摆到作者眼前，作者可以整段改掉再发；
  * 不调用发送，不产生任何请求。
+ *
+ * 审稿交接给写手时带**完整意见**：逐条列出全部意见正文与原文片段，
+ * 不再只截 80 字引文——截断之后写手看不到后半句，改出来只对一半。
  */
-export function handoffDraft({ suggestion, chapter, finding } = {}) {
+export function handoffDraft({ suggestion, chapter, finding, findings } = {}) {
   if (!suggestion) return '';
   const rawTitle = String((chapter && chapter.title) || '').trim();
   // 章节标题本身常常就是「第 1 章 白桦」，不要再套一层「第 1 章」。
@@ -118,9 +121,25 @@ export function handoffDraft({ suggestion, chapter, finding } = {}) {
     : chapter && chapter.seq
       ? `第 ${chapter.seq} 章`
       : '当前章';
+
+  const list = (Array.isArray(findings) ? findings : []).filter(
+    (item) => item && (String(item.text || '').trim() || String(item.quote || '').trim())
+  );
+  if (list.length) {
+    const lines = [`承接${chapterLabel}的审稿意见，请逐条处理：`];
+    list.forEach((item, index) => {
+      const flag = item.severity === 'hard' ? '硬伤' : '建议';
+      lines.push(`${index + 1}. [${flag}] ${String(item.text || '').trim()}`);
+      const quote = String(item.quote || '').trim();
+      if (quote) lines.push(`   原文片段「${quote}」`);
+    });
+    lines.push('只改这几处，其余段落保持不动。');
+    return lines.join('\n');
+  }
+
   const quote = String((finding && (finding.quote || finding.text)) || '').trim();
   if (quote) {
-    return `承接${chapterLabel}的这条意见：「${quote.slice(0, 80)}」。`;
+    return `承接${chapterLabel}的这条意见：「${quote}」。`;
   }
   return `承接${chapterLabel}，继续。`;
 }

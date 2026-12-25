@@ -7,6 +7,11 @@ const DIMENSION_LABELS = {
   motivation: '动机',
   infoPacing: '信息节奏',
   hook: '章末钩子',
+  premise: '主旨',
+  lead: '主角意图',
+  objective: '本章目标',
+  escalation: '冲突升级',
+  knockout: '结局分量',
 };
 
 /**

@@ -116,6 +116,33 @@ test('落块：追加到已有正文时不改动旧块（撤销快照才逐字�
   assert.strictEqual(result.blocks[2].content, '新写的一段。');
 });
 
+test('落块：第二次整章生成选覆盖时，旧正文整章替换', () => {
+  const existing = [
+    { id: 'old-1', type: 'paragraph', content: '旧的正文。' },
+    { id: 'old-2', type: 'paragraph', content: '旧的第二段。' },
+  ];
+  const snapshot = JSON.parse(JSON.stringify(existing));
+  const draft = { paragraphs: splitDraftParagraphs('重写的一段。\n\n重写的第二段。') };
+  const result = applyDraftToBlocks(existing, draft, 'append', '', 'overwrite');
+
+  assert.strictEqual(result.blocks.length, 2);
+  assert.deepStrictEqual(existing, snapshot, '旧块数组必须原样不动，撤销才可信');
+  assert.deepStrictEqual(
+    result.blocks.map((block) => block.content),
+    ['重写的一段。', '重写的第二段。']
+  );
+});
+
+test('落块：续写模式保留旧正文，把新段接在后面', () => {
+  const existing = [{ id: 'old-1', type: 'paragraph', content: '旧的正文。' }];
+  const draft = { paragraphs: splitDraftParagraphs('接着写的一段。') };
+  const result = applyDraftToBlocks(existing, draft, 'append', '', 'continue');
+
+  assert.strictEqual(result.blocks.length, 2);
+  assert.strictEqual(result.blocks[0].content, '旧的正文。');
+  assert.strictEqual(result.blocks[1].content, '接着写的一段。');
+});
+
 test('落块：insert 按 target 定位到指定块之后', () => {
   const existing = [
     { id: 'a', type: 'paragraph', content: '一' },

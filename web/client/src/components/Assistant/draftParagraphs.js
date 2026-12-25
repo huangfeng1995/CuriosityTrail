@@ -136,14 +136,18 @@ export function paragraphToBlock(paragraph) {
  * 整章起稿一律以「新块」落地，不把生成内容拼进已有段落：
  * 逐段审阅的前提是每段都能单独接受/拒绝，拼进旧段就再也拆不开了。
  *
+ * chapterMode='overwrite' 时（第二次整章生成，作者选了覆盖）以新块替换整章；
+ * 其余情况沿用原来的「追加 / 指定位置插入」。
+ *
  * @param {Array} blocks 当前章节的块
  * @param {Object} draft 待定稿
  * @param {string} action append | insert
  * @param {string} target 模型给的 target（仅 insert 用来定位插入点）
+ * @param {string} [chapterMode] '' | 'overwrite' | 'continue'
  * @returns {{blocks: Array, insertedIds: Array<string>, accepted: number, chars: number}|null}
  *   没有可写段落时返回 null
  */
-export function applyDraftToBlocks(blocks, draft, action, target) {
+export function applyDraftToBlocks(blocks, draft, action, target, chapterMode = '') {
   const list = Array.isArray(blocks) ? blocks : [];
   const accepted = acceptedParagraphs(draft);
   if (!accepted.length) return null;
@@ -151,9 +155,12 @@ export function applyDraftToBlocks(blocks, draft, action, target) {
   // 空章里通常有一个占位空段：整章起稿时它不该和新段落一起留在正文里，
   // 否则「块数 = 接受数」永远差一段，作者还得手动删空行。
   // 只清「空的普通正文段」：分场符（内容为空但有类型）不能被顺手删掉。
-  const base = list.every((block) => block && block.type === 'paragraph' && !text(block.content))
-    ? []
-    : list;
+  // 覆盖模式同理：作者已经确认要整章重写，旧块不再保留。
+  const base =
+    chapterMode === 'overwrite' ||
+    list.every((block) => block && block.type === 'paragraph' && !text(block.content))
+      ? []
+      : list;
   const newBlocks = accepted.map(paragraphToBlock);
   const at = (() => {
     if (action !== 'insert') return base.length;

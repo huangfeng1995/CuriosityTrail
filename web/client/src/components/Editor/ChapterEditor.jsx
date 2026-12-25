@@ -959,22 +959,34 @@ export default function ChapterEditor() {
             }}
           />
 
-          {/* 交付质量徽标：只有跑过门禁的章节才显示，点开看具体硬伤。 */}
+          {/* 交付质量徽标：只有跑过门禁的章节才显示，点开看具体硬伤。
+              pass 内再分档：合格不额外标，良好/优秀写成「可交付·良好」。 */}
           {chapter.quality && chapter.quality.status !== 'unchecked' ? (
-            <Popover
-              trigger="click"
-              placement="bottomLeft"
-              title={chapter.quality.status === 'pass' ? '可交付' : '草稿'}
-              content={<QualityReasons quality={chapter.quality} />}
-            >
-              <button
-                type="button"
-                className={`ct-quality is-${chapter.quality.status}`}
-                title="点击查看质量检查原因"
-              >
-                {chapter.quality.status === 'pass' ? '可交付' : '草稿'}
-              </button>
-            </Popover>
+            (() => {
+              const grade = String(chapter.quality.grade || '');
+              const label =
+                chapter.quality.status === 'pass'
+                  ? grade && grade !== '合格'
+                    ? `可交付·${grade}`
+                    : '可交付'
+                  : '草稿';
+              return (
+                <Popover
+                  trigger="click"
+                  placement="bottomLeft"
+                  title={label}
+                  content={<QualityReasons quality={chapter.quality} />}
+                >
+                  <button
+                    type="button"
+                    className={`ct-quality is-${chapter.quality.status}`}
+                    title="点击查看质量检查原因"
+                  >
+                    {label}
+                  </button>
+                </Popover>
+              );
+            })()
           ) : null}
 
           {/* AI 改动账本入口：这一章被 AI 改过几处。没改过就不摆这个入口，

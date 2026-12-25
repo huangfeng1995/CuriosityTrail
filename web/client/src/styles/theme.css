@@ -3969,6 +3969,40 @@ body.ct-resizing * {
   font-size: 11px;
   color: var(--text-tertiary);
 }
+/* 已写段落：默认收起，展开后限高滚动，不把输入区顶出屏幕。 */
+.ct-gen-resume-paras {
+  margin-bottom: 6px;
+}
+.ct-gen-resume-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #a8791f;
+  font-size: 11px;
+  cursor: pointer;
+}
+.ct-gen-resume-list {
+  max-height: 180px;
+  margin: 6px 0 0;
+  padding: 6px 10px 6px 24px;
+  overflow: auto;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.5);
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--text-secondary);
+}
+.ct-gen-resume-list li {
+  margin-bottom: 4px;
+}
+.ct-gen-resume-more {
+  color: var(--text-tertiary);
+  font-size: 11px;
+  list-style: none;
+}
 
 /* ---- 本章任务书：写作台的开写入口 ---- */
 .ct-task {
@@ -4181,6 +4215,58 @@ body.ct-resizing * {
   color: var(--text-tertiary);
   font-size: 11.5px;
 }
+/* 右栏顶部：章节名 + 新对话。常驻一行，不跟消息一起滚走。 */
+.ct-ai-topbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px 2px;
+}
+.ct-ai-topbar-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.ct-ai-topbar-count {
+  margin-left: 6px;
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+}
+
+/* 审稿人角色下的唯一入口：正文为空时按钮禁用。 */
+.ct-review-entry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 10px 6px;
+  padding: 7px 9px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+.ct-review-entry-text {
+  flex: 1;
+  line-height: 1.5;
+}
+
+/* 第二次整章生成：覆盖 / 续写确认。 */
+.ct-mode-prompt-text {
+  margin: 0 0 14px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--text-secondary);
+}
+.ct-mode-prompt-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 /* 「上一步」在左，其余动作在右；中间用弹性空位撑开，不另做一行。 */
 .ct-kickoff-spacer {
   flex: 1;

@@ -17,6 +17,9 @@ import {
  */
 export default function ChapterRecap({ chapter }) {
   const chapterId = chapter?.id || '';
+  // 首章没有「上一章」：不摆前情，也不给「改一句」占位。
+  // 空首章更不该出现一块「暂无前情」的空盒子。
+  const isFirst = Number(chapter?.seq) === 1;
   const [recap, setRecap] = useState(null);
   const [note, setNote] = useState('');
   const [savedNote, setSavedNote] = useState('');
@@ -24,7 +27,7 @@ export default function ChapterRecap({ chapter }) {
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    if (!chapterId) {
+    if (!chapterId || isFirst) {
       setRecap(null);
       setNote('');
       setSavedNote('');
@@ -49,10 +52,10 @@ export default function ChapterRecap({ chapter }) {
     return () => {
       alive = false;
     };
-  }, [chapterId]);
+  }, [chapterId, isFirst]);
 
   const save = useCallback(async () => {
-    if (!chapterId) return;
+    if (!chapterId || isFirst) return;
     const next = String(note || '').trim();
     if (next === savedNote) return;
     setSaving(true);
@@ -75,6 +78,8 @@ export default function ChapterRecap({ chapter }) {
   const items = Array.isArray(recap?.items) ? recap.items : [];
   const count = recapCount(recap);
   const source = recapSourceLabel(recap);
+
+  if (isFirst) return null;
 
   return (
     <div className={`ct-recap${items.length ? '' : ' is-empty'}`}>

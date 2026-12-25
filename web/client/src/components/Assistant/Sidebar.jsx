@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Input, Button, Spin, Dropdown, Modal, App as AntApp } from 'antd';
 import { SendOutlined, ClearOutlined, LoadingOutlined } from '@ant-design/icons';
-import { History, MoreHorizontal } from 'lucide-react';
+import { History, MoreHorizontal, Plus } from 'lucide-react';
 import { useWorkspace } from '../../store/workspace';
 import { streamPost } from '../../api/sse';
 import api from '../../api/client';
@@ -116,6 +116,8 @@ export default function AssistantSidebar() {
   const [kickoff, setKickoff] = useState(() => emptyKickoffState(null));
   // 从后续环节退回开工卡时用弹窗展示，不把已经生成的对话清掉。
   const [kickoffModalOpen, setKickoffModalOpen] = useState(false);
+  // 这一章已有正文时，第二次整章生成先问覆盖还是续写。
+  const [modePrompt, setModePrompt] = useState(null);
   // 作者选了「我先写」的章节 id：这一章上不再摆开写入口，
   // 换章或正文有内容后自然也不再出现。
   const [kickoffOffFor, setKickoffOffFor] = useState('');
@@ -181,7 +183,7 @@ export default function AssistantSidebar() {
   // 消息自动滚底时读这份镜像：只在「新消息到达」时判断要不要让位，
   // 不把 activeFindingKey 放进依赖，否则关掉定位条也会把列表拽回底部。
   const activeFindingRef = useRef('');
-  const { message: toast } = AntApp.useApp();
+  const { message: toast, modal } = AntApp.useApp();
 
   // ---- 分章恢复 ----
   //
@@ -422,6 +424,8 @@ export default function AssistantSidebar() {
         chapterTask = null,
         // 中断续跑：让服务端接上次的进度，只补未写完的拍。
         resumeGeneration = false,
+        // 第二次整章生成：'overwrite' 覆盖 / 'continue' 续写 / '' 第一次写。
+        chapterMode = '',
       } = options;
       const sendRole = roles.find((r) => r.key === sendRoleKey) || activeRole;
 
@@ -481,6 +485,10 @@ export default function AssistantSidebar() {
         chapterId: chapter?.id || '',
         // 记住这次问了什么：重新生成时要拿它重发
         prompt: content,
+        // 这一轮的任务书与生成方式：重新生成 / 只重写这段时沿用，
+        // 不能因为重发一次就丢掉作者填的约束。
+        chapterTask: chapterTask || null,
+        chapterMode: chapterMode || '',
         memoryRefs: [],
         memoryDegraded: false,
         memoryReason: '',
@@ -556,6 +564,7 @@ export default function AssistantSidebar() {
             // 任务书只在这一轮随请求提交：空任务书不发这个字段，旧链路不变。
             ...(chapterTask ? { chapterTask } : {}),
             ...(resumeGeneration ? { resumeGeneration: true } : {}),
+            ...(chapterMode ? { chapterMode } : {}),
           },
           (event) => {
             // 第一个事件到时，服务端的会话行已经建好了：
@@ -911,9 +920,14 @@ export default function AssistantSidebar() {
       toast.info('这一轮生成结束后再继续');
       return;
     }
-    send('接着上次中断的地方写这一章', { resumeGeneration: true });
+    // 续跑也是开写路径：任务书的硬约束要跟着这一轮一起提交。
+    const payload = taskPayload(task);
+    send('接着上次中断的地方写这一章', {
+      resumeGeneration: true,
+      ...(payload ? { chapterTask: payload } : {}),
+    });
     setResumeTick((tick) => tick + 1);
-  }, [chapter?.id, sending, send, toast]);
+  }, [chapter?.id, sending, send, task, toast]);
 
   /** 丢弃中断进度：服务端删掉那一行，提示随之消失。 */
   const discardGeneration = useCallback(async () => {
@@ -1075,12 +1089,18 @@ export default function AssistantSidebar() {
         return;
       }
       dispatch({ type: 'role/set', roleKey: suggestion.roleKey });
-      const draft = handoffDraft({ suggestion, chapter, finding: activeFinding });
+      // 审稿交接带完整意见：把这条回复里的意见全部带上，不只 80 字引文。
+      const draft = handoffDraft({
+        suggestion,
+        chapter,
+        finding: activeFinding,
+        findings: findingsByMessage.get(msg?.id) || msg?.findings || [],
+      });
       setInput((prev) => (prev.trim() ? `${prev.trim()}\n${draft}` : draft));
       window.setTimeout(() => inputRef.current?.focus?.(), 0);
       toast.success(`已切到${suggestion.roleName}，内容已放进输入框，确认后再发送`);
     },
-    [activeFinding, chapter, dispatch, sending, toast]
+    [activeFinding, chapter, dispatch, sending, toast, findingsByMessage]
   );
 
   /**
@@ -1224,9 +1244,25 @@ export default function AssistantSidebar() {
    * 走 send 的正门，但把任务书作为结构化字段一并提交；
    * 任务书只影响这一轮，不进对话历史（消息里只有那一句人话）。
    *
+   * 这一章已经有正文时先问「覆盖 / 续写」：第二次整章生成不能默认把
+   * 作者写过的内容冲掉，也不能默默接在最后一段后面。
+   *
    * @param {Object} [nextTask] 开写前刚补好的任务书（开工卡用）。
    *   此时 state 里的 task 还是旧值，必须直接用它，否则会按旧任务书发请求。
    */
+  const commitStart = useCallback(
+    (current, chapterMode) => {
+      const payload = taskPayload(current);
+      if (!payload) return;
+      send(taskToMessage(current), {
+        chapterTask: payload,
+        keepInput: true,
+        chapterMode,
+      });
+    },
+    [send]
+  );
+
   const startFromTask = useCallback(
     (nextTask) => {
       const current = nextTask || task;
@@ -1242,11 +1278,16 @@ export default function AssistantSidebar() {
         toast.info('这一轮生成结束后再开写');
         return;
       }
-      const payload = taskPayload(current);
-      if (!payload) return;
-      send(taskToMessage(current), { chapterTask: payload, keepInput: true });
+      const hasContent = (blocks || []).some((block) =>
+        String(block && block.content ? block.content : '').trim()
+      );
+      if (hasContent) {
+        setModePrompt({ task: current });
+        return;
+      }
+      commitStart(current, '');
     },
-    [chapter?.id, task, sending, send, toast]
+    [chapter?.id, task, sending, blocks, toast, commitStart]
   );
 
   /** 发出队首一条（同章才发）。队列的顺序就是作者说话的先后顺序。 */
@@ -1302,6 +1343,10 @@ export default function AssistantSidebar() {
         excludeRefIds: msg.excludedRefIds || [],
         replaceMessageId: msg.serverMessageId || '',
         reuseAssistantId: msg.id,
+        // 这一问原本带着任务书 / 覆盖续写口径时，重发一次也要带上，
+        // 否则作者一按「重新生成」，硬约束就悄悄消失了。
+        ...(msg.chapterTask ? { chapterTask: msg.chapterTask } : {}),
+        ...(msg.chapterMode ? { chapterMode: msg.chapterMode } : {}),
       });
     },
     [send, sending]
@@ -1437,7 +1482,9 @@ export default function AssistantSidebar() {
         blocks,
         msg.staged,
         msg.stagedAction || msg.action,
-        msg.stagedTarget || msg.target
+        msg.stagedTarget || msg.target,
+        // 第二次整章生成时作者选过覆盖：整章以新块替换，不接在旧正文后面。
+        msg.chapterMode || ''
       );
       if (!result) {
         toast.warning('至少接受一段再写入');
@@ -1578,6 +1625,29 @@ export default function AssistantSidebar() {
   const openTaskSheet = useCallback(() => {
     setTaskSheetOpen(true);
   }, []);
+
+  /**
+   * 审稿入口：只在审稿人角色下出现，且正文为空时禁用。
+   *
+   * 空章没有可审的文本，先让作者去写；这里只提示，不发请求。
+   */
+  const reviewChapter = useCallback(() => {
+    if (!chapter?.id) return;
+    const hasContent = (blocks || []).some((block) =>
+      String(block && block.content ? block.content : '').trim()
+    );
+    if (!hasContent) {
+      toast.info('正文还是空的，先写一段再让审稿人看');
+      return;
+    }
+    if (sending) {
+      toast.info('这一轮生成结束后再审');
+      return;
+    }
+    send('请审这一章：按硬伤和建议分层，每条给出正文里的一字不差的原句。', {
+      roleKey: 'critic',
+    });
+  }, [blocks, chapter?.id, send, sending, toast]);
 
   /**
    * 把 AI 的结构化输出写进正文。
@@ -2309,6 +2379,36 @@ export default function AssistantSidebar() {
     setHistoryOpen(false);
   }, [sending, dispatch, toast, forgetChapterConversation]);
 
+  /**
+   * 顶部「新对话」入口。
+   *
+   * 一点就新建：作品、章节、当前角色都不动，只清掉这一栏的对话；
+   * 旧对话仍在服务端历史里，可随时切回，不删除。
+   * 但有待定稿没写入、或输入框里还有没发出去的话时，先确认一次——
+   * 这两样东西一点就没了，不能静默丢掉。
+   */
+  const requestNewConversation = useCallback(() => {
+    if (sending) {
+      toast.warning('正在生成回复，等这一轮结束再开新对话');
+      return;
+    }
+    const hasPendingDraft = messages.some((msg) => msg && msg.staged && !msg.draftApplied);
+    const hasUnsent = Boolean(String(input || '').trim()) || pendingQueue.length > 0;
+    if (!hasPendingDraft && !hasUnsent) {
+      startNewConversation();
+      return;
+    }
+    modal.confirm({
+      title: '开始新对话？',
+      content: hasPendingDraft
+        ? '当前还有没写入正文的待定稿，新对话不会带走它。旧对话可以去历史里切回。'
+        : '输入框里还有没发出去的内容，新对话不会带走它。',
+      okText: '开始新对话',
+      cancelText: '留在这里',
+      onOk: startNewConversation,
+    });
+  }, [messages, input, pendingQueue.length, sending, modal, startNewConversation, toast]);
+
   const stop = () => {
     // 连点两下没有意义：第一下已经中断了，第二下只会让状态闪一下。
     if (!abortRef.current || stopPhase === 'stopping') return;
@@ -2409,6 +2509,27 @@ export default function AssistantSidebar() {
           )}
         </>
       )}
+
+      {/* 右栏顶部：新对话是常用动作，常驻可见，不再埋进「⋯」或历史浮层。
+          新建后自动沿用当前作品/章节/角色，旧对话留在历史里可切回。 */}
+      <div className="ct-ai-topbar">
+        <span className="ct-ai-topbar-title">
+          {chapter?.title || '写作助手'}
+          {messages.length > 0 && (
+            <span className="ct-ai-topbar-count">{messages.length} 条</span>
+          )}
+        </span>
+        <Button
+          size="small"
+          type="text"
+          icon={<Plus size={13} />}
+          onClick={requestNewConversation}
+          disabled={sending}
+          title="新建一条对话，沿用当前作品、章节和角色"
+        >
+          新对话
+        </Button>
+      </div>
 
       <RoleTabs
         roles={roles}
@@ -2566,17 +2687,35 @@ export default function AssistantSidebar() {
           onResume={resumeGeneration}
           onDiscard={discardGeneration}
         />
-        {/* 本章任务书：开写的正门。填完三项就能按任务书直接开写，
-            不必再在输入框里重述一遍「这一章要发生什么」。 */}
-        <ChapterTaskSheet
-          task={task}
-          onChange={setTask}
-          onStart={startFromTask}
-          sending={sending}
-          disabled={!chapter?.id}
-          open={taskSheetOpen}
-          onOpenChange={setTaskSheetOpen}
-        />
+        {/* 开写入口跟当前角色走：写手才摊开任务书；审稿人只有一个「审」，
+            正文为空时按钮禁用，不发空审请求。 */}
+        {roleKey === 'writer' ? (
+          <ChapterTaskSheet
+            task={task}
+            onChange={setTask}
+            onStart={startFromTask}
+            sending={sending}
+            disabled={!chapter?.id}
+            open={taskSheetOpen}
+            onOpenChange={setTaskSheetOpen}
+          />
+        ) : roleKey === 'critic' ? (
+          <div className="ct-review-entry">
+            <span className="ct-review-entry-text">
+              {chapterEmpty
+                ? '正文还是空的，先让写手写一段再审'
+                : '让审稿人审这一章：硬伤展开、建议折叠，每条带原文锚点'}
+            </span>
+            <Button
+              size="small"
+              type="primary"
+              disabled={chapterEmpty || sending}
+              onClick={reviewChapter}
+            >
+              审
+            </Button>
+          </div>
+        ) : null}
         {queueInfo && (
           <div className="ct-ai-queue" role="status">
             <span className="ct-ai-queue-text">
@@ -2706,6 +2845,41 @@ export default function AssistantSidebar() {
           onNew={startNewConversation}
         />
       )}
+
+      {/* 第二次整章生成：先问覆盖还是续写，不默认冲掉作者已经写下的正文。 */}
+      <Modal
+        open={Boolean(modePrompt)}
+        title="这一章已经有正文了"
+        footer={null}
+        onCancel={() => setModePrompt(null)}
+        destroyOnClose
+      >
+        <p className="ct-mode-prompt-text">
+          再按任务书写一次，现有正文要怎么处理？覆盖会整章重写，续写会接在最后一段后面继续。
+        </p>
+        <div className="ct-mode-prompt-actions">
+          <Button onClick={() => setModePrompt(null)}>取消</Button>
+          <Button
+            onClick={() => {
+              const current = modePrompt?.task;
+              setModePrompt(null);
+              if (current) commitStart(current, 'overwrite');
+            }}
+          >
+            覆盖重写
+          </Button>
+          <Button
+            type="primary"
+            onClick={() => {
+              const current = modePrompt?.task;
+              setModePrompt(null);
+              if (current) commitStart(current, 'continue');
+            }}
+          >
+            接着往下写
+          </Button>
+        </div>
+      </Modal>
 
       {/* 退回开工卡：答案沿用刚才那一份，改完直接按同一份任务书重写。 */}
       <Modal
