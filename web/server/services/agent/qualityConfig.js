@@ -30,6 +30,15 @@ const DEFAULT_CONFIG = Object.freeze({
     factContinuity: true,
     quantityDate: true,
     factAnchor: true,
+    // v1.1：主线、OOC、时间线是硬伤；可删段、读起来卡、展示变讲述、
+    // 对白无潜台词只进建议。默认全开，作者仍可按作品关掉。
+    mainline: true,
+    ooc: true,
+    timeline: true,
+    deletable: true,
+    readability: true,
+    showNotTell: true,
+    dialogueSubtext: true,
   }),
   allowEditUserText: false,
   deliverOnFail: true,
@@ -50,6 +59,13 @@ const RULE_LABELS = Object.freeze({
   factContinuity: '同一物件与人物状态前后一致',
   quantityDate: '数量与日期前后对得上',
   factAnchor: '与已确认的史实设定不冲突',
+  mainline: '没有偏离主线',
+  ooc: '人物没有 OOC',
+  timeline: '时间线没有冲突',
+  deletable: '没有可整段删掉的段落',
+  readability: '读起来不卡',
+  showNotTell: '没有把展示写成讲述',
+  dialogueSubtext: '对白有潜台词',
 });
 
 const RULE_IDS = Object.keys(RULE_LABELS);

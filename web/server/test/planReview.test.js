@@ -106,7 +106,18 @@ function replannedPlan() {
 }
 
 const PASS_REVIEW = jsonResponse({
-  findings: ['conflict', 'cost', 'motivation', 'infoPacing', 'hook'].map((dimension) => ({
+  findings: [
+    'conflict',
+    'cost',
+    'motivation',
+    'infoPacing',
+    'hook',
+    'premise',
+    'lead',
+    'objective',
+    'escalation',
+    'knockout',
+  ].map((dimension) => ({
     dimension,
     verdict: 'pass',
   })),
@@ -127,6 +138,12 @@ const FAIL_REVIEW = jsonResponse({
     { dimension: 'motivation', verdict: 'pass' },
     { dimension: 'infoPacing', verdict: 'pass' },
     { dimension: 'hook', verdict: 'pass' },
+    // v1.1 新增维度：这一条只测冲突，其余显式判过，避免落进「未判定」。
+    { dimension: 'premise', verdict: 'pass' },
+    { dimension: 'lead', verdict: 'pass' },
+    { dimension: 'objective', verdict: 'pass' },
+    { dimension: 'escalation', verdict: 'pass' },
+    { dimension: 'knockout', verdict: 'pass' },
   ],
 });
 
@@ -303,6 +320,49 @@ test('规则层：合格计划零阻断', () => {
   assert.strictEqual(result.pass, true);
   assert.strictEqual(result.stats.blocks, 0);
   assert.strictEqual(result.stats.beats, 4);
+});
+
+test('规则层：缺主角意图或本章目标判阻断（Lead / Objective）', () => {
+  const noLead = reviewablePlan({ protagonistIntent: '' });
+  const leadResult = planReview.reviewDeterministic({ plan: noLead });
+  assert.strictEqual(leadResult.pass, false);
+  assert.ok(leadResult.findings.some((item) => item.id === 'lead.missing'));
+
+  const noGoal = reviewablePlan({ chapterGoal: '' });
+  const goalResult = planReview.reviewDeterministic({ plan: noGoal });
+  assert.strictEqual(goalResult.pass, false);
+  assert.ok(goalResult.findings.some((item) => item.id === 'objective.missing'));
+});
+
+test('规则层：阻碍只有一层时提醒，语义上的升级由模型判', () => {
+  const flat = reviewablePlan();
+  flat.beats = flat.beats.map((beat) => ({ ...beat, obstacle: '主簿守在门口' }));
+  const result = planReview.reviewDeterministic({ plan: flat });
+  const finding = result.findings.find((item) => item.id === 'escalation.layers');
+  assert.ok(finding);
+  assert.strictEqual(finding.severity, 'warn');
+  assert.strictEqual(result.pass, true, '重复阻碍只提醒，不单独拦写作');
+
+  const layered = planReview.reviewDeterministic({ plan: reviewablePlan() });
+  assert.ok(!layered.findings.some((item) => item.id === 'escalation.layers'));
+});
+
+test('Knockout 判 fail 只提醒，不拦写作', () => {
+  const normalized = planReview.normalizeModelReview(
+    {
+      findings: [
+        {
+          dimension: 'knockout',
+          verdict: 'fail',
+          evidence: '抄到的最后一页写着父亲的名字',
+          detail: '结局没有分量',
+        },
+      ],
+    },
+    { plan: reviewablePlan() }
+  );
+  assert.strictEqual(normalized.findings.length, 1);
+  assert.strictEqual(normalized.findings[0].severity, 'warn');
 });
 
 // ---- 模型层：证据纪律 ----

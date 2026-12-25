@@ -20,6 +20,63 @@ const gate = require('./gate');
 
 const GATE_RULE_ID = 'deliveryGate';
 const GATE_RULE_NAME = '交付质量门禁';
+const GRADE_RULE_ID = 'deliveryGrade';
+const GRADE_RULE_NAME = '质量分级';
+
+/**
+ * 质量分级（v1.1）。
+ *
+ *   draft  未达合格：门禁有硬伤，不能直接交付。
+ *   合格   门禁通过：主旨清楚、结构完整、没有废话（现有检查覆盖）。
+ *   良好   合格 + 门禁零提示：篇幅、黑名单、重复、拍覆盖、数字都没有问题。
+ *   优秀   良好 + 最近一次写后自审一次通过且零问题：模型判过节奏、展示、对白，
+ *          不是本地能证明的「惊喜回味」，所以必须有这份证据才升档。
+ *
+ * 分级只往上加信息，不改变 status：门禁仍然只要求「合格」。
+ */
+const GRADES = Object.freeze({
+  DRAFT: 'draft',
+  PASS: '合格',
+  GOOD: '良好',
+  EXCELLENT: '优秀',
+});
+
+/** 写后自审的最近一次结果：升级到「优秀」的证据。没有记录时返回 null。 */
+async function readSelfReview({ userId, workId, chapterId }) {
+  if (!userId || !workId || !chapterId) return null;
+  const row = await get(
+    `SELECT passed, rounds, unresolved, fixed FROM quality_runs
+      WHERE chapter_id = ? AND work_id = ? AND user_id = ?
+        AND rules_json NOT LIKE ?
+      ORDER BY created_at DESC, id DESC
+      LIMIT 1`,
+    [chapterId, workId, userId, `%${GATE_RULE_ID}%`]
+  ).catch(() => null);
+  if (!row) return null;
+  return {
+    passed: Boolean(row.passed),
+    rounds: Number(row.rounds) || 0,
+    unresolved: Number(row.unresolved) || 0,
+    fixed: Number(row.fixed) || 0,
+  };
+}
+
+/** 门禁结果 + 自审证据 → 质量档。 */
+function gradeOf(result, selfReview) {
+  if (!result || result.status !== 'pass') return GRADES.DRAFT;
+  const warnings = Array.isArray(result.reasons) ? result.reasons.length : 0;
+  if (warnings > 0) return GRADES.PASS;
+  if (
+    selfReview &&
+    selfReview.passed &&
+    selfReview.rounds === 0 &&
+    selfReview.unresolved === 0 &&
+    selfReview.fixed === 0
+  ) {
+    return GRADES.EXCELLENT;
+  }
+  return GRADES.GOOD;
+}
 
 function parseJson(raw, fallback) {
   if (typeof raw !== 'string' || !raw.trim()) return fallback;
@@ -45,9 +102,10 @@ async function loadOptions({ userId, workId }) {
 }
 
 /** 门禁结果 → 前端/接口用的状态对象。 */
-function toQuality(result) {
+function toQuality(result, grade) {
   return {
     status: result.status,
+    grade: grade || (result.status === 'pass' ? GRADES.PASS : GRADES.DRAFT),
     reasons: result.reasons,
     checkedAt: new Date().toISOString(),
     source: GATE_RULE_ID,
@@ -56,7 +114,7 @@ function toQuality(result) {
 }
 
 /** 门禁结果 → quality_runs.recordRun 需要的 review 结构。 */
-function toReview(result) {
+function toReview(result, grade) {
   return {
     passed: result.status === 'pass',
     rounds: 0,
@@ -66,6 +124,8 @@ function toReview(result) {
         name: GATE_RULE_NAME,
         status: result.status === 'pass' ? 'pass' : 'fail',
       },
+      // 分级跟门禁记录存在一起：不新建表，读取时按 id 取回。
+      { id: GRADE_RULE_ID, name: GRADE_RULE_NAME, status: grade },
     ],
     findings: result.reasons.map((reason, index) => ({
       key: `${GATE_RULE_ID}:${reason.checkId}:${index}`,
@@ -116,7 +176,10 @@ async function evaluateDelivery({
     rules: options.rules,
   });
 
-  const quality = toQuality(result);
+  // 自审证据只用于「良好 → 优秀」这一档；读不到就停在良好。
+  const selfReview = await readSelfReview({ userId, workId, chapterId });
+  const grade = gradeOf(result, selfReview);
+  const quality = toQuality(result, grade);
 
   if (chapterId) {
     try {
@@ -125,7 +188,7 @@ async function evaluateDelivery({
         workId,
         chapterId,
         messageId,
-        review: toReview(result),
+        review: toReview(result, grade),
       });
       if (saved) quality.runId = saved.id;
     } catch (err) {
@@ -138,7 +201,7 @@ async function evaluateDelivery({
 
 /** 章节最近一次门禁结果；没有记录时 status=unchecked。 */
 async function readDeliveryStatus({ userId, workId, chapterId }) {
-  const empty = { status: 'unchecked', reasons: [], checkedAt: '', runId: '' };
+  const empty = { status: 'unchecked', grade: '', reasons: [], checkedAt: '', runId: '' };
   if (!userId || !workId || !chapterId) return empty;
 
   const row = await get(
@@ -152,8 +215,15 @@ async function readDeliveryStatus({ userId, workId, chapterId }) {
   if (!row) return empty;
 
   const findings = parseJson(row.findings_json, []);
+  const rules = parseJson(row.rules_json, []);
+  const gradeRule = Array.isArray(rules)
+    ? rules.find((item) => item && item.id === GRADE_RULE_ID)
+    : null;
+  const grade =
+    (gradeRule && gradeRule.status) || (row.passed ? GRADES.PASS : GRADES.DRAFT);
   return {
     status: row.passed ? 'pass' : 'draft',
+    grade,
     reasons: findings.map((finding) => ({
       checkId: String(finding.ruleId || '').replace(`${GATE_RULE_ID}:`, ''),
       name: finding.ruleName || '',
@@ -169,6 +239,9 @@ async function readDeliveryStatus({ userId, workId, chapterId }) {
 module.exports = {
   GATE_RULE_ID,
   GATE_RULE_NAME,
+  GRADE_RULE_ID,
+  GRADES,
+  gradeOf,
   evaluateDelivery,
   readDeliveryStatus,
   toReview,

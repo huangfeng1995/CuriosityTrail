@@ -15,7 +15,7 @@ const { setupTempEnv, startServer } = require('./helpers');
 const env = setupTempEnv();
 
 const app = require('../app');
-const { ready, get } = require('../database');
+const { ready, get, run } = require('../database');
 const delivery = require('../services/quality/delivery');
 
 let server;
@@ -129,4 +129,95 @@ test('保存正文后接口仍返回最近一次交付状态', async () => {
   const body = await res.json();
   assert.strictEqual(body.quality.status, 'draft');
   assert.ok(body.quality.reasons.some((reason) => reason.name === '数字类事实冲突'));
+});
+
+// ---- v1.1 质量分级：draft / 合格 / 良好 / 优秀 ----
+
+/** 直接写一条写后自审记录：只用于验证「优秀」需要这份证据。 */
+async function seedSelfReview(workId, chapterId, { passed, rounds, unresolved, fixed }) {
+  const user = await get('SELECT user_id FROM works WHERE id = ?', [workId]);
+  await run(
+    `INSERT INTO quality_runs
+       (id, user_id, work_id, chapter_id, message_id, chapter_seq, chapter_title,
+        passed, rounds, total_findings, unresolved, fixed, rules_json, findings_json, created_at)
+     VALUES (?, ?, ?, ?, '', 1, '', ?, ?, 0, ?, ?, '[]', '[]', ?)`,
+    [
+      `run-self-${chapterId}-${Date.now()}`,
+      user.user_id,
+      workId,
+      chapterId,
+      passed ? 1 : 0,
+      rounds,
+      unresolved,
+      fixed,
+      new Date().toISOString(),
+    ]
+  );
+}
+
+test('质量分级：有硬伤是草稿，通过且零提示是良好', async () => {
+  const bad = await seedWork();
+  const draftQuality = await delivery.evaluateDelivery({
+    userId: bad.userId,
+    workId: bad.work.id,
+    chapterId: bad.chapter.id,
+    text: '杨平今年十八岁。他是四岁来的温县。司马防说：「这六年，你在我家吃、在我家住。」',
+    chapterWords: 924,
+  });
+  assert.strictEqual(draftQuality.grade, 'draft');
+
+  const good = await seedWork();
+  const text = require('node:fs').readFileSync(
+    require('node:path').join(__dirname, 'fixtures/baseline/sample.md'),
+    'utf8'
+  );
+  const quality = await delivery.evaluateDelivery({
+    userId: good.userId,
+    workId: good.work.id,
+    chapterId: good.chapter.id,
+    text,
+    chapterWords: 924,
+  });
+  assert.strictEqual(quality.grade, '良好');
+  const res = await server.request(`/api/chapters/${good.chapter.id}`);
+  assert.strictEqual((await res.json()).quality.grade, '良好');
+});
+
+test('质量分级：自审一次通过且零问题才升优秀，改过就停在良好', async () => {
+  const text = require('node:fs').readFileSync(
+    require('node:path').join(__dirname, 'fixtures/baseline/sample.md'),
+    'utf8'
+  );
+
+  const clean = await seedWork();
+  await seedSelfReview(clean.work.id, clean.chapter.id, {
+    passed: true,
+    rounds: 0,
+    unresolved: 0,
+    fixed: 0,
+  });
+  const excellent = await delivery.evaluateDelivery({
+    userId: clean.userId,
+    workId: clean.work.id,
+    chapterId: clean.chapter.id,
+    text,
+    chapterWords: 924,
+  });
+  assert.strictEqual(excellent.grade, '优秀');
+
+  const revised = await seedWork();
+  await seedSelfReview(revised.work.id, revised.chapter.id, {
+    passed: true,
+    rounds: 1,
+    unresolved: 0,
+    fixed: 2,
+  });
+  const good = await delivery.evaluateDelivery({
+    userId: revised.userId,
+    workId: revised.work.id,
+    chapterId: revised.chapter.id,
+    text,
+    chapterWords: 924,
+  });
+  assert.strictEqual(good.grade, '良好');
 });

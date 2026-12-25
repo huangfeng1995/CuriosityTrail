@@ -24,10 +24,21 @@ function isPlanReviewCall(body) {
   return system.includes('章节计划评审员');
 }
 
-/** 默认评审结论：五个维度全过。生产环境由模型给，测试里默认不拦写作。 */
+/** 默认评审结论：所有维度全过。生产环境由模型给，测试里默认不拦写作。 */
 const PASS_REVIEW = {
   content: JSON.stringify({
-    findings: ['conflict', 'cost', 'motivation', 'infoPacing', 'hook'].map((dimension) => ({
+    findings: [
+      'conflict',
+      'cost',
+      'motivation',
+      'infoPacing',
+      'hook',
+      'premise',
+      'lead',
+      'objective',
+      'escalation',
+      'knockout',
+    ].map((dimension) => ({
       dimension,
       verdict: 'pass',
     })),

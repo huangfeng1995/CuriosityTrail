@@ -70,6 +70,12 @@ router.get('/:id/generation', async (req, res) => {
     if (!chapter) return res.status(404).json({ error: '章节不存在' });
     const row = await generationProgress.load(chapter.id);
     if (!row) return res.status(204).end();
+    // 已写段落：中断后作者要能看见「现在写到哪一段」，而不只是字数。
+    // 分段与正文同一口径（空行分段）；超长只回流前 60 段，前端标明还有多少。
+    const paragraphs = String(row.partialText || '')
+      .split(/\n\s*\n/)
+      .map((item) => item.trim())
+      .filter(Boolean);
     res.json({
       chapterId: row.chapterId,
       status: row.status,
@@ -79,8 +85,9 @@ router.get('/:id/generation', async (req, res) => {
       groupsDone: row.groupsDone,
       groupsTotal: row.groupsTotal,
       chars: countWords(row.partialText),
-      // 只看进度不需要正文：正文可能几千字，进提示条纯属浪费带宽。
-      // 继续生成由服务端自己从库里读。
+      paragraphs: paragraphs.slice(0, 60),
+      paragraphTotal: paragraphs.length,
+      truncated: paragraphs.length > 60,
       updatedAt: row.updatedAt,
     });
   } catch (err) {

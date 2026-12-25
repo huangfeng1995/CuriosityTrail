@@ -26,7 +26,14 @@
 const { parseModelJson } = require('./parse');
 const { RULE_DEFS } = require('./qualityReview');
 
-/** 五个评审维度。rule 指向写后自审里的同源判据，提示词直接复用它的描述。 */
+/**
+ * 评审维度。
+ *
+ * 前五项沿用原来的冲突/代价/动机/信息节奏/钩子；
+ * 后四项是 v1.1 加的结构硬检查（主旨 / Lead / Objective / Conflict 升级），
+ * Knockout 只作提醒，不参与能否开写的判定。
+ * rule 指向写后自审里的同源判据，提示词直接复用它的描述。
+ */
 const DIMENSIONS = [
   {
     id: 'conflict',
@@ -58,7 +65,46 @@ const DIMENSIONS = [
     rule: 'chapterHook',
     ask: '最后一拍结束时是否留下一个具体、未解决的问题或未完成的动作，读者能说出「接下来要看什么」。',
   },
+  {
+    id: 'premise',
+    name: '主旨能否一句话说清且有张力',
+    rule: 'singleEvent',
+    ask: '能否用一句话说出这一章的主旨（谁想要什么、被什么挡住、结果如何），并且这句话本身有张力；只能说出「发生了很多事」或主旨平淡无对抗的判 fail。',
+  },
+  {
+    id: 'lead',
+    name: 'Lead 是否有缺失',
+    rule: 'motivation',
+    ask: '主角是否明确（是谁、处在什么处境），主角的意图是否具体到能写成动作；缺主角或缺意图的判 fail。',
+  },
+  {
+    id: 'objective',
+    name: 'Objective 是否明确',
+    rule: 'beatDelta',
+    ask: '这一章的目标是否明确、可判定成败（拿到什么、阻止什么、救下谁）；目标含糊到无法判断这一章有没有完成的判 fail。',
+  },
+  {
+    id: 'escalation',
+    name: 'Conflict 是否至少三层升级',
+    rule: 'infoEscalation',
+    ask: '阻碍是否逐层升级（至少三层，后一层比前一层更难、更近或代价更大）；只有一层阻碍反复出现，或升级顺序倒挂的判 fail。',
+  },
+  {
+    id: 'knockout',
+    name: 'Knockout 是否有分量（只提醒）',
+    rule: '',
+    ask: '章末的结局或最坏结果是否有分量（失去什么、留下什么）；这一项只作提醒，不参与能否开写的判定。',
+  },
 ];
+
+/**
+ * 维度级严重度上限。
+ *
+ * Knockout 按产品约定只提醒：它影响回味，不影响这一章能不能写。
+ */
+const DIMENSION_SEVERITY_CAP = Object.freeze({
+  knockout: 'warn',
+});
 
 /** 空钩子话术：出现即判计划不合格（与 beatPlan 同一份黑名单口径）。 */
 const EMPTY_HOOKS = ['且听下回分解', '欲知后事', '下回分解'];
@@ -263,6 +309,34 @@ function evaluateDeterministic({ plan, brief } = {}) {
     return findings;
   }
 
+  // ---- 结构硬检查：Lead / Objective ----
+  // 主角意图与章目标都是计划里的显式字段；缺了就是计划本身没有主心骨，
+  // 不是「模型判不准」的语义问题，规则层直接拦。
+  if (!meaningful(plan && plan.protagonistIntent)) {
+    push({
+      id: 'lead.missing',
+      dimension: 'lead',
+      severity: 'block',
+      beatId: '',
+      detail: '计划没有写主角的意图（Lead）：这一章是谁、他此刻要做什么，读者无从跟起。',
+      evidence: '',
+      suggestion: '补一句「谁、在什么处境下、要做什么」，让每一拍都能挂在这个意图上。',
+      source: SOURCE_RULE,
+    });
+  }
+  if (!meaningful(plan && plan.chapterGoal)) {
+    push({
+      id: 'objective.missing',
+      dimension: 'objective',
+      severity: 'block',
+      beatId: '',
+      detail: '计划没有写本章目标（Objective）：这一章要拿到什么、阻止什么，无法判断写完没有。',
+      evidence: '',
+      suggestion: '把本章目标写成一件可判定成败的事（拿到某物、救下某人、挡住某一步）。',
+      source: SOURCE_RULE,
+    });
+  }
+
   // ---- 冲突：全章一拍阻碍都没有 ----
   const withObstacle = beats.filter((beat) => meaningful(beat && beat.obstacle));
   if (!withObstacle.length) {
@@ -285,6 +359,25 @@ function evaluateDeterministic({ plan, brief } = {}) {
       detail: '有阻碍，但没有一拍是冲突/转折/决定：这一章更像交代而不是事件。',
       evidence: beats.map((beat) => text(beat && beat.type)).filter(Boolean).join('、'),
       suggestion: '把最关键的对抗写成「转折」或「决定」拍，让处境真的变一次。',
+      source: SOURCE_RULE,
+    });
+  }
+
+  // ---- 冲突升级：至少三层不同的阻碍 ----
+  // 同一句阻碍反复出现说明这一章的对抗是平的；但「是不是升级」终究要读语义，
+  // 本地只给提醒，真正的硬判定交给模型（escalation 维度判 fail 才阻断）。
+  const obstacles = [
+    ...new Set(withObstacle.map((beat) => meaningful(beat && beat.obstacle)).filter(Boolean)),
+  ];
+  if (obstacles.length && obstacles.length < 3) {
+    push({
+      id: 'escalation.layers',
+      dimension: 'escalation',
+      severity: 'warn',
+      beatId: '',
+      detail: `全章只有 ${obstacles.length} 层不同的阻碍，冲突可能没有逐层升级。`,
+      evidence: obstacles.join('；'),
+      suggestion: '把阻碍写成至少三层：第一层挡住、第二层逼近、第三层逼出代价更大的选择。',
       source: SOURCE_RULE,
     });
   }
@@ -416,7 +509,7 @@ const PLAN_REVIEW_PROMPT = `你是长篇小说「动笔前」的章节计划评�
 
 只做一件事：判断这份计划能不能支撑一章好小说。不要写正文，不要改写计划，不要评价文笔。
 
-五个维度（前四项决定能不能开写，第五项同样必须过）：
+九个维度（前八项决定能不能开写，第九项只提醒）：
 1. conflict「这一章有没有真正的冲突」：每一拍是否都有具体的阻碍（谁/什么在拦）；
    只有环境描写、心情描写、议论而没有对抗的，判 fail。
 2. cost「选择有没有代价」：人物每做一次选择，尤其是「决定」拍，是否付出可指认的代价
@@ -427,20 +520,32 @@ const PLAN_REVIEW_PROMPT = `你是长篇小说「动笔前」的章节计划评�
    底牌全挤在前两拍，或计划里就写明要提前解释悬念的，判 fail。
 5. hook「章末钩子是否具体」：最后一拍结束时是否留下具体、未解决的问题或未完成的动作；
    只有感慨、总结、空泛悬念的，判 fail。
+6. premise「主旨能否一句话说清且有张力」：能否用一句话说出这一章的主旨（谁想要什么、
+   被什么挡住、结果如何），并且这句话本身有张力；只能说出「发生了很多事」、
+   或主旨平淡没有对抗的，判 fail。
+7. lead「Lead 是否有缺失」：主角是否明确（是谁、什么处境），主角的意图是否具体到能写成动作；
+   缺主角或缺意图的判 fail。
+8. objective「Objective 是否明确」：这一章的目标是否明确、可判定成败
+   （拿到什么、阻止什么、救下谁）；目标含糊到无法判断写完没有的判 fail。
+9. escalation「Conflict 是否至少三层升级」：阻碍是否逐层升级（至少三层，后一层比前一层
+   更难、更近或代价更大）；只有一层阻碍反复出现，或升级顺序倒挂的判 fail。
+10. knockout「Knockout 是否有分量」：章末的结局或最坏结果是否有分量（失去什么、留下什么）。
+    这一项只作提醒，即使判 fail 也不会拦住写作。
 
 输入包括：作品与本章上下文（作品信息、本章大纲、人物卡、设定卡、前几章摘要、上一章结尾）、
 分场清单（必须发生/必须隐瞒/必须交代）、节拍表。只根据这些输入判断，不要补充记忆里的史实。
 
 判定要求：
-- 五个维度都要给一条 verdict，取值只能是 pass、fail、uncertain。
+- 每个维度都要给一条 verdict，取值只能是 pass、fail、uncertain。
 - 只有 fail 必须给 beatId 与 evidence；beatId 是要改的那一拍（如 B3），
   evidence 必须是计划里一字不差的连续片段（摘「目标/阻碍/代价/信息增量/钩子」里的原话）。
 - 找不到能支撑 fail 的计划原文时填 uncertain，不要编造证据。
+- premise / lead / objective 是整章层面的判断，beatId 可以留空，但 evidence 仍要给计划原文。
 - detail 用一句话说清问题，suggestion 用一句话说清怎么改。
 - 只输出一个 JSON 对象，不要 markdown 代码块，不要任何解释。
 
 输出格式：
-{"findings":[{"dimension":"conflict|cost|motivation|infoPacing|hook","verdict":"pass|fail|uncertain","beatId":"B3","evidence":"计划里的逐字片段","detail":"问题是什么","suggestion":"怎么改"}]}`;
+{"findings":[{"dimension":"conflict|cost|motivation|infoPacing|hook|premise|lead|objective|escalation|knockout","verdict":"pass|fail|uncertain","beatId":"B3","evidence":"计划里的逐字片段","detail":"问题是什么","suggestion":"怎么改"}]}`;
 
 function buildReviewPrompt({ plan, brief, context } = {}) {
   return [
@@ -517,7 +622,10 @@ function normalizeModelReview(raw, { plan } = {}) {
     findings.push({
       id: `${dimension.id}.model`,
       dimension: dimension.id,
-      severity: verdict === 'fail' ? 'block' : 'warn',
+      severity:
+        verdict === 'fail'
+          ? DIMENSION_SEVERITY_CAP[dimension.id] || 'block'
+          : 'warn',
       beatId,
       detail: text(item.detail) || (verdict === 'fail' ? '模型判定这一项不成立。' : '模型无法确定这一项。'),
       evidence: verdict === 'fail' ? evidence : '',

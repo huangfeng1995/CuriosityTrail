@@ -20,8 +20,8 @@ const {
 } = require('../services/agent/qualityReview');
 const { splitParagraphs } = require('../services/agent/segmentWriter');
 
-test('规则元数据：十二条、顺序固定、mode 只取 model/hybrid', () => {
-  assert.equal(RULE_DEFS.length, 12);
+test('规则元数据：十九条、顺序固定、mode 只取 model/hybrid', () => {
+  assert.equal(RULE_DEFS.length, 19);
   assert.deepEqual(
     RULE_DEFS.map((rule) => rule.id),
     [
@@ -37,6 +37,13 @@ test('规则元数据：十二条、顺序固定、mode 只取 model/hybrid', ()
       'factContinuity',
       'quantityDate',
       'factAnchor',
+      'mainline',
+      'ooc',
+      'timeline',
+      'deletable',
+      'readability',
+      'showNotTell',
+      'dialogueSubtext',
     ]
   );
   for (const rule of RULE_DEFS) {
@@ -46,14 +53,15 @@ test('规则元数据：十二条、顺序固定、mode 只取 model/hybrid', ()
   }
 });
 
-test('直白情绪词：叙述段报 block，对白段不报', () => {
+test('直白情绪词：叙述段报建议，对白段不报', () => {
   const text = '杨平悲痛欲绝，扶着门框站了很久。\n\n“我悲痛欲绝。”';
   const { findings } = evaluateDeterministic({ text });
   const emotion = findings.filter((finding) => finding.ruleId === 'emotionAction');
 
   assert.equal(emotion.length, 1);
   assert.equal(emotion[0].paragraphIndex, 0);
-  assert.equal(emotion[0].severity, 'block');
+  // v1.1 分层：展示变讲述进建议，不再算硬伤。
+  assert.equal(emotion[0].severity, 'warn');
   assert.ok(emotion[0].evidence.includes('悲痛欲绝'));
 });
 
@@ -128,7 +136,8 @@ test('段落下标按 evidence 重新解析，不信任模型给的下标', () =
 
   assert.equal(findings.length, 1);
   assert.equal(findings[0].paragraphIndex, 1);
-  assert.equal(findings[0].severity, 'block');
+  // 展示变讲述属建议级：定位逻辑照旧，严重度不再升格成硬伤。
+  assert.equal(findings[0].severity, 'warn');
 });
 
 test('applyRevisions：拒绝越界下标与超长改写，段数不变', () => {
@@ -386,6 +395,31 @@ test('数量/日期矛盾：证据再长也只提示，不直接改写正文', (
   assert.equal(findings.length, 2);
   assert.equal(findings.find((item) => item.ruleId === 'quantityDate').severity, 'warn');
   assert.equal(findings.find((item) => item.ruleId === 'factContinuity').severity, 'block');
+});
+
+test('v1.1 分层：硬伤只留设定冲突/OOC/时间线/主线偏离，其余进建议', () => {
+  const text = '他推门进去，屋里没有人。\n\n他站在原地，等了一会儿。';
+  const raw = {
+    findings: [
+      { ruleId: 'mainline', verdict: 'fail', evidence: '他推门进去', suggestion: '回到主线' },
+      { ruleId: 'ooc', verdict: 'fail', evidence: '他站在原地', suggestion: '按人物卡改' },
+      { ruleId: 'timeline', verdict: 'fail', evidence: '他推门进去', suggestion: '统一时间' },
+      { ruleId: 'deletable', verdict: 'fail', evidence: '他站在原地', suggestion: '删掉' },
+      { ruleId: 'readability', verdict: 'fail', evidence: '他推门进去', suggestion: '拆句' },
+      { ruleId: 'showNotTell', verdict: 'fail', evidence: '他站在原地', suggestion: '用动作' },
+      { ruleId: 'dialogueSubtext', verdict: 'fail', evidence: '他推门进去', suggestion: '改对白' },
+    ],
+  };
+  const rules = ['mainline', 'ooc', 'timeline', 'deletable', 'readability', 'showNotTell', 'dialogueSubtext'];
+  const { findings } = normalizeModelFindings(raw, { text, rules });
+  const severityOf = (ruleId) => findings.find((item) => item.ruleId === ruleId).severity;
+
+  assert.equal(severityOf('mainline'), 'block');
+  assert.equal(severityOf('ooc'), 'block');
+  assert.equal(severityOf('timeline'), 'block');
+  for (const advice of ['deletable', 'readability', 'showNotTell', 'dialogueSubtext']) {
+    assert.equal(severityOf(advice), 'warn', `${advice} 应该是建议`);
+  }
 });
 
 test('判定提示词：带上已确认的史实设定，并要求拿不准就填 uncertain', () => {

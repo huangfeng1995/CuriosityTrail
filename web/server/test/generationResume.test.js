@@ -237,6 +237,11 @@ test('中途断开：已完成的一组落库，状态是 interrupted', async ()
   assert.deepStrictEqual(progress.completedBeats, ['B1', 'B2'], '只记已完成的第一组');
   assert.ok(progress.chars > 0, '半截正文要一起留下来');
   assert.ok(progress.groupsDone >= 1);
+  // 中断后作者要能看见「现在写到哪一段」：接口回流已写段落，而不只是字数。
+  assert.ok(Array.isArray(progress.paragraphs) && progress.paragraphs.length > 0);
+  assert.ok(progress.paragraphs[0].includes('第一组-1'));
+  assert.strictEqual(progress.paragraphTotal, progress.paragraphs.length);
+  assert.strictEqual(progress.truncated, false);
 
   // 库里真的有正文，不只是计数
   const row = await db.get(

@@ -787,6 +787,8 @@ router.post('/chat', async (req, res) => {
     chapterTask = null,
     // 中断续跑：作者在写作台点「继续生成」时为 true。
     resumeGeneration = false,
+    // 第二次整章生成：作者选「覆盖」或「续写」。空串表示第一次写这一章。
+    chapterMode = '',
   } = req.body || {};
   let retrieval = Array.isArray(req.body?.retrieval) ? req.body.retrieval : [];
 
@@ -798,7 +800,17 @@ router.post('/chat', async (req, res) => {
   // 归一化后拼成一段提示词，brief、规划器与写手共用；目标字数只影响这一轮，
   // 不改作品配置。空任务书完全不改变原有链路。
   const task = chapterTaskService.normalizeTask(chapterTask);
-  const taskBlock = chapterTaskService.formatTaskBlock(task);
+  // 第二次整章生成：作者在写作台选过「覆盖」或「续写」。
+  // 只影响这一轮的写作口径，不新增协议字段，也不改 action 语义。
+  const modeBlock =
+    chapterMode === 'overwrite'
+      ? '## 本次生成方式\n作者选择覆盖：请从头重写整章，现有正文只作参考，不要沿用旧句。'
+      : chapterMode === 'continue'
+        ? '## 本次生成方式\n作者选择续写：请接着现有正文往下写，不要重复已经写过的内容，也不要从开头重来。'
+        : '';
+  const taskBlock = [chapterTaskService.formatTaskBlock(task), modeBlock]
+    .filter(Boolean)
+    .join('\n\n');
 
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -2047,7 +2059,10 @@ router.post('/chat', async (req, res) => {
                   },
                 });
 
-              send({ type: 'agent_thinking', label: '正在评审本章计划（冲突/代价/动机/节奏/钩子）' });
+              send({
+                type: 'agent_thinking',
+                label: '正在评审本章计划（主旨/主角/目标/冲突升级/代价/动机/节奏/钩子）',
+              });
               planReviewResult = await runReview(beatPlan).catch((err) => {
                 console.error('[ai] 计划评审失败（按规则层结论继续）:', err.message);
                 return null;

@@ -1931,4 +1931,45 @@ test('全章重演：重写后仍在就不交付、不落库，并给出可见�
   assert.ok(fakeModel.calls.length - before >= 6, '尝试过一次重写后才阻断；字数不足会再追加扩写');
 });
 
+// ---- v1.1：第二次整章生成先问覆盖/续写 ----
+
+test('第二次整章生成：续写口径随本轮请求提交给写手', async () => {
+  const { workId, chapterId } = await seedChapter({
+    body: '旧的正文。',
+    outline: '他回到那座院子。',
+  });
+  fakeModel.setQueue([{ content: '接着写下去。', finishReason: 'stop' }]);
+  fakeModel.setDefault({ content: '', finishReason: 'stop' });
+
+  await chat('写这一章', {
+    workId,
+    chapterId,
+    chapterMode: 'continue',
+    chapterTask: { what: '他回到那座院子，发现门没有锁' },
+  });
+
+  // 这一轮可能先经过史实查证/连续性核对，第一通调用不一定是写手；
+  // 在所有上游调用里找这句口径即可。
+  const joined = JSON.stringify(fakeModel.calls.map((call) => call.messages));
+  assert.match(joined, /作者选择续写/);
+  assert.match(joined, /不要从开头重来/);
+});
+
+test('第二次整章生成：覆盖口径让写手从头重写整章', async () => {
+  const { workId, chapterId } = await seedChapter({ body: '旧的正文。' });
+  fakeModel.setQueue([{ content: '重写后的正文。', finishReason: 'stop' }]);
+  fakeModel.setDefault({ content: '', finishReason: 'stop' });
+
+  await chat('写这一章', {
+    workId,
+    chapterId,
+    chapterMode: 'overwrite',
+    chapterTask: { what: '重写这一章' },
+  });
+
+  const joined = JSON.stringify(fakeModel.calls.map((call) => call.messages));
+  assert.match(joined, /作者选择覆盖/);
+  assert.match(joined, /不要沿用旧句/);
+});
+
 

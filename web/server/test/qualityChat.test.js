@@ -68,6 +68,29 @@ function judgePass() {
   return { content: JSON.stringify({ findings: [] }), finishReason: 'stop' };
 }
 
+/**
+ * 判定层报一条 OOC 硬伤。
+ *
+ * v1.1 起「展示变讲述」只算建议，不再自动改写；这里改用硬伤级的 OOC，
+ * 继续覆盖「判定不合格 → 定点改写 → 复查」这条链路。
+ */
+function judgeOocFail() {
+  return {
+    content: JSON.stringify({
+      findings: [
+        {
+          ruleId: 'ooc',
+          verdict: 'fail',
+          paragraphIndex: 3,
+          evidence: '悲痛欲绝地看着院里那盏还亮着的灯',
+          suggestion: '按人物卡改掉这句反应',
+        },
+      ],
+    }),
+    finishReason: 'stop',
+  };
+}
+
 function revisionFor(text) {
   return {
     content: JSON.stringify({
@@ -320,7 +343,7 @@ test('改写一次后合格：正文被替换，rounds=1，有修复项', async 
   const before = fakeModel.calls.length;
   fakeModel.setQueue([
     writerResponse(failingText()),
-    judgePass(),
+    judgeOocFail(),
     revisionFor(fixedParagraph),
     judgePass(),
   ]);
@@ -330,7 +353,7 @@ test('改写一次后合格：正文被替换，rounds=1，有修复项', async 
   const action = events.find((event) => event.type === 'action');
 
   assert.ok(action, '正文应当照常下发');
-  assert.ok(!action.content.includes('悲痛欲绝'), '直写情绪应被改写掉');
+  assert.ok(!action.content.includes('悲痛欲绝'), '被判 OOC 的句子应被改写掉');
   assert.ok(action.content.includes('手指在袖口里收紧了半分'), '应使用改写后的段落');
   assert.ok(action.qualityReview, 'action 事件应带质量自审结果');
   assert.strictEqual(action.qualityReview.passed, true);
@@ -340,7 +363,8 @@ test('改写一次后合格：正文被替换，rounds=1，有修复项', async 
 
   // P0：改写完成后给一句话说明，不再让作者从结构化字段里自己猜。
   assert.ok(action.qualityReview.decision, '应带 agent 决策说明');
-  assert.match(action.qualityReview.decision.line, /第 1 轮改了 1 处，复查通过/);
+  // 同一段上既有硬伤（OOC）又有建议（直写情绪），改写会把两处一起处理。
+  assert.match(action.qualityReview.decision.line, /第 1 轮改了 2 处，复查通过/);
 
   const savedDecision = await get(
     'SELECT * FROM work_decisions WHERE work_id = ? AND stage = ? ORDER BY created_at DESC LIMIT 1',
@@ -369,9 +393,9 @@ test('第一轮没改完：说明这轮判断需要再改一次，第二轮通�
   const before = fakeModel.calls.length;
   fakeModel.setQueue([
     writerResponse(failingText()),
-    judgePass(),
+    judgeOocFail(),
     revisionFor(stillFailing),
-    judgePass(),
+    judgeOocFail(),
     revisionFor(fixed),
     judgePass(),
   ]);
@@ -509,9 +533,9 @@ test('始终不合格且允许交付：passed=false，findings 带证据与建�
   const workId = await seedWork({ enabled: true, maxRounds: 1, deliverOnFail: true });
   fakeModel.setQueue([
     writerResponse(failingText()),
-    judgePass(),
+    judgeOocFail(),
     revisionFor('他站在门槛外，仍然悲痛欲绝地看着院里那盏还亮着的灯。'),
-    judgePass(),
+    judgeOocFail(),
   ]);
   fakeModel.setDefault({ content: '', finishReason: 'stop' });
 
@@ -528,8 +552,8 @@ test('始终不合格且允许交付：passed=false，findings 带证据与建�
     /改满 2 轮仍有 1 处未解决；已照常交付/
   );
 
-  const finding = action.qualityReview.findings.find((item) => item.ruleId === 'emotionAction');
-  assert.ok(finding, '应报出 emotionAction');
+  const finding = action.qualityReview.findings.find((item) => item.ruleId === 'ooc');
+  assert.ok(finding, '应报出 ooc');
   assert.strictEqual(typeof finding.ruleName, 'string');
   assert.strictEqual(finding.paragraphIndex, 3);
   assert.ok(finding.evidence && finding.evidence.includes('悲痛欲绝'), '证据应是原文片段');
@@ -545,9 +569,9 @@ test('始终不合格且不允许交付：收到 error 事件，没有 action �
   const workId = await seedWork({ enabled: true, maxRounds: 1, deliverOnFail: false });
   fakeModel.setQueue([
     writerResponse(failingText()),
-    judgePass(),
+    judgeOocFail(),
     revisionFor('他站在门槛外，仍然悲痛欲绝地看着院里那盏还亮着的灯。'),
-    judgePass(),
+    judgeOocFail(),
   ]);
   fakeModel.setDefault({ content: '', finishReason: 'stop' });
 

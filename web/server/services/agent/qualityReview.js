@@ -98,17 +98,67 @@ const RULE_DEFS = [
     description:
       '正文与下面列出的「不可改的史实与设定」直接冲突的判 fail；无法判断是否冲突时填 uncertain，不得凭记忆补充史实。',
   },
+  {
+    id: 'mainline',
+    name: '没有偏离主线',
+    mode: 'model',
+    description:
+      '本章是否仍在推进全书主线（主角的核心目标与核心阻碍）；整章跑题到支线、或主线在本章没有任何推进的判 fail。',
+  },
+  {
+    id: 'ooc',
+    name: '人物没有 OOC',
+    mode: 'model',
+    description:
+      '人物的选择、说话方式与反应是否符合人物卡里的身份、性格、目标与当前处境；为了剧情需要而做出与人物卡相反的行为判 fail。',
+  },
+  {
+    id: 'timeline',
+    name: '时间线没有冲突',
+    mode: 'model',
+    description:
+      '本章内部与前后章的时间顺序是否自洽（先后、间隔、白天黑夜、季节）；出现同一段时间被两次占用、或与前章落点倒挂的判 fail。',
+  },
+  {
+    id: 'deletable',
+    name: '没有可整段删掉的段落',
+    mode: 'model',
+    description:
+      '是否存在删掉后不影响情节、人物或信息的整段；只起凑字数、重复已知信息或空转氛围的段落判 fail。',
+  },
+  {
+    id: 'readability',
+    name: '读起来不卡',
+    mode: 'model',
+    description:
+      '句子是否顺、指代是否清楚、段与段之间的承接是否自然；需要回头重读才能明白谁在说话、发生了什么的地方判 fail。',
+  },
+  {
+    id: 'showNotTell',
+    name: '没有把展示写成讲述',
+    mode: 'model',
+    description:
+      '情绪、关系与判断是否由动作、对白、物件承载；整段由叙述者直接下结论（他很痛苦、两人关系紧张）的判 fail。',
+  },
+  {
+    id: 'dialogueSubtext',
+    name: '对白有潜台词',
+    mode: 'model',
+    description:
+      '对白是否表面说一件事、底下说另一件事；人物只是把心里话说出口、或对白只用来交代信息的判 fail。',
+  },
 ];
 
 /**
  * 规则级严重度上限。
  *
- * 数量与日期类只提示、不改写正文：本地与模型都判不出「这两个数字说的是不是同一件事」，
- * 误报会直接把作者的数字改掉。有出处的史实冲突与状态矛盾照常必须改。
+ * 产品约定（v1.1）：硬伤只留设定冲突、OOC、时间线与主线偏离；
+ * 其余规则一律进建议，不拦交付。
  */
-const RULE_SEVERITY_CAP = Object.freeze({
-  quantityDate: 'warn',
-});
+const HARD_RULES = new Set(['factContinuity', 'factAnchor', 'ooc', 'timeline', 'mainline']);
+const RULE_SEVERITY_CAP = Object.freeze(
+  Object.fromEntries(RULE_DEFS.map((rule) => [rule.id, HARD_RULES.has(rule.id) ? 'block' : 'warn']))
+);
 
 /** 叙述句里直写情绪的常见词。命中的句子要求改成动作、神态或物件。 */
 const EMOTION_WORDS = [
@@ -289,7 +339,8 @@ function evaluateDeterministic({ text = '', context = {} } = {}) {
         evidence: sentenceEvidence(sentence.text, hit.word),
         detail: `叙述句直写情绪「${hit.word}」，没有让动作、神态或物件承担。`,
         suggestion: `把「${hit.word}」换成角色此刻可观察的动作、神态或身边的物件。`,
-        severity: 'block',
+        // v1.1 分层：展示变讲述属建议，不再算硬伤。
+        severity: 'warn',
       });
       break; // 一段只报一处，避免同一段重复刷屏
     }
