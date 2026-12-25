@@ -86,6 +86,7 @@ const WORK_CHILD_TABLES = [
   'style_cards',
   'materials',
   'memory_chunks',
+  'memories',
   'consistency_findings',
   // chapters 由 route 最后单独删：上面这些表还引用它
 ];

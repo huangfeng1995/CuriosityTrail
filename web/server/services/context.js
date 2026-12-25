@@ -28,6 +28,7 @@ const bookProgress = require('./bookProgress');
 const chapterSummary = require('./summaries/chapterSummary');
 const { isPipelineEnabled } = require('./pipeline/gate');
 const { knowledgeAt } = require('./pipeline/knowledge');
+const memoryNotes = require('./memory/notes');
 
 /** 大纲最多注入的字符数 */
 const OUTLINE_LIMIT = 4000;
@@ -696,6 +697,8 @@ async function assembleContext(params = {}) {
     emptyChapter: false,
     previousChapter: '',
     pipeline: false,
+    // 本轮注入的长期记忆台账条数（通用偏好 + 来源记忆）。
+    memoryNotes: 0,
     // 本轮实际注入的锚点条数。关闭模板、库为空、或一条都没放进来时都是 0。
     // 「开了模板但注入 0 条」必须是一个能被看见的事实，而不是沉默。
     anchorCount: 0,
@@ -878,6 +881,8 @@ async function assembleContext(params = {}) {
   }
 
   // ---- 4. 人物层 ----
+  // 提到外层：记忆台账要按「本章出场的人物」决定注入哪些人物记忆。
+  let selectedCharacters = [];
   if (workId) {
     const characters = await all(
       'SELECT * FROM characters WHERE work_id = ? ORDER BY name',
@@ -890,6 +895,7 @@ async function assembleContext(params = {}) {
       includeAll,
       chapter ? chapter.id : ''
     );
+    selectedCharacters = selected;
     meta.characters = selected.map((c) => c.name);
 
     if (selected.length) {
@@ -1161,6 +1167,31 @@ async function assembleContext(params = {}) {
       addPart(`## 上一场景结尾（用于衔接）\n${continuity}`, PRIORITY.CONTENT, false, {
         label: '上一场景结尾',
       });
+    }
+  }
+
+  // ---- 7.4 长期记忆台账（通用偏好 + 来源记忆） ----
+  // 与下面的「自动召回」分工不同：
+  //   台账是作者存下的长期偏好与来源记忆，按作用域确定性注入；
+  //   召回是从作品历史里语义检索出来的片段。
+  // 读台账失败不阻塞生成：记忆是加分项，不是必需品。
+  if (userId) {
+    try {
+      const notes = await memoryNotes.loadForContext({
+        userId,
+        workId: workId || '',
+        chapterId: chapter ? chapter.id : '',
+        characterIds: selectedCharacters.map((character) => character.id),
+      });
+      if (notes.length) {
+        addPart(memoryNotes.formatForContext(notes), PRIORITY.MEMORY, false, {
+          label: '长期记忆（偏好/来源）',
+          count: notes.length,
+        });
+        meta.memoryNotes = notes.length;
+      }
+    } catch (err) {
+      console.error('[context] 读取长期记忆台账失败（已跳过）:', err.message);
     }
   }
 

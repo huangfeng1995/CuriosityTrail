@@ -87,6 +87,10 @@ let db = new sqlite3.Database(config.dbPath);
  * 版本 26 内增量（不提高 user_version）：人物卡三组变量（生理/社会/心理），
  *              共 10 列，只加空列。老卡保持 NULL，上下文与 OOC 判定在没有填写时
  *              行为不变；旧代码不读这些列，与四列（正史/立场/底线/弱点）同一先例。
+ * 版本 26 内增量（不提高 user_version）：长期记忆台账（memories /
+ *              memory_tombstones）与情节卡待同步标记（plot_cards.stale）。
+ *              新表只增不改，老库启动建空表；stale 只加空列（默认 0），
+ *              老卡行为不变。旧代码不读这些表/列。
  */
 const SCHEMA_VERSION = 26;
 
@@ -242,6 +246,9 @@ CREATE TABLE IF NOT EXISTS plot_cards (
   seq          INTEGER DEFAULT 0,
   status       TEXT DEFAULT 'todo',
   source_block_id TEXT,
+  -- 正文被删/清空后，由这段正文派生出来的卡标成「待同步」，默认不再注入。
+  -- 作者可以手动重新同步（把 stale 清回 0）。
+  stale        INTEGER NOT NULL DEFAULT 0,
   created_at   TEXT NOT NULL,
   modified_at  TEXT NOT NULL
 );
@@ -732,6 +739,47 @@ CREATE INDEX IF NOT EXISTS idx_memory_status
 CREATE TABLE IF NOT EXISTS memory_index_meta (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
+);
+
+-- 长期记忆台账（作者可见、可清理）。
+--
+-- 与 memory_chunks（向量召回台账）分工不同：
+--   - 通用型（scope='general'）：跨作品长期偏好（冷峻白描、不要现代词、每章 5000 字），
+--     work_id 为空，每次生成常驻注入；
+--   - 专用型（scope=work/chapter/character/plot）：必须记录来源，
+--     只在来源相关时注入；来源删除后标成 invalid，检索与注入都不再使用。
+--
+-- 通用记忆的 source_type/source_id 都是空串；专用记忆不允许空来源（由写入层校验）。
+CREATE TABLE IF NOT EXISTS memories (
+  id             TEXT PRIMARY KEY,
+  user_id        TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  work_id        TEXT REFERENCES works(id) ON DELETE CASCADE,
+  scope          TEXT NOT NULL CHECK (scope IN ('general','work','chapter','character','plot')),
+  source_type    TEXT NOT NULL DEFAULT '' CHECK (source_type IN ('','work','chapter','character','plot')),
+  source_id      TEXT NOT NULL DEFAULT '',
+  text           TEXT NOT NULL,
+  content_hash   TEXT NOT NULL,
+  status         TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','invalid')),
+  invalid_reason TEXT NOT NULL DEFAULT '',
+  origin         TEXT NOT NULL DEFAULT 'manual',
+  created_at     TEXT NOT NULL,
+  updated_at     TEXT NOT NULL
+);
+
+-- 同一条内容在同一来源下只留一行；通用记忆按 (用户, scope, 内容) 去重。
+CREATE UNIQUE INDEX IF NOT EXISTS idx_memories_dedupe
+  ON memories (user_id, IFNULL(work_id, ''), scope, source_type, source_id, content_hash);
+CREATE INDEX IF NOT EXISTS idx_memories_work
+  ON memories (user_id, work_id, status, scope);
+CREATE INDEX IF NOT EXISTS idx_memories_source
+  ON memories (source_type, source_id);
+
+-- 删除墓碑：作者删掉的记忆不能被下一次抽取原样写回来。
+CREATE TABLE IF NOT EXISTS memory_tombstones (
+  user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  content_hash TEXT NOT NULL,
+  created_at   TEXT NOT NULL,
+  PRIMARY KEY (user_id, content_hash)
 );
 
 -- 文风规则卡。
@@ -1348,6 +1396,8 @@ async function migrate(fromVersion) {
     await ensureColumn('characters', 'psych_want', 'TEXT');
     await ensureColumn('characters', 'psych_fear', 'TEXT');
     await ensureColumn('characters', 'psych_belief', 'TEXT');
+    // 26 内增量：情节卡待同步标记。只加空列，老卡默认 0（正常）。
+    await ensureColumn('plot_cards', 'stale', 'INTEGER NOT NULL DEFAULT 0');
 
     // prompt_overrides 需要复合主键，老库要重建一次（数据整体保留）
     await ensurePromptOverridesPk();

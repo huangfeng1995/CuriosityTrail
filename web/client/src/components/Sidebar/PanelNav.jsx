@@ -4,6 +4,7 @@ import {
   BookOutlined,
   PartitionOutlined,
   BulbOutlined,
+  DatabaseOutlined,
 } from '@ant-design/icons';
 
 /**
@@ -27,6 +28,7 @@ const PANELS = [
   { key: 'settings', label: '设定', icon: <BookOutlined /> },
   { key: 'plot', label: '情节', icon: <PartitionOutlined /> },
   { key: 'inspirations', label: '灵感', icon: <BulbOutlined /> },
+  { key: 'memories', label: '记忆', icon: <DatabaseOutlined /> },
 ];
 
 export default function PanelNav({ activeKey, onChange, badges = {} }) {

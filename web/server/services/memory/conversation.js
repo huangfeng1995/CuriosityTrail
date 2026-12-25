@@ -21,6 +21,7 @@ const config = require('../../config');
 const { get } = require('../../database');
 const indexer = require('./indexer');
 const extractor = require('./extractor');
+const notes = require('./notes');
 
 /** 原始层正文的前缀标记。让抽取与召回都能认出这是对话原文。 */
 const RAW_USER_PREFIX = '作者：';
@@ -138,7 +139,7 @@ function rememberFacts({ userId, workId, conversationId, messageId, facts }) {
  * @param {string} params.content 消息正文
  * @returns {Promise<{ok: boolean, error?: string}>}
  */
-async function rememberManual({ userId, workId, conversationId, messageId, content }) {
+async function rememberManual({ userId, workId, conversationId, messageId, content, chapterId = '' }) {
   if (!userId || !workId || !conversationId || !messageId) {
     return { ok: false, error: '参数不完整' };
   }
@@ -165,7 +166,16 @@ async function rememberManual({ userId, workId, conversationId, messageId, conte
      ORDER BY chunk_no LIMIT 1`,
     [userId, messageId]
   );
-  if (row && row.status === 'indexed') return { ok: true };
+  if (row && row.status === 'indexed') {
+    // 明确的长期偏好额外进记忆台账（跨作品常驻注入）。
+    // 其余内容留在向量层就够，台账不再重复列一遍。
+    try {
+      await notes.recordManualMessage({ userId, workId, chapterId, text });
+    } catch (e) {
+      console.error('手动记忆写入台账失败（不影响向量层）：', e.message);
+    }
+    return { ok: true };
+  }
   return { ok: false, error: (row && row.last_error) || '记忆服务未运行' };
 }
 
@@ -198,7 +208,15 @@ function forgetMessage({ userId, messageId }) {
  * @param {string} params.userText
  * @param {string} params.assistantText
  */
-function rememberTurn({ userId, workId, conversationId, messageId, userText, assistantText }) {
+function rememberTurn({
+  userId,
+  workId,
+  conversationId,
+  messageId,
+  userText,
+  assistantText,
+  chapterId = '',
+}) {
   if (!userId || !workId || !conversationId || !messageId) return;
 
   rememberRaw({ userId, workId, conversationId, messageId, userText, assistantText });
@@ -209,11 +227,22 @@ function rememberTurn({ userId, workId, conversationId, messageId, userText, ass
   extractor.scheduleExtract({
     userText,
     assistantText,
-    onFacts: async (facts) => {
+    onItems: async (items) => {
       // 抽取回来时，这一轮可能已经被重新生成覆盖了。
       // 那就不能再写事实层——记的是一条已经不存在的回答。
       if (!(await messageExists(messageId, conversationId))) return;
-      rememberFacts({ userId, workId, conversationId, messageId, facts });
+
+      // 通用偏好与来源记忆进台账；作品级事实继续走向量层。
+      const { vectorTexts } = await notes.recordItems({
+        userId,
+        workId,
+        chapterId,
+        items,
+        origin: 'extract',
+      });
+      if (vectorTexts.length) {
+        rememberFacts({ userId, workId, conversationId, messageId, facts: vectorTexts });
+      }
     },
   });
 }

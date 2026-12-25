@@ -14,6 +14,7 @@ import {
   EditOutlined,
   DeleteOutlined,
   ArrowLeftOutlined,
+  ReloadOutlined,
 } from '@ant-design/icons';
 import api from '../../api/client';
 import PendingProposals from '../Assistant/PendingProposals';
@@ -162,6 +163,21 @@ export default function PlotCardPanel({ workId, chapters = [], proposals = [] })
       );
     } catch (e) {
       message.error('更新失败');
+    }
+  };
+
+  /**
+   * 正文改过 / 清空后，作者确认这张卡还要用：
+   * 清掉「待同步」并放回「待写」，之后重新参与生成。
+   */
+  const resync = async (card) => {
+    try {
+      const res = await api.post(`/plot-cards/${card.id}/resync`);
+      setCards((prev) => prev.map((c) => (c.id === card.id ? res.data : c)));
+      setViewing((prev) => (prev && prev.id === card.id ? res.data : prev));
+      message.success('已重新同步，放回待写');
+    } catch (e) {
+      message.error(e.response?.data?.error || '重新同步失败');
     }
   };
 
@@ -384,6 +400,11 @@ export default function PlotCardPanel({ workId, chapters = [], proposals = [] })
                           <span className="ct-badge">
                             {KIND_LABEL[card.kind] || '情节'}
                           </span>
+                          {card.stale ? (
+                            <span className="ct-badge is-warn" title="正文已删/改过，这张卡默认不再注入">
+                              待同步
+                            </span>
+                          ) : null}
                         </span>
                         {card.content && (
                           <span className="ct-item-note">{card.content}</span>
@@ -399,6 +420,17 @@ export default function PlotCardPanel({ workId, chapters = [], proposals = [] })
                       </button>
                     </div>
                     <div className="ct-item-actions">
+                      {card.stale ? (
+                        <button
+                          type="button"
+                          className="ct-item-act"
+                          title="重新同步：清掉待同步并放回待写"
+                          aria-label={`重新同步 ${card.title}`}
+                          onClick={() => resync(card)}
+                        >
+                          <ReloadOutlined />
+                        </button>
+                      ) : null}
                       <button
                         type="button"
                         className="ct-item-act"

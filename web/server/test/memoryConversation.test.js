@@ -55,7 +55,7 @@ let conversationId = '';
  * 假的 OpenAI 兼容端点。
  *
  * 抽取走非流式请求，正文走流式请求——这里按 body.stream 分开处理。
- * 抽取的请求里 system 提示词是"设定管理员"，据此把它认出来。
+ * 抽取的请求里 system 提示词是「设定管理员 / 记忆管理员」，据此把它认出来。
  */
 function startFakeModel() {
   return new Promise((resolve) => {
@@ -78,7 +78,8 @@ function startFakeModel() {
           .map((m) => m.content)
           .join('\n');
 
-        const isExtract = systemText.includes('设定管理员');
+        const isExtract =
+          systemText.includes('设定管理员') || systemText.includes('记忆管理员');
         if (isExtract) {
           lastExtractInput = messages.map((m) => m.content).join('\n');
         }

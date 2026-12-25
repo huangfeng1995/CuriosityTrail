@@ -15,6 +15,7 @@ const crypto = require('crypto');
 const { all, get, run } = require('../database');
 const { ownedWork, ownedCharacter } = require('../services/scope');
 const memory = require('../services/memory/indexer');
+const notes = require('../services/memory/notes');
 
 const router = express.Router();
 const now = () => new Date().toISOString();
@@ -259,6 +260,14 @@ router.delete('/:id', async (req, res) => {
       userId: req.userId,
       sourceType: 'character',
       sourceId: req.params.id,
+    });
+
+    // 挂在这个人物上的专用记忆标成失效；通用记忆不动。
+    await notes.invalidateBySource({
+      userId: req.userId,
+      sourceType: 'character',
+      sourceId: req.params.id,
+      reason: '人物卡已删除',
     });
 
     res.json({ ok: true });

@@ -5400,6 +5400,7 @@ router.post('/chat', async (req, res) => {
       messageId,
       userText: String(message),
       assistantText: payload.content,
+      chapterId: chapterId || '',
     });
 
     // 重新生成：上一版回答的消息行已经摘掉了，它留在记忆库里的三层也得清。

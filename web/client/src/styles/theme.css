@@ -1256,6 +1256,52 @@ body.ct-resizing * {
 .ct-card-item .ct-item:hover {
   background: transparent;
 }
+
+/* ---------- 记忆管理 ---------- */
+/* 筛选与操作行：左栏只有 240px，允许换行但不撑破面板。 */
+.ct-memory-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 8px;
+}
+.ct-memory-toolbar .ant-select {
+  min-width: 0;
+  flex: 1 1 88px;
+}
+.ct-memory-toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+/* 新增记忆一行：输入框吃掉剩余宽度，作用域与按钮不换行。 */
+.ct-panel .ct-add-row .ant-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.ct-panel .ct-add-row .ant-select {
+  flex: 0 0 78px;
+}
+.ct-panel .ct-add-row .ant-btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+/* 只读条目：不做 hover 高亮，避免看起来像能点开。 */
+.ct-item-main.as-static {
+  cursor: default;
+}
+.ct-item-main.as-static:hover {
+  background: transparent;
+}
+.ct-item-main.as-static:hover .ct-item-title {
+  color: inherit;
+}
+/* 失效记忆压暗，但仍可勾选清理。 */
+.ct-card-item.is-invalid .ct-item-title {
+  color: var(--text-tertiary);
+}
 .ct-hit-badge {
   display: inline-block;
   margin-left: 6px;

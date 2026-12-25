@@ -45,6 +45,7 @@ async function listCards(workId) {
      FROM plot_cards c
      LEFT JOIN chapters ch ON ch.id = c.chapter_id
      WHERE c.work_id = ?
+       AND (c.chapter_id IS NULL OR ch.id IS NOT NULL)
      ORDER BY c.seq, c.created_at`,
     [workId]
   );
@@ -66,7 +67,7 @@ async function listForContext(workId, chapterId) {
     ? await all(
         `SELECT id, work_id, chapter_id, title, kind, content, seq, status
          FROM plot_cards
-         WHERE work_id = ? AND chapter_id = ?
+         WHERE work_id = ? AND chapter_id = ? AND (stale IS NULL OR stale = 0)
          ORDER BY seq, created_at
          LIMIT ?`,
         [workId, chapterId, CONTEXT_CHAPTER_LIMIT]
@@ -76,7 +77,7 @@ async function listForContext(workId, chapterId) {
   const workCards = await all(
     `SELECT id, work_id, chapter_id, title, kind, content, seq, status
      FROM plot_cards
-     WHERE work_id = ? AND chapter_id IS NULL
+     WHERE work_id = ? AND chapter_id IS NULL AND (stale IS NULL OR stale = 0)
      ORDER BY seq, created_at
      LIMIT ?`,
     [workId, CONTEXT_WORK_LIMIT]
@@ -190,6 +191,43 @@ async function deleteCard(id) {
   return result.changes > 0;
 }
 
+/**
+ * 正文被删/清空：把由这段正文派生出来的卡片标成「待同步」。
+ *
+ * 只标带 source_block_id 的卡——作者手写的卡不是从正文里派生出来的，
+ * 正文清空不影响它们。标了之后默认不再进生成上下文。
+ *
+ * @param {string} chapterId
+ * @returns {Promise<number>} 标记了几张
+ */
+async function markStaleByChapter(chapterId) {
+  if (!chapterId) return 0;
+  const result = await run(
+    `UPDATE plot_cards
+     SET stale = 1, modified_at = ?
+     WHERE chapter_id = ? AND stale = 0
+       AND source_block_id IS NOT NULL AND source_block_id != ''`,
+    [new Date().toISOString(), chapterId]
+  );
+  return result.changes || 0;
+}
+
+/**
+ * 作者手动重新同步：把「待同步」清掉，并放回「待写」。
+ *
+ * 不做自动重算：正文可能已经被改得面目全非，自动生成一张新卡
+ * 反而会覆盖作者原来的安排。作者确认后重新排进写作即可。
+ */
+async function resyncCard(id) {
+  const result = await run(
+    `UPDATE plot_cards SET stale = 0, status = 'todo', modified_at = ?
+     WHERE id = ?`,
+    [new Date().toISOString(), id]
+  );
+  if (!result.changes) return null;
+  return getCard(id);
+}
+
 module.exports = {
   listCards,
   listForContext,
@@ -197,6 +235,8 @@ module.exports = {
   createCard,
   updateCard,
   deleteCard,
+  markStaleByChapter,
+  resyncCard,
   KINDS,
   STATUSES,
   KIND_LABELS,

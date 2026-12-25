@@ -18,6 +18,7 @@ import CharacterPanel from '../components/Sidebar/CharacterPanel';
 import SettingPanel from '../components/Sidebar/SettingPanel';
 import InspirationPanel from '../components/Sidebar/InspirationPanel';
 import PlotCardPanel from '../components/Sidebar/PlotCardPanel';
+import MemoryManagePanel from '../components/Sidebar/MemoryManagePanel';
 import PanelNav from '../components/Sidebar/PanelNav';
 import usePendingProposals from '../components/Sidebar/usePendingProposals';
 import useRuleIssues, { groupHighIssues } from '../components/Sidebar/ruleIssues';
@@ -53,7 +54,7 @@ export default function Workspace() {
   // 规则检查改为后台静默跑，只有高优先级问题时才在章节行点一个圆点。
   // 只认这四个 key——即使旧状态里残留 'check'，也会落回「人物」，
   // 不会渲染出一块空白面板。
-  const PANEL_KEYS = ['characters', 'settings', 'plot', 'inspirations'];
+  const PANEL_KEYS = ['characters', 'settings', 'plot', 'inspirations', 'memories'];
   const [panelKey, setPanelKey] = useState('characters');
   const activePanelKey = PANEL_KEYS.includes(panelKey) ? panelKey : 'characters';
   const isMobile = useIsNarrow();
@@ -269,6 +270,7 @@ export default function Workspace() {
         proposals={proposalsByKind('inspiration')}
       />
     ),
+    memories: <MemoryManagePanel workId={work?.id} chapters={chapters} />,
   }[activePanelKey];
 
   const leftPanel = (

@@ -12,13 +12,15 @@
  */
 
 const express = require('express');
-const { run } = require('../database');
+const { all, run } = require('../database');
 const { ownedChapter } = require('../services/scope');
 const versions = require('../services/versions');
 const { countBlockWords, countWords } = require('../services/wordCount');
 const progress = require('../services/progress');
 const chapterSummary = require('../services/summaries/chapterSummary');
 const memory = require('../services/memory/indexer');
+const notes = require('../services/memory/notes');
+const plotCards = require('../services/plotCards');
 const planStore = require('../services/agent/planStore');
 const readiness = require('../services/materials/readiness');
 const prepare = require('../services/materials/prepare');
@@ -270,6 +272,22 @@ router.put('/:id', async (req, res) => {
       });
     }
 
+    // 只删正文、章节还在：由这段正文派生的情节卡标成「待同步」，
+    // 章节级专用记忆一并失效。默认不再注入，作者可以手动重新同步。
+    const bodyEmptied =
+      contentChanged &&
+      !String(nextContent || '').trim() &&
+      Boolean(String(existing.content || '').trim());
+    if (bodyEmptied) {
+      await plotCards.markStaleByChapter(req.params.id);
+      await notes.invalidateBySource({
+        userId: req.userId,
+        sourceType: 'chapter',
+        sourceId: req.params.id,
+        reason: '章节正文已清空，待重新同步',
+      });
+    }
+
     // 正文变了就把新内容排进记忆索引（后台异步，不阻塞保存）
     if (contentChanged) {
       memory.scheduleIndex({
@@ -493,8 +511,29 @@ router.delete('/:id', async (req, res) => {
     const chapter = await ownedChapter(req.params.id, req.userId);
     if (!chapter) return res.status(404).json({ error: '章节不存在' });
 
+    // 章节下的情节卡必须显式删掉：升级库不总开着外键，
+    // 只删 chapters 会留下挂在已删章节上的孤儿卡——左侧「情节」还会继续显示它们。
+    const cards = await all('SELECT id FROM plot_cards WHERE chapter_id = ?', [req.params.id]);
+
+    await run('DELETE FROM plot_cards WHERE chapter_id = ?', [req.params.id]);
     const result = await run('DELETE FROM chapters WHERE id = ?', [req.params.id]);
     if (!result.changes) return res.status(404).json({ error: '章节不存在' });
+
+    // 挂在章节 / 这些情节卡上的专用记忆标成失效；通用记忆不动。
+    await notes.invalidateBySource({
+      userId: req.userId,
+      sourceType: 'chapter',
+      sourceId: req.params.id,
+      reason: '章节已删除',
+    });
+    for (const card of cards) {
+      await notes.invalidateBySource({
+        userId: req.userId,
+        sourceType: 'plot',
+        sourceId: card.id,
+        reason: '所属章节已删除',
+      });
+    }
 
     // 章节没了，它在记忆库里的块也得跟着消失——否则召回会捞到已删的正文
     memory.scheduleRemove({

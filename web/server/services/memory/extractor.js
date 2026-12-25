@@ -21,6 +21,7 @@
 
 const aiConfig = require('../aiConfig');
 const { resolveProvider } = require('../providers');
+const notes = require('./notes');
 
 /** 每轮最多记几条事实。 */
 const MAX_FACTS = 5;
@@ -30,23 +31,27 @@ const MAX_FACT_LENGTH = 120;
 
 /** 抽取用的系统提示词。 */
 const EXTRACT_SYSTEM_PROMPT = [
-  '你是一部长篇小说的「设定管理员」。作者正在和 AI 助手讨论剧情，',
-  '你要从这一轮对话里挑出**值得长期记住的事实**。',
+  '你是一部长篇小说的「记忆管理员」。作者正在和 AI 助手讨论剧情，',
+  '你要从这一轮对话里挑出**值得长期记住的内容**，并判断它属于哪一类。',
   '',
-  '值得记的：',
-  '- 敲定了某个剧情走向、人物决定、伏笔安排',
-  '- 人物或世界观的设定变更（改名、改身份、改规则）',
-  '- 第一次出现的人物名、地名、物件名等专有名词',
-  '- 作者表达了明确意图（"必须这样"、"不要那样"、"就按这个写"）',
+  '作用域（scope）：',
+  '- general：跨作品的长期写作偏好。例如「冷峻白描」「不要现代词」「每章 5000 字」。',
+  '  只有作者明确表达、且与具体作品无关时才选它，不要硬凑。',
+  '- work：这部作品的事实、走向、设定变更、人物决定。',
+  '- chapter：只对当前这一章有效的指令。',
+  '- character：针对某个人物的设定。sourceName 填人物名。',
+  '- plot：针对某个情节节点的安排。sourceName 填情节卡标题。',
   '',
-  '不值得记的：',
+  '不要记的：',
   '- 寒暄、闲聊、单纯的写作技巧讨论',
   '- 一次性的、不影响后文的细节',
   '- AI 自己的客套话和免责声明',
   '',
-  '最多 5 条。每条一句话，不超过 40 字，用陈述句，脱离上下文也能看懂。',
-  '只输出 JSON，不要任何解释文字：{"facts": ["...", "..."]}',
-  '没有值得记的就输出 {"facts": []}',
+  '判断不了作用域时选 work。每轮最多 5 条，每条一句话不超过 40 字，',
+  '用陈述句，脱离上下文也能看懂。',
+  '只输出 JSON，不要任何解释文字：',
+  '{"memories":[{"text":"...","scope":"general|work|chapter|character|plot","sourceName":""}]}',
+  '没有值得记的就输出 {"memories": []}',
 ].join('\n');
 
 /** 正在进行的抽取任务。测试用它等待。 */
@@ -162,25 +167,141 @@ async function extractFacts({ userText, assistantText }) {
 }
 
 /**
- * 异步抽取一轮对话的事实。
+ * 从模型输出里解析「带作用域的记忆条目」。
  *
- * 立刻返回，抽取在后台跑。作者不该为了"AI 顺便记一下"多等一秒。
+ * 兼容两种历史形态：
+ *   - 新格式 {"memories":[{"text","scope","sourceName"}]}
+ *   - 旧格式 {"facts":["..."]}（纯字符串，作用域留空，交给规则层判断）
+ *
+ * @param {string} raw
+ * @returns {Array<{text: string, scope: string, sourceName: string}>|null}
+ */
+function parseMemoryItems(raw) {
+  const text = stripFence(raw);
+  if (!text) return null;
+
+  let data = null;
+  try {
+    data = JSON.parse(text);
+  } catch (e) {
+    const start = text.indexOf('{');
+    const end = text.lastIndexOf('}');
+    if (start >= 0 && end > start) {
+      try {
+        data = JSON.parse(text.slice(start, end + 1));
+      } catch (e2) {
+        return null;
+      }
+    } else {
+      return null;
+    }
+  }
+
+  let list = null;
+  if (Array.isArray(data)) {
+    list = data;
+  } else if (data && typeof data === 'object') {
+    for (const key of ['memories', 'facts', 'items', 'list', 'result']) {
+      if (Array.isArray(data[key])) {
+        list = data[key];
+        break;
+      }
+    }
+    if (!list) {
+      const firstArray = Object.values(data).find((v) => Array.isArray(v));
+      list = Array.isArray(firstArray) ? firstArray : null;
+    }
+  }
+  if (!list) return null;
+
+  return list
+    .map((item) => {
+      if (typeof item === 'string') {
+        return { text: item.trim(), scope: '', sourceName: '' };
+      }
+      if (item && typeof item === 'object') {
+        const value = item.text || item.fact || item.content || item.value;
+        return {
+          text: typeof value === 'string' ? value.trim() : '',
+          scope: typeof item.scope === 'string' ? item.scope.trim() : '',
+          sourceName:
+            typeof item.sourceName === 'string'
+              ? item.sourceName.trim()
+              : typeof item.source === 'string'
+                ? item.source.trim()
+                : '',
+        };
+      }
+      return { text: '', scope: '', sourceName: '' };
+    })
+    .filter((item) => item.text.length > 0)
+    .map((item) => ({ ...item, text: item.text.slice(0, MAX_FACT_LENGTH) }))
+    .slice(0, MAX_FACTS);
+}
+
+/**
+ * 抽取一轮对话里的记忆条目（带作用域）。
+ *
+ * 失败（没有 provider、请求出错、输出不合格）返回 null，
+ * 调用方据此走「模型不可用」的保守路径。
  *
  * @param {object} params
  * @param {string} params.userText
  * @param {string} params.assistantText
- * @param {Function} params.onFacts 抽取成功时的回调，收到 facts 数组
+ * @returns {Promise<Array|null>}
  */
-function scheduleExtract({ userText, assistantText, onFacts }) {
-  const task = extractFacts({ userText, assistantText })
-    .then(async (facts) => {
-      // 空数组 = 这一轮没什么值得记的，不是失败
-      if (!facts || !facts.length) return;
-      if (typeof onFacts !== 'function') return;
-      // 必须 await：onFacts 是异步的（要查库、要写台账）。
-      // 不 await 的话它返回的 Promise 没人接，
-      // 里面抛错就成了 unhandledRejection——Node 15 起默认让进程退出。
-      await onFacts(facts);
+async function extractCandidates({ userText, assistantText }) {
+  if (!userText && !assistantText) return null;
+
+  const cfg = aiConfig.getConfig();
+  const { provider } = resolveProvider(cfg);
+
+  const result = await provider.chat({
+    messages: [
+      { role: 'system', content: EXTRACT_SYSTEM_PROMPT },
+      {
+        role: 'user',
+        content: `作者：${String(userText || '').slice(0, 2000)}\n\nAI：${String(assistantText || '').slice(0, 2000)}`,
+      },
+    ],
+    temperature: 0.2,
+    thinking: 'disabled',
+    jsonOutput: true,
+    maxTokens: 800,
+  });
+
+  return parseMemoryItems(result && result.content);
+}
+
+/**
+ * 异步抽取一轮对话的事实。
+ *
+ * 立刻返回，抽取在后台跑。作者不该为了"AI 顺便记一下"多等一秒。
+ *
+ * 模型不可用时保守处理：只留作者写明白的长期偏好（正则），
+ * 不从 AI 的回答里推断任何「事实」。
+ *
+ * @param {object} params
+ * @param {string} params.userText
+ * @param {string} params.assistantText
+ * @param {Function} [params.onItems] 收到 [{text, scope, sourceName}]
+ * @param {Function} [params.onFacts] 旧接口：收到纯文本数组
+ */
+function scheduleExtract({ userText, assistantText, onItems, onFacts }) {
+  const task = extractCandidates({ userText, assistantText })
+    .then(async (items) => {
+      // null = 模型不可用 / 输出不合格：走保守路径。
+      // [] = 模型明确说这轮没什么可记的：不补。
+      const finalItems = items === null ? notes.conservativeItems(userText) : items;
+      if (!finalItems || !finalItems.length) return;
+
+      if (typeof onItems === 'function') {
+        await onItems(finalItems);
+        return;
+      }
+      if (typeof onFacts === 'function') {
+        await onFacts(finalItems.map((item) => item.text));
+      }
     })
     .catch((e) => {
       // 抽取失败不影响任何用户操作：原始层已经入库了
@@ -209,7 +330,9 @@ module.exports = {
   MAX_FACT_LENGTH,
   EXTRACT_SYSTEM_PROMPT,
   parseFacts,
+  parseMemoryItems,
   extractFacts,
+  extractCandidates,
   scheduleExtract,
   whenIdle,
 };
