@@ -321,11 +321,20 @@ router.post('/suggestions', aiLimiter, async (req, res) => {
     }
 
     if (!groups.length) {
+      // 区分两种空：模型这次没给出可用方向，和「给出的都被作者忽略过」。
+      // 后者才显示「都被你忽略过了」，否则作者会以为自己的忽略记录出了问题。
+      const rawCount = (Array.isArray(result.groups) ? result.groups : []).reduce(
+        (total, group) => total + (Array.isArray(group.prompts) ? group.prompts.length : 0),
+        0
+      );
+      const allIgnored = rawCount > 0;
       return res.json({
         ...result,
         groups: [],
-        allIgnored: true,
-        reason: '这些方向都被你忽略过了。换一批，或者先去清理忽略记录。',
+        allIgnored,
+        reason: allIgnored
+          ? '这些方向都被你忽略过了。换一批，或者先去清理忽略记录。'
+          : result.reason || '这次没有生成可用的方向，可以再试一次。',
       });
     }
     res.json({ ...result, groups });

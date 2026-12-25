@@ -97,9 +97,19 @@ export default function InspirationSuggestions({
         const data = res.data || {};
         const nextGroups = capGroups(data.groups, AUTO_COUNT);
         if (nextGroups.length === 0) {
-          setAllIgnored(Boolean(data.allIgnored));
-          setNotice(data.reason || '这次没有生成可用的方向，可以再试一次。');
+          const ignored = Boolean(data.allIgnored);
+          setAllIgnored(ignored);
+          // 全部忽略由专用空态块表达；其它失败才用 notice 说明原因。
+          setNotice(ignored ? '' : data.reason || '这次没有生成可用的方向，可以再试一次。');
           setGroups([]);
+          // 空态也要写进缓存：重开面板时按这个状态显示，不能又回到旧候选。
+          writeCache(workId, chapterId, {
+            dimension,
+            groups: [],
+            generatedAt: data.generatedAt || '',
+            wordCount: Number(chapterWordCount) || 0,
+            allIgnored: Boolean(data.allIgnored),
+          });
           return;
         }
 
@@ -115,6 +125,7 @@ export default function InspirationSuggestions({
           groups: nextGroups,
           generatedAt: data.generatedAt || '',
           wordCount: Number(chapterWordCount) || 0,
+          allIgnored: false,
         });
       } catch (e) {
         if (seq !== requestRef.current) return;
@@ -153,6 +164,7 @@ export default function InspirationSuggestions({
       setGroups(Array.isArray(cached.groups) ? cached.groups : []);
       setGeneratedAt(cached.generatedAt || '');
       setActiveDimension(cached.dimension || '');
+      setAllIgnored(Boolean(cached.allIgnored));
       setNotice('');
       return;
     }
@@ -289,7 +301,17 @@ export default function InspirationSuggestions({
       }))
       .filter((group) => group.prompts.length > 0);
     setGroups(remaining);
-    if (!remaining.length) setAllIgnored(true);
+    const empty = remaining.length === 0;
+    if (empty) setAllIgnored(true);
+
+    // 缓存跟着忽略状态一起更新：重开面板时按过滤后的状态显示。
+    writeCache(workId, chapterId, {
+      dimension: activeDimension,
+      groups: remaining,
+      generatedAt,
+      wordCount: Number(chapterWordCount) || 0,
+      allIgnored: empty,
+    });
 
     if (!workId) return;
     try {
