@@ -2376,6 +2376,12 @@ export default function AssistantSidebar() {
     }
     forgetChapterConversation();
     dispatch({ type: 'message/clear' });
+    // 新对话从空白开始：没发出去的输入与排队一并清掉，
+    // 否则刚确认完「新对话」就带着上一轮的字继续发。
+    setInput('');
+    clearQueue();
+    setPendingQueue([]);
+    setFlushPaused(false);
     setHistoryOpen(false);
   }, [sending, dispatch, toast, forgetChapterConversation]);
 
@@ -2688,8 +2694,9 @@ export default function AssistantSidebar() {
           onDiscard={discardGeneration}
         />
         {/* 开写入口跟当前角色走：写手才摊开任务书；审稿人只有一个「审」，
-            正文为空时按钮禁用，不发空审请求。 */}
-        {roleKey === 'writer' ? (
+            正文为空时按钮禁用，不发空审请求。
+            空章第一屏已经有三问，同一屏不再摆任务书——两张表并排只会让人不知道从哪开始。 */}
+        {roleKey === 'writer' && !showKickoff ? (
           <ChapterTaskSheet
             task={task}
             onChange={setTask}
