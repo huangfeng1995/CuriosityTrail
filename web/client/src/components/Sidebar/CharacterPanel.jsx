@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Input, Modal, Form, message, Empty } from 'antd';
+import { Input, Modal, Form, message, Empty, Divider } from 'antd';
 import { PlusOutlined, EditOutlined, DeleteOutlined, AimOutlined } from '@ant-design/icons';
 import api from '../../api/client';
 import { useWorkspace } from '../../store/workspace';
@@ -14,6 +14,9 @@ function splitAliases(raw) {
     .map((s) => s.trim())
     .filter(Boolean);
 }
+
+/** 三组变量的小标题：比字段弱一档，只做分组，不抢注意力。 */
+const groupHeadingStyle = { margin: '14px 0 8px', fontSize: 12, color: 'var(--text-tertiary)' };
 
 /**
  * 人物卡面板。
@@ -77,6 +80,16 @@ export default function CharacterPanel({ workId, proposals = [] }) {
         stance: '',
         bottom_line: '',
         weakness: '',
+        physio_age: '',
+        physio_looks: '',
+        physio_habit: '',
+        social_origin: '',
+        social_job: '',
+        social_class: '',
+        social_relations: '',
+        psych_want: '',
+        psych_fear: '',
+        psych_belief: '',
         notes: '',
       }
     );
@@ -269,6 +282,8 @@ export default function CharacterPanel({ workId, proposals = [] }) {
         okText="保存"
         cancelText="取消"
         width={520}
+        // 三组变量加进来后字段变长，弹窗正文限高滚动，保存按钮始终可见。
+        styles={{ body: { maxHeight: '62vh', overflowY: 'auto', paddingRight: 4 } }}
         onOk={save}
         onCancel={() => setEditing(null)}
       >
@@ -291,6 +306,53 @@ export default function CharacterPanel({ workId, proposals = [] }) {
           <Form.Item name="speech" label="说话风格" help="这是对白辨识度的关键。">
             <Input.TextArea rows={2} placeholder="话少，句子短，不用形容词" />
           </Form.Item>
+
+          {/* 三组变量：OOC 只看行为能不能由它们解释，所以这里按组收口。 */}
+          <p className="ct-hint" style={{ marginBottom: 0 }}>
+            三组变量决定人物行为是否「正当」。AI 生成与 OOC 检查都以它们为依据，留空的项不参与判断。
+          </p>
+          <Divider orientation="left" plain style={groupHeadingStyle}>
+            生理
+          </Divider>
+          <Form.Item name="physio_age" label="年龄">
+            <Input placeholder="34 岁" />
+          </Form.Item>
+          <Form.Item name="physio_looks" label="外貌">
+            <Input.TextArea rows={2} placeholder="瘦高，左手有旧疤，常年穿深色外套" />
+          </Form.Item>
+          <Form.Item name="physio_habit" label="习惯动作" help="紧张、说谎、思考时身上会先出现什么。">
+            <Input placeholder="说话前先摸左耳；进门一定先看出口" />
+          </Form.Item>
+
+          <Divider orientation="left" plain style={groupHeadingStyle}>
+            社会
+          </Divider>
+          <Form.Item name="social_origin" label="出身">
+            <Input placeholder="城郊铁匠家，长子" />
+          </Form.Item>
+          <Form.Item name="social_job" label="职业">
+            <Input placeholder="刑侦支队队长" />
+          </Form.Item>
+          <Form.Item name="social_class" label="阶层">
+            <Input placeholder="体制内中层，靠工资与旧案人情办事" />
+          </Form.Item>
+          <Form.Item name="social_relations" label="关系" help="跟谁绑在一起、欠谁、怕谁知道什么。">
+            <Input.TextArea rows={2} placeholder="与法医老周是过命交情；欠局长一次人情" />
+          </Form.Item>
+
+          <Divider orientation="left" plain style={groupHeadingStyle}>
+            心理
+          </Divider>
+          <Form.Item name="psych_want" label="最想要">
+            <Input placeholder="查清三年前那桩旧案" />
+          </Form.Item>
+          <Form.Item name="psych_fear" label="最怕">
+            <Input placeholder="再一次因为自己的判断害死同伴" />
+          </Form.Item>
+          <Form.Item name="psych_belief" label="坚信什么" help="他认为世界是怎么运转的，越线也不会放弃的那条。">
+            <Input.TextArea rows={2} placeholder="证据不会骗人，人会" />
+          </Form.Item>
+
           <Form.Item name="goal" label="核心目标" help="他当下最想达成什么，AI 靠它推演行为。">
             <Input placeholder="查清三年前那桩旧案" />
           </Form.Item>

@@ -310,6 +310,59 @@ function selectSettings(settings, text, includeAll, chapterId) {
 }
 
 /**
+ * 三组变量的单项截断长度。
+ * 三组全填最多十项，整块上限约 600 字，不会把正文预算挤掉。
+ */
+const TRIO_FIELD_CLIP = 60;
+
+/**
+ * 把人物卡的三组变量收成「组 → 已填项」。
+ *
+ * 生理：年龄、外貌、习惯动作；社会：出身、职业、阶层、关系；
+ * 心理：最想要、最怕、坚信什么。空项直接丢掉，不输出「年龄」这种空标签；
+ * 整组为空时整行不出现。
+ */
+function characterTrioGroups(c) {
+  const defs = [
+    {
+      label: '生理',
+      items: [
+        ['年龄', c.physio_age],
+        ['外貌', c.physio_looks],
+        ['习惯动作', c.physio_habit],
+      ],
+    },
+    {
+      label: '社会',
+      items: [
+        ['出身', c.social_origin],
+        ['职业', c.social_job],
+        ['阶层', c.social_class],
+        ['关系', c.social_relations],
+      ],
+    },
+    {
+      label: '心理',
+      items: [
+        ['最想要', c.psych_want],
+        ['最怕', c.psych_fear],
+        ['坚信', c.psych_belief],
+      ],
+    },
+  ];
+
+  return defs
+    .map((group) => ({
+      label: group.label,
+      items: group.items
+        .map(([name, value]) => [name, clipHead(value, TRIO_FIELD_CLIP)])
+        .filter((pair) => pair[1])
+        .map((pair) => `${pair[0]} ${pair[1]}`),
+    }))
+    .filter((group) => group.items.length > 0);
+}
+
+/**
  * 格式化人物卡为提示词片段。
  */
 function formatCharacter(c) {
@@ -329,6 +382,12 @@ function formatCharacter(c) {
   if (bottomLine) lines.push(`底线：${bottomLine}`);
   const weakness = clipHead(c.weakness, 60);
   if (weakness) lines.push(`弱点：${weakness}`);
+
+  // 三组变量：OOC 判定的唯一依据，也是写手推演人物行为的依据。
+  // 按组拼成一行，整组为空就不出现；每项同样截到 60 字控制预算。
+  for (const group of characterTrioGroups(c)) {
+    lines.push(`${group.label}：${group.items.join('；')}`);
+  }
 
   if (c.goal) lines.push(`核心目标：${c.goal}`);
   if (c.arc) lines.push(`成长弧：${c.arc}`);

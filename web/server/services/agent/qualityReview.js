@@ -110,7 +110,11 @@ const RULE_DEFS = [
     name: '人物没有 OOC',
     mode: 'model',
     description:
-      '人物的选择、说话方式与反应是否符合人物卡里的身份、性格、目标与当前处境；为了剧情需要而做出与人物卡相反的行为判 fail。',
+      '只看「正当」：人物的选择、说话方式与反应，能不能由人物卡的三组变量解释——' +
+      '生理（年龄、外貌、习惯动作）、社会（出身、职业、阶层、关系）、心理（最想要、最怕、坚信什么）。' +
+      '正文给出了由这三组变量推得出来的动机或处境理由，就判 pass；' +
+      '行为与三组变量直接相反、且正文没有给出任何可解释的理由，才判 fail。' +
+      '人物出场比重、戏份分配、是否该在这一章出现这类「相关/比例」问题属编辑建议，不在本条判 fail。',
   },
   {
     id: 'timeline',
@@ -473,6 +477,49 @@ function anchorsToText(anchors) {
 }
 
 /**
+ * 人物卡 → 判定提示词里的一段清单（只给 OOC 用）。
+ *
+ * 只列正文里出现过的角色（本名或别名命中）：整部作品的人物卡可能几十张，
+ * 全塞进来既费预算又稀释判定焦点。一个都没命中时如实说明，
+ * 让模型知道「没有人物卡可依据」，而不是把缺卡当成没写。
+ */
+function charactersToText(characters, text) {
+  const list = Array.isArray(characters) ? characters : [];
+  const body = String(text || '');
+  if (!list.length) return '（未提供人物卡）';
+
+  const namesOf = (character) =>
+    [character.name, ...String(character.aliases || '').split(/[,，、;；|/\s]+/)]
+      .map((name) => String(name || '').trim())
+      .filter(Boolean);
+
+  const matched = list.filter((character) => namesOf(character).some((name) => body.includes(name)));
+  if (!matched.length) return '（本章正文没有出现人物卡中的角色）';
+
+  const clip = (value) => clampText(String(value || '').replace(/\s+/g, ' ').trim(), 60);
+  const rows = matched.map((character) => {
+    const lines = [`【${character.name}】`];
+    if (character.role) lines.push(`身份：${clip(character.role)}`);
+    if (character.social_job) lines.push(`职业：${clip(character.social_job)}`);
+    const groups = [
+      ['生理', [['年龄', character.physio_age], ['外貌', character.physio_looks], ['习惯动作', character.physio_habit]]],
+      ['社会', [['出身', character.social_origin], ['阶层', character.social_class], ['关系', character.social_relations]]],
+      ['心理', [['最想要', character.psych_want], ['最怕', character.psych_fear], ['坚信', character.psych_belief]]],
+    ];
+    for (const [label, items] of groups) {
+      const parts = items
+        .map(([name, value]) => [name, clip(value)])
+        .filter((pair) => pair[1])
+        .map((pair) => `${pair[0]} ${pair[1]}`);
+      if (parts.length) lines.push(`${label}：${parts.join('；')}`);
+    }
+    if (character.goal) lines.push(`核心目标：${clip(character.goal)}`);
+    return lines.join('\n');
+  });
+  return rows.join('\n\n');
+}
+
+/**
  * 本地锚点断言命中 → factAnchor 意见。
  *
  * 不花模型调用：锚点上的规则本来就是可执行的断言，命中即冲突。
@@ -555,6 +602,9 @@ function buildJudgePrompt({ text = '', rules, context = {} } = {}) {
     '不可改的史实与设定（作者已确认）：',
     anchorsToText(context.anchors),
     '',
+    '人物卡（判定 OOC 用，只列正文里出现的角色）：',
+    charactersToText(context.characters, text),
+    '',
     '需要判定的规则：',
     ruleLines,
     '',
@@ -564,6 +614,8 @@ function buildJudgePrompt({ text = '', rules, context = {} } = {}) {
     '- 找不到能支撑 fail 的原文连续片段时，verdict 填 uncertain，不要编造证据。',
     '- factAnchor 只在正文与上面列出的史实设定直接冲突时判 fail；拿不准就填 uncertain，不要凭记忆补充史实。',
     '- factContinuity / quantityDate 只判同一对象、同一件事；不同的人、不同的东西数字不一样不算违规。',
+    '- ooc 只看「正当」：行为能由人物卡的三组变量（生理/社会/心理）解释就判 pass；' +
+      '出场比重、戏份分配这类「相关/比例」问题属编辑建议，不要判 fail。',
     '- paragraphIndex 从 0 开始，按空行分段。',
     '- suggestion 用一句话说明怎么改。',
     '- 只输出一个 JSON 对象，不要 markdown 代码块，不要任何解释。',
@@ -918,6 +970,7 @@ module.exports = {
   evaluateDeterministic,
   evaluateAnchors,
   buildJudgePrompt,
+  charactersToText,
   normalizeModelFindings,
   mergeFindings,
   buildRevisionInstruction,

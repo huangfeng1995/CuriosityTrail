@@ -28,6 +28,36 @@ function normalizeRelations(relations) {
   return JSON.stringify(relations);
 }
 
+/**
+ * 三组变量：生理 / 社会 / 心理。
+ *
+ * OOC 判定只看这三组能不能解释人物行为，所以它们必须与其它字段一样落库、
+ * 一样进生成上下文。单字段截到 200 字：人物卡是长期资产，
+ * 一次粘贴整段小传会把上下文预算挤掉。
+ */
+const TRIO_FIELDS = [
+  'physio_age',
+  'physio_looks',
+  'physio_habit',
+  'social_origin',
+  'social_job',
+  'social_class',
+  'social_relations',
+  'psych_want',
+  'psych_fear',
+  'psych_belief',
+];
+const TRIO_FIELD_LIMIT = 200;
+
+function normalizeTrio(body = {}) {
+  const out = {};
+  for (const field of TRIO_FIELDS) {
+    if (body[field] === undefined) continue;
+    out[field] = String(body[field] == null ? '' : body[field]).slice(0, TRIO_FIELD_LIMIT);
+  }
+  return out;
+}
+
 router.get('/', async (req, res) => {
   const { workId } = req.query;
   try {
@@ -82,11 +112,16 @@ router.post('/', async (req, res) => {
 
     const id = crypto.randomUUID();
     const ts = now();
+    const trio = normalizeTrio(req.body || {});
     await run(
       `INSERT INTO characters
          (id, work_id, name, aliases, role, identity, personality, speech, goal, arc, relations, notes,
-          canon, stance, bottom_line, weakness, created_at, modified_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          canon, stance, bottom_line, weakness,
+          physio_age, physio_looks, physio_habit,
+          social_origin, social_job, social_class, social_relations,
+          psych_want, psych_fear, psych_belief,
+          created_at, modified_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         id,
         workId,
@@ -104,6 +139,16 @@ router.post('/', async (req, res) => {
         stance ?? null,
         bottom_line ?? null,
         weakness ?? null,
+        trio.physio_age || '',
+        trio.physio_looks || '',
+        trio.physio_habit || '',
+        trio.social_origin || '',
+        trio.social_job || '',
+        trio.social_class || '',
+        trio.social_relations || '',
+        trio.psych_want || '',
+        trio.psych_fear || '',
+        trio.psych_belief || '',
         ts,
         ts,
       ]
@@ -155,10 +200,15 @@ router.put('/:id', async (req, res) => {
     const existing = await ownedCharacter(req.params.id, req.userId);
     if (!existing) return res.status(404).json({ error: '人物不存在' });
 
+    const trio = normalizeTrio(req.body || {});
     await run(
       `UPDATE characters SET name = ?, aliases = ?, role = ?, identity = ?, personality = ?,
          speech = ?, goal = ?, arc = ?, relations = ?, notes = ?,
-         canon = ?, stance = ?, bottom_line = ?, weakness = ?, modified_at = ?
+         canon = ?, stance = ?, bottom_line = ?, weakness = ?,
+         physio_age = ?, physio_looks = ?, physio_habit = ?,
+         social_origin = ?, social_job = ?, social_class = ?, social_relations = ?,
+         psych_want = ?, psych_fear = ?, psych_belief = ?,
+         modified_at = ?
        WHERE id = ?`,
       [
         name !== undefined ? String(name).trim() : existing.name,
@@ -175,6 +225,9 @@ router.put('/:id', async (req, res) => {
         stance !== undefined ? stance : existing.stance,
         bottom_line !== undefined ? bottom_line : existing.bottom_line,
         weakness !== undefined ? weakness : existing.weakness,
+        ...TRIO_FIELDS.map((field) =>
+          trio[field] !== undefined ? trio[field] : existing[field]
+        ),
         now(),
         req.params.id,
       ]

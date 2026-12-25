@@ -84,6 +84,9 @@ let db = new sqlite3.Database(config.dbPath);
  * 版本 26 内增量（不提高 user_version）：审稿意见的忽略/申诉记录（finding_reviews 表）。
  *              新表只增不改，老库启动建空表；意见本体与 handled 仍留在
  *              messages.payload.findings 里，旧代码不查这张表，行为不变。
+ * 版本 26 内增量（不提高 user_version）：人物卡三组变量（生理/社会/心理），
+ *              共 10 列，只加空列。老卡保持 NULL，上下文与 OOC 判定在没有填写时
+ *              行为不变；旧代码不读这些列，与四列（正史/立场/底线/弱点）同一先例。
  */
 const SCHEMA_VERSION = 26;
 
@@ -280,6 +283,18 @@ CREATE TABLE IF NOT EXISTS characters (
   stance       TEXT,   -- 立场
   bottom_line  TEXT,   -- 底线
   weakness     TEXT,   -- 弱点
+  -- 三组变量：人物行为能不能被解释，就看这三组。
+  -- 生理（年龄/外貌/习惯动作）、社会（出身/职业/阶层/关系）、心理（最想要/最怕/坚信什么）。
+  physio_age   TEXT,
+  physio_looks TEXT,
+  physio_habit TEXT,
+  social_origin TEXT,
+  social_job    TEXT,
+  social_class  TEXT,
+  social_relations TEXT,
+  psych_want    TEXT,
+  psych_fear    TEXT,
+  psych_belief  TEXT,
   source_chapter_id TEXT,
   source_block_id   TEXT,
   created_at   TEXT NOT NULL,
@@ -1322,6 +1337,17 @@ async function migrate(fromVersion) {
     await ensureColumn('characters', 'stance', 'TEXT');
     await ensureColumn('characters', 'bottom_line', 'TEXT');
     await ensureColumn('characters', 'weakness', 'TEXT');
+    // 26 内增量：人物卡三组变量。老卡保持 NULL，上下文与 OOC 判定行为不变。
+    await ensureColumn('characters', 'physio_age', 'TEXT');
+    await ensureColumn('characters', 'physio_looks', 'TEXT');
+    await ensureColumn('characters', 'physio_habit', 'TEXT');
+    await ensureColumn('characters', 'social_origin', 'TEXT');
+    await ensureColumn('characters', 'social_job', 'TEXT');
+    await ensureColumn('characters', 'social_class', 'TEXT');
+    await ensureColumn('characters', 'social_relations', 'TEXT');
+    await ensureColumn('characters', 'psych_want', 'TEXT');
+    await ensureColumn('characters', 'psych_fear', 'TEXT');
+    await ensureColumn('characters', 'psych_belief', 'TEXT');
 
     // prompt_overrides 需要复合主键，老库要重建一次（数据整体保留）
     await ensurePromptOverridesPk();

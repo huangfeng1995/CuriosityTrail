@@ -4142,12 +4142,22 @@ router.post('/chat', async (req, res) => {
               console.error('[ai] 质量自审读取史实锚点失败（按无锚点继续）:', err.message);
             }
 
+            // OOC 判定只看三组变量能不能解释人物行为，所以要把人物卡带上。
+            // buildJudgePrompt 只挑正文里出现过的角色，整部作品几十张卡也不会全塞进提示词。
+            let characterCards = [];
+            try {
+              characterCards = await all('SELECT * FROM characters WHERE work_id = ?', [workId]);
+            } catch (err) {
+              console.error('[ai] 质量自审读取人物卡失败（按无人物卡继续）:', err.message);
+            }
+
             const judgeContext = {
               chapterGoal: (beatPlan && beatPlan.chapterGoal) || '',
               outline,
               foreshadowTerms,
               concretenessFloor: undefined,
               anchors: activeAnchors,
+              characters: characterCards,
             };
             const activeSet = new Set(activeRules);
             // 作者把「数量/日期矛盾」调成必须改时，把这类意见提到 block，
