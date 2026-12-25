@@ -58,3 +58,10 @@ data-offsite/
 # PDF 原型工作台的测试产物（源码已入库，产物不入库）
 pdf_workbench/output/
 pdf_workbench/*.txt
+
+# 验收产物不入库：截图、验收报告、补丁包、冒烟证据
+docs/screenshots/
+docs/acceptance/
+patches/
+smoke-evidence/
+verify-screenshots/
