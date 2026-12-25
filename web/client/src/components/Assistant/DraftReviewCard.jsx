@@ -26,6 +26,10 @@ export default function DraftReviewCard({
   onApply,
   onRevert,
   onOpenFull,
+  onRewriteParagraph,
+  onBackToBefore,
+  onOpenTaskSheet,
+  onHandoffWriter,
 }) {
   if (!draft || !Array.isArray(draft.paragraphs) || !draft.paragraphs.length) return null;
   const stats = draftStats(draft);
@@ -70,6 +74,17 @@ export default function DraftReviewCard({
             <span className="ct-draft-text">
               {paragraph.type === 'scene_break' ? '（分场分隔）' : paragraph.text}
             </span>
+            {!applied && onRewriteParagraph && paragraph.type !== 'scene_break' && (
+              <button
+                type="button"
+                className="ct-draft-rewrite"
+                disabled={disabled}
+                title="只让写手重写这一段，其余段落不动"
+                onClick={() => onRewriteParagraph?.(paragraph)}
+              >
+                重写这段
+              </button>
+            )}
           </li>
         ))}
       </ul>
@@ -83,10 +98,46 @@ export default function DraftReviewCard({
             <Button size="small" icon={<Undo2 size={13} />} onClick={() => onRevert?.()}>
               撤销这次写入
             </Button>
+            <button
+              type="button"
+              className="ct-draft-link"
+              onClick={() => onOpenTaskSheet?.()}
+            >
+              改任务书再写
+            </button>
           </>
         ) : (
           <>
             <span className="ct-draft-hint">取消勾选的段落不会写进正文</span>
+            {onHandoffWriter && (
+              <button
+                type="button"
+                className="ct-draft-link"
+                disabled={disabled}
+                onClick={() => onHandoffWriter?.()}
+              >
+                交给写手
+              </button>
+            )}
+            {onOpenTaskSheet && (
+              <button
+                type="button"
+                className="ct-draft-link"
+                onClick={() => onOpenTaskSheet?.()}
+              >
+                改任务书再写
+              </button>
+            )}
+            {onBackToBefore && (
+              <button
+                type="button"
+                className="ct-draft-link"
+                disabled={disabled}
+                onClick={() => onBackToBefore?.()}
+              >
+                回生成前
+              </button>
+            )}
             <Button
               type="primary"
               size="small"

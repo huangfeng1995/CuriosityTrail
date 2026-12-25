@@ -2,8 +2,8 @@
  * 开写前三问与开工卡。
  *
  * 验的是作者不填也能开写的底线：
+ *   - 首章与后续章问的不是同一组问题；
  *   - 三题一屏一题，进度 1/3 → 3/3，每题都有默认答案；
- *   - 第二题从人物卡出选项，大纲点到名的那个人优先；
  *   - 「你定/跳过」用默认值也能拼出一份能开写的任务书；
  *   - 答案并进现有 chapterTask 字段，不新增协议字段。
  */
@@ -12,138 +12,251 @@ import test from 'node:test';
 import assert from 'node:assert';
 
 import {
-  DEFAULT_ROLE,
+  CARRY_SUGGESTIONS,
+  FIRST_DEFAULTS,
+  LATER_DEFAULTS,
   MEMORY_SUGGESTIONS,
+  WANT_SUGGESTIONS,
   buildKickoffTask,
+  chapterStage,
   characterChoices,
+  characterFlaw,
   defaultCharacter,
   defaultSentence,
+  emptyKickoffState,
   kickoffCard,
   kickoffQuestions,
+  openThreads,
 } from '../src/components/Assistant/kickoffQuestions.js';
 import { DEFAULT_TARGET_WORDS } from '../src/components/Assistant/chapterTaskForm.js';
 
-const chapter = {
-  id: 'c3',
-  title: '第 3 章',
-  outline: '杨平随父亲离开温县，途中第一次看见传车',
+const firstChapter = {
+  id: 'c1',
+  seq: 1,
+  title: '第 1 章',
+  outline: '',
+  perspective: '第三人称·主角',
+};
+
+const laterChapter = {
+  id: 'c2',
+  seq: 2,
+  title: '第 2 章',
+  outline: '他第一次被允许进祠堂，却被拦在门外',
   perspective: '第三人称·主角',
 };
 
 const characters = [
-  { id: 'p1', name: '杨俊', goal: '把家小平安送到许都', weakness: '怕旧交被牵连' },
-  { id: 'p2', name: '杨平', goal: '查清父亲旧案', weakness: '怕父亲失望' },
+  { id: 'p1', name: '沈砚', goal: '查清父亲旧案', weakness: '怕被家族再次排除' },
+  { id: 'p2', name: '沈崇', role: '反派', goal: '守住家主的位置', weakness: '怕旧事被翻出来' },
 ];
 
-test('三问：一屏一题，进度 1/3 到 3/3，每题都有默认答案', () => {
-  const questions = kickoffQuestions({ characters, chapter });
+const previous = {
+  id: 'c1',
+  seq: 1,
+  title: '第 1 章',
+  summary: JSON.stringify({
+    progress: '他拿到了钥匙，却没敢开门',
+    open_threads: '钥匙到底能开哪一扇门；门外那个人是谁',
+    characters: ['沈砚', '沈崇'],
+  }),
+};
+
+test('首章三问：主角、想要或逃离、章末画面，默认值齐全', () => {
+  const questions = kickoffQuestions({ chapter: firstChapter, characters: [] });
   assert.strictEqual(questions.length, 3);
   assert.deepStrictEqual(
     questions.map((q) => `${q.step}/${q.total}`),
     ['1/3', '2/3', '3/3']
   );
-  assert.ok(questions.every((q) => q.defaultAnswer !== undefined));
-  assert.strictEqual(questions[0].defaultAnswer, DEFAULT_ROLE);
-  assert.strictEqual(questions[2].defaultAnswer, MEMORY_SUGGESTIONS[0]);
-  // 第一题是选择题：推进 / 转折 / 收束 / 铺垫
   assert.deepStrictEqual(
-    questions[0].options.map((o) => o.value),
-    ['推进', '转折', '收束', '铺垫']
+    questions.map((q) => q.key),
+    ['protagonist', 'want', 'memory']
   );
-  // 每个选项都要有可读的标签（界面上显示的是 label，不是 hint）
-  assert.ok(questions[0].options.every((o) => o.label));
+  assert.strictEqual(questions[0].defaultAnswer, FIRST_DEFAULTS.protagonist);
+  assert.strictEqual(questions[1].defaultAnswer, FIRST_DEFAULTS.want);
+  assert.strictEqual(questions[2].defaultAnswer, FIRST_DEFAULTS.memory);
+  assert.deepStrictEqual(questions[1].suggestions, WANT_SUGGESTIONS);
+  assert.deepStrictEqual(questions[2].suggestions, MEMORY_SUGGESTIONS);
 });
 
-test('第二题：从人物卡出选项，目标与弱点只作说明', () => {
-  const choices = characterChoices(characters);
-  assert.deepStrictEqual(
-    choices.map((c) => c.value),
-    ['杨俊', '杨平']
-  );
-  assert.ok(choices[1].hint.includes('查清父亲旧案'));
-  assert.ok(choices[1].hint.includes('怕父亲失望'));
+test('首章有人物卡时默认取人物卡，大纲点到名的人优先', () => {
+  const questions = kickoffQuestions({
+    chapter: { ...firstChapter, outline: '沈崇把钥匙收进袖子' },
+    characters,
+  });
+  assert.strictEqual(questions[0].defaultAnswer, '沈崇');
+  assert.strictEqual(characterFlaw(characters, '沈砚'), '怕被家族再次排除');
+  assert.strictEqual(characterFlaw(characters, '沈崇'), '怕旧事被翻出来');
+  assert.strictEqual(characterFlaw(characters, '查无此人'), '');
+});
 
-  // 大纲点到名的人优先，没点到就取第一个
-  assert.strictEqual(defaultCharacter(choices, chapter.outline), '杨平');
-  assert.strictEqual(defaultCharacter(choices, '一笔带过的过场'), '杨俊');
-  assert.strictEqual(defaultCharacter([], '杨平'), '');
+test('后续章不再问主角设定：接着写什么、谁挡着、哪里更糟', () => {
+  const questions = kickoffQuestions({
+    chapter: laterChapter,
+    characters,
+    previous,
+  });
+  assert.deepStrictEqual(
+    questions.map((q) => q.key),
+    ['carry', 'blocker', 'worse']
+  );
+  // 上一章的未解线索优先作默认答案
+  assert.strictEqual(questions[0].defaultAnswer, '钥匙到底能开哪一扇门');
+  assert.ok(questions[0].suggestions.includes('钥匙到底能开哪一扇门'));
+  // 人物卡里标了反派的那个是当前对手
+  assert.strictEqual(questions[1].defaultAnswer, '沈崇');
+  assert.strictEqual(questions[2].defaultAnswer, LATER_DEFAULTS.worse);
+});
+
+test('后续章没有上一章摘要时，默认答案仍然可点选', () => {
+  const questions = kickoffQuestions({ chapter: laterChapter, characters: [] });
+  assert.strictEqual(questions[0].defaultAnswer, LATER_DEFAULTS.carry);
+  assert.ok(CARRY_SUGGESTIONS.includes(questions[0].defaultAnswer));
+  assert.strictEqual(questions[1].defaultAnswer, LATER_DEFAULTS.blocker);
+});
+
+test('上一章摘要：未解线索取前三条，兼容数组与分号分隔', () => {
+  assert.deepStrictEqual(openThreads(previous), ['钥匙到底能开哪一扇门', '门外那个人是谁']);
+  assert.deepStrictEqual(
+    openThreads({ summary: '{"open_threads":"甲；乙、丙"}' }),
+    ['甲', '乙', '丙']
+  );
+  assert.deepStrictEqual(openThreads({ summary: '不是 JSON' }), []);
+  assert.deepStrictEqual(openThreads(null), []);
 });
 
 test('本章一句话：大纲优先，没有大纲用标题', () => {
-  assert.strictEqual(defaultSentence(chapter), chapter.outline);
+  assert.strictEqual(defaultSentence(laterChapter), laterChapter.outline);
   assert.strictEqual(defaultSentence({ title: '第 4 章', outline: '' }), '第 4 章');
 });
 
-test('开工卡：一句话、在场人/视角、记忆点、目标字数', () => {
+test('首章开工卡：主角/缺什么、想要什么、章末画面、目标字数', () => {
   const card = kickoffCard({
-    answers: { role: '转折', who: '杨平', memory: '收在一张当票上' },
-    chapter,
+    answers: { protagonist: '沈砚', want: '一次证明机会', memory: '门关上以前他回头看了一眼' },
+    chapter: firstChapter,
+    characters,
     task: { targetWords: 3200 },
   });
-  assert.strictEqual(card.sentence, chapter.outline);
-  assert.strictEqual(card.role, '转折');
-  assert.strictEqual(card.cast, '杨平；第三人称·主角');
-  assert.strictEqual(card.memory, '收在一张当票上');
+  assert.strictEqual(card.stage, 'first');
+  assert.strictEqual(card.protagonist, '沈砚');
+  assert.strictEqual(card.flaw, '怕被家族再次排除');
+  assert.strictEqual(card.want, '一次证明机会');
+  assert.strictEqual(card.memory, '门关上以前他回头看了一眼');
+  assert.strictEqual(card.cast, '沈砚；第三人称·主角');
   assert.strictEqual(card.targetWords, 3200);
+  assert.deepStrictEqual(
+    card.rows.map((row) => row.key),
+    ['sentence', 'protagonist', 'want', 'memory', 'targetWords']
+  );
+  assert.ok(card.rows[1].value.includes('怕被家族再次排除'));
 
   // 任务书还没字数口径时给默认值，不显示 0
   assert.strictEqual(
-    kickoffCard({ answers: {}, chapter, task: {} }).targetWords,
+    kickoffCard({ answers: {}, chapter: firstChapter, task: {} }).targetWords,
     DEFAULT_TARGET_WORDS
   );
 });
 
-test('你定/跳过：一路取默认值也能拼出能开写的任务书', () => {
-  // 界面上「你定/跳过」就是把每题 defaultAnswer 记成答案，
-  // 这里按同样的口径拼一遍：不只 what 有值，三问的默认答案也都在。
-  const questions = kickoffQuestions({ characters, chapter });
-  const skipped = {};
+test('后续章开工卡：接着写、谁挡着、哪里更糟，不出现主角设定', () => {
+  const card = kickoffCard({
+    answers: { carry: '钥匙到底能开哪一扇门', blocker: '沈崇', worse: '他拿到了钥匙，却再也回不去那个家' },
+    chapter: laterChapter,
+    previous,
+    characters,
+    task: { targetWords: 4000 },
+  });
+  assert.strictEqual(card.stage, 'later');
+  assert.deepStrictEqual(
+    card.rows.map((row) => row.key),
+    ['sentence', 'carry', 'blocker', 'worse', 'targetWords']
+  );
+  assert.strictEqual(card.carry, '钥匙到底能开哪一扇门');
+  assert.strictEqual(card.blocker, '沈崇');
+  assert.strictEqual(card.worse, '他拿到了钥匙，却再也回不去那个家');
+});
+
+test('你定/跳过：首章一路取默认值也能拼出能开写的任务书', () => {
+  const questions = kickoffQuestions({ chapter: firstChapter, characters: [] });
+  const skipped = { sentence: '第 1 章' };
   questions.forEach((question) => {
     skipped[question.key] = question.defaultAnswer;
   });
-  assert.strictEqual(skipped.who, '杨平');
 
   const task = buildKickoffTask({
     answers: skipped,
-    chapter,
+    chapter: firstChapter,
+    characters: [],
     baseTask: { targetWords: 5000 },
   });
-  assert.ok(task.what.includes(chapter.outline));
-  assert.ok(task.what.includes(DEFAULT_ROLE));
-  assert.strictEqual(task.cast, '杨平；第三人称·主角');
-  assert.strictEqual(task.mustKeep, MEMORY_SUGGESTIONS[0]);
+  assert.ok(task.what.includes('第 1 章'));
+  assert.ok(task.what.includes(FIRST_DEFAULTS.protagonist));
+  assert.ok(task.what.includes(FIRST_DEFAULTS.want));
+  assert.strictEqual(task.mustKeep, FIRST_DEFAULTS.memory);
   assert.strictEqual(task.targetWords, 5000);
+  // 不再出现旧版「本章作用：推进」这类占位
+  assert.ok(!task.what.includes('推进'));
+});
+
+test('后续章「就按这个写」：what 带三项，cast 不覆盖作者已有输入', () => {
+  const task = buildKickoffTask({
+    answers: {
+      sentence: laterChapter.outline,
+      carry: '钥匙到底能开哪一扇门',
+      blocker: '沈崇',
+      worse: '他拿到了钥匙，却再也回不去那个家',
+    },
+    chapter: laterChapter,
+    previous,
+    characters,
+    baseTask: { targetWords: 2600, cast: '沈砚；第三人称限知', tone: '克制、白描' },
+  });
+  assert.ok(task.what.includes('接着上一章：钥匙到底能开哪一扇门'));
+  assert.ok(task.what.includes('这章的阻碍：沈崇'));
+  assert.ok(task.what.includes('章末更糟：他拿到了钥匙'));
+  assert.strictEqual(task.cast, '沈砚；第三人称限知');
+  assert.strictEqual(task.targetWords, 2600);
+  assert.strictEqual(task.tone, '克制、白描');
 });
 
 test('没有人物卡时，在场人只写视角，不编一个人名', () => {
   const task = buildKickoffTask({
-    answers: { role: '推进', who: '', memory: '' },
-    chapter,
-    task: { targetWords: 3000 },
+    answers: { protagonist: '', want: '', memory: '' },
+    chapter: firstChapter,
+    characters: [],
+    baseTask: { targetWords: 3000 },
   });
   assert.strictEqual(task.cast, '第三人称·主角');
-  // 没答记忆点就不写「必须保留」，不塞空串占位
-  assert.strictEqual(task.mustKeep, '');
+  // 没答记忆点也会用默认画面，不留空占位
+  assert.strictEqual(task.mustKeep, FIRST_DEFAULTS.memory);
+  assert.strictEqual(task.targetWords, 3000);
 });
 
-test('答案并进 chapterTask：不动作者已经填过的其他字段', () => {
-  const baseTask = {
-    what: '旧的一句话',
-    cast: '杨平',
-    targetWords: 2600,
-    tone: '克制、白描',
-    mustAvoid: '不要雨雪',
-  };
-  const task = buildKickoffTask({
-    answers: { role: '收束', who: '杨俊', memory: '留一句没说完的话' },
-    chapter,
-    baseTask,
-  });
-  assert.strictEqual(task.what, `${chapter.outline}（本章作用：收束）`);
-  assert.strictEqual(task.cast, '杨俊；第三人称·主角');
-  assert.strictEqual(task.mustKeep, '留一句没说完的话');
-  assert.strictEqual(task.targetWords, 2600);
-  // 其余字段原样保留
-  assert.strictEqual(task.tone, '克制、白描');
-  assert.strictEqual(task.mustAvoid, '不要雨雪');
+test('三问状态：答案、进度可整体保存与恢复', () => {
+  const state = emptyKickoffState(firstChapter);
+  assert.strictEqual(state.phase, 'intro');
+  assert.strictEqual(state.index, 0);
+  assert.strictEqual(state.answers.sentence, '第 1 章');
+  assert.deepStrictEqual(state.answers, { sentence: '第 1 章' });
+
+  const chapter2 = emptyKickoffState(laterChapter);
+  assert.strictEqual(chapter2.answers.sentence, laterChapter.outline);
+});
+
+test('章节序号：1 是首章，其余按后续章处理', () => {
+  assert.strictEqual(chapterStage(firstChapter), 'first');
+  assert.strictEqual(chapterStage(laterChapter), 'later');
+  assert.strictEqual(chapterStage({}), 'later');
+});
+
+test('人物卡选项：目标与弱点只作说明，不塞进答案', () => {
+  const choices = characterChoices(characters);
+  assert.deepStrictEqual(
+    choices.map((c) => c.value),
+    ['沈砚', '沈崇']
+  );
+  assert.ok(choices[0].hint.includes('查清父亲旧案'));
+  assert.ok(choices[0].hint.includes('怕被家族再次排除'));
+  assert.strictEqual(defaultCharacter(choices, laterChapter.outline), '沈砚');
+  assert.strictEqual(defaultCharacter([], '沈砚'), '');
 });

@@ -62,6 +62,10 @@ export default function MessageList({
   onApplyDraft,
   onRevertDraft,
   onOpenFullDraft,
+  onRewriteDraftParagraph,
+  onDiscardDraft,
+  onOpenTaskSheet,
+  onHandoffDraftWriter,
   onExcludeMemory,
   onRegenerate,
   onRemember,
@@ -81,6 +85,7 @@ export default function MessageList({
   onChoosePlan,
   onAbandonPlan,
   onEditChain,
+  onBackToKickoff,
   onApplyRepair,
   onKeepRepair,
   onCancelRepair,
@@ -209,6 +214,7 @@ export default function MessageList({
                   onChoose={(optionId) => onChoosePlan?.(msg, optionId)}
                   onAbandon={() => onAbandonPlan?.(msg)}
                   onEditChain={() => onEditChain?.(msg)}
+                  onBackToKickoff={() => onBackToKickoff?.()}
                 />
               )}
 
@@ -232,6 +238,10 @@ export default function MessageList({
                   onApply={() => onApplyDraft?.(msg)}
                   onRevert={() => onRevertDraft?.(msg)}
                   onOpenFull={() => onOpenFullDraft?.(msg)}
+                  onRewriteParagraph={(paragraph) => onRewriteDraftParagraph?.(msg, paragraph)}
+                  onBackToBefore={() => onDiscardDraft?.(msg)}
+                  onOpenTaskSheet={() => onOpenTaskSheet?.()}
+                  onHandoffWriter={() => onHandoffDraftWriter?.(msg)}
                 />
               )}
 

@@ -114,7 +114,7 @@ export default function ChapterCreateModal({ open, workId, chapters, onClose }) 
           value={card.outline}
           onChange={(e) => setField('outline', e.target.value)}
           autoSize={{ minRows: 2, maxRows: 4 }}
-          placeholder="例：杨平随父亲离开温县，途中第一次看见传车"
+          placeholder="例：主角第一次被允许进祠堂，却被告知只能站在门外"
         />
       </div>
 

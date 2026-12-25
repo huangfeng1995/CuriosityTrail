@@ -12,12 +12,12 @@ export const TASK_FIELDS = [
     label: '这一章要发生什么',
     required: true,
     multiline: true,
-    placeholder: '例：杨平随父亲离开温县，在司马府与司马朗告别，途中第一次看见传车',
+    placeholder: '例：主角第一次拿到本该属于自己的东西，却被当场按住',
   },
   {
     key: 'cast',
     label: '谁在场 / 视角',
-    placeholder: '例：杨平、杨俊、司马朗；第三人称限知，跟杨平',
+    placeholder: '例：主角、按住他的长辈；第三人称限知，跟主角',
   },
   {
     key: 'targetWords',

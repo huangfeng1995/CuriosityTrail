@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Input, Button, Spin, Dropdown, App as AntApp } from 'antd';
+import { Input, Button, Spin, Dropdown, Modal, App as AntApp } from 'antd';
 import { SendOutlined, ClearOutlined, LoadingOutlined } from '@ant-design/icons';
 import { History, MoreHorizontal } from 'lucide-react';
 import { useWorkspace } from '../../store/workspace';
@@ -17,6 +17,7 @@ import {
 } from './draftParagraphs';
 import ChapterTaskSheet from './ChapterTaskSheet';
 import ChapterKickoff from './ChapterKickoff';
+import { emptyKickoffState } from './kickoffQuestions';
 import DraftFullScreen from './DraftFullScreen';
 import GenerationResumeCard from './GenerationResumeCard';
 import ResearchPanel from './ResearchPanel';
@@ -110,6 +111,11 @@ export default function AssistantSidebar() {
   const [taskSheetOpen, setTaskSheetOpen] = useState(false);
   // 空章第一屏（我先写 / 三问）用的人物卡。
   const [characters, setCharacters] = useState([]);
+  // 三问的答案与进度由侧栏持有：从「回开工卡」「回任务书」退回来时答案不丢，
+  // 切章也会按章恢复（存 localStorage，与任务书同一套口径）。
+  const [kickoff, setKickoff] = useState(() => emptyKickoffState(null));
+  // 从后续环节退回开工卡时用弹窗展示，不把已经生成的对话清掉。
+  const [kickoffModalOpen, setKickoffModalOpen] = useState(false);
   // 作者选了「我先写」的章节 id：这一章上不再摆开写入口，
   // 换章或正文有内容后自然也不再出现。
   const [kickoffOffFor, setKickoffOffFor] = useState('');
@@ -1137,6 +1143,46 @@ export default function AssistantSidebar() {
     }
   }, [chapter?.id, task]);
 
+  /** 上一章：后续章的三问要从上一章的未解线索起笔。 */
+  const previousChapter = useMemo(() => {
+    const list = Array.isArray(work?.chapters) ? work.chapters : [];
+    const seq = Number(chapter?.seq);
+    if (!Number.isFinite(seq)) return null;
+    return list.find((item) => item && Number(item.seq) === seq - 1) || null;
+  }, [work?.chapters, chapter?.seq]);
+
+  /** 三问按章恢复：答案与进度一起存，退回上一步不会丢。 */
+  useEffect(() => {
+    if (!chapter?.id) return;
+    let saved = null;
+    try {
+      saved = JSON.parse(localStorage.getItem(`ct:chapter-kickoff:${chapter.id}`) || 'null');
+    } catch (e) {
+      saved = null;
+    }
+    const base = emptyKickoffState(chapter);
+    setKickoff(
+      saved && typeof saved === 'object'
+        ? {
+            ...base,
+            ...saved,
+            answers: { ...base.answers, ...(saved.answers || {}) },
+          }
+        : base
+    );
+    // 只跟章节 id：写作过程中 work 频繁变化，不能把作者正在答的题冲掉。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chapter?.id]);
+
+  useEffect(() => {
+    if (!chapter?.id) return;
+    try {
+      localStorage.setItem(`ct:chapter-kickoff:${chapter.id}`, JSON.stringify(kickoff));
+    } catch (e) {
+      // 存不下不影响这一次开写。
+    }
+  }, [chapter?.id, kickoff]);
+
   // 建章卡「建章并开写」：把任务书摊开。监听挂在这里而不是任务书自身，
   // 因为第一册书建第一章时侧栏此前没有章节、任务书还没挂载，
   // 事件必须由一直在的侧栏接住，等章节到位后再带着展开状态渲染。
@@ -1467,6 +1513,71 @@ export default function AssistantSidebar() {
     },
     [replaceBlocks, dispatch, toast, chapter]
   );
+
+  /**
+   * 待定稿「重写这段」：只把这一段退回给写手，其余段落不动。
+   *
+   * 不直接改正文、也不重新生成整章：作者往往只对一两段不满意，
+   * 重写整章会把已经满意的部分一起冲掉。
+   */
+  const rewriteDraftParagraph = useCallback(
+    (msg, paragraph) => {
+      const body = String(paragraph?.text || '').trim();
+      if (!body) return;
+      if (sending) {
+        toast.info('这一轮生成结束后再重写');
+        return;
+      }
+      if (msg.chapterId && chapter?.id && msg.chapterId !== chapter.id) {
+        toast.warning('这条回复属于另一章，切回那一章再重写');
+        return;
+      }
+      send(`只重写这一段，其余段落保持不动：\n${body}`, { roleKey: 'writer' });
+    },
+    [send, sending, toast, chapter?.id]
+  );
+
+  /** 待定稿「回生成前」：丢掉这一版待定稿，正文一个字都没动过。 */
+  const discardDraft = useCallback(
+    (msg) => {
+      if (msg.chapterId && chapter?.id && msg.chapterId !== chapter.id) {
+        toast.warning('这条回复属于另一章，切回那一章再操作');
+        return;
+      }
+      dispatch({
+        type: 'message/update',
+        id: msg.id,
+        patch: { staged: null, draftApplied: false },
+      });
+      toast.info('已回到生成前，正文没有改动');
+    },
+    [dispatch, toast, chapter?.id]
+  );
+
+  /** 待定稿「交给写手」：切到写手并把修改要求放进输入框，不自动发送。 */
+  const handoffDraftToWriter = useCallback(
+    (msg) => {
+      if (sending) {
+        toast.info('这一轮生成结束后再交接');
+        return;
+      }
+      if (msg.chapterId && chapter?.id && msg.chapterId !== chapter.id) {
+        toast.warning('这条回复属于另一章，先切回那一章再交接');
+        return;
+      }
+      dispatch({ type: 'role/set', roleKey: 'writer' });
+      const draftText = `退回重写这一版待定稿：保留情节，把啰嗦的段落收紧，对白加上潜台词。`;
+      setInput((prev) => (prev.trim() ? `${prev.trim()}\n${draftText}` : draftText));
+      window.setTimeout(() => inputRef.current?.focus?.(), 0);
+      toast.success('已切到写手，要求已放进输入框');
+    },
+    [chapter?.id, dispatch, sending, toast]
+  );
+
+  /** 「改任务书再写」：只把任务书摊开，写不写由作者决定。 */
+  const openTaskSheet = useCallback(() => {
+    setTaskSheetOpen(true);
+  }, []);
 
   /**
    * 把 AI 的结构化输出写进正文。
@@ -2219,6 +2330,7 @@ export default function AssistantSidebar() {
 
   // 空章第一屏：正文一个字都没有，这一轮的对话也还没开始。
   // 作者点过「我先写」之后就不再摆出来，免得挡着正文。
+  // 入口跟当前角色走：只有写手才给「开写」，审稿人点开是审稿入口（见输入区）。
   const chapterEmpty = !(blocks || []).some((block) =>
     String(block && block.content ? block.content : '').trim()
   );
@@ -2227,13 +2339,27 @@ export default function AssistantSidebar() {
     chapterEmpty &&
     !messages.length &&
     !streaming &&
-    kickoffOffFor !== chapter.id;
+    kickoffOffFor !== chapter.id &&
+    roleKey === 'writer';
 
   // 全屏预览取的是「当前这条消息」的最新状态：写入、撤销之后
   // 全屏里的页脚也跟着变，不需要关掉重开。
   const draftFullMsg = draftFullFor
     ? messages.find((item) => item.id === draftFullFor && item.staged) || null
     : null;
+
+  /**
+   * 退回开工卡。
+   *
+   * 计划评审没过、或作者想换个说法重来时，不必重走三问：
+   * 直接摊开开工卡，答案还是刚才那一份；改完点「就按这个写」，
+   * 走的是同一个生成流程，对话不会丢。
+   */
+  const openKickoffCard = useCallback(() => {
+    if (!chapter?.id) return;
+    setKickoff((prev) => ({ ...prev, phase: 'card' }));
+    setKickoffModalOpen(true);
+  }, [chapter?.id]);
 
   if (!chapter) {
     return (
@@ -2367,8 +2493,11 @@ export default function AssistantSidebar() {
           <ChapterKickoff
             key={chapter.id}
             chapter={chapter}
+            previous={previousChapter}
             characters={characters}
             task={task}
+            state={kickoff}
+            onStateChange={setKickoff}
             onWriteMyself={() => {
               setKickoffOffFor(chapter.id);
               window.dispatchEvent(new CustomEvent('ct:focus-editor'));
@@ -2391,6 +2520,10 @@ export default function AssistantSidebar() {
           onApplyDraft={applyDraft}
           onRevertDraft={revertDraft}
           onOpenFullDraft={(msg) => setDraftFullFor(msg.id)}
+          onRewriteDraftParagraph={rewriteDraftParagraph}
+          onDiscardDraft={discardDraft}
+          onOpenTaskSheet={openTaskSheet}
+          onHandoffDraftWriter={handoffDraftToWriter}
           onExcludeMemory={excludeMemory}
           onRegenerate={regenerate}
           onRemember={rememberMessage}
@@ -2409,6 +2542,7 @@ export default function AssistantSidebar() {
           onChoosePlan={decidePlan}
           onAbandonPlan={abandonPlan}
           onEditChain={editPlanChain}
+          onBackToKickoff={openKickoffCard}
           onDismissSystem={(msg) => dispatch({ type: 'message/remove', id: msg.id })}
           onApplyRepair={applyShapeRepair}
           onKeepRepair={keepShapeRepair}
@@ -2572,6 +2706,30 @@ export default function AssistantSidebar() {
           onNew={startNewConversation}
         />
       )}
+
+      {/* 退回开工卡：答案沿用刚才那一份，改完直接按同一份任务书重写。 */}
+      <Modal
+        open={kickoffModalOpen}
+        title="开工卡"
+        footer={null}
+        onCancel={() => setKickoffModalOpen(false)}
+        destroyOnClose
+      >
+        <ChapterKickoff
+          chapter={chapter}
+          previous={previousChapter}
+          characters={characters}
+          task={task}
+          state={{ ...kickoff, phase: 'card' }}
+          onStateChange={setKickoff}
+          onWriteMyself={() => setKickoffModalOpen(false)}
+          onStart={(nextTask) => {
+            setKickoffModalOpen(false);
+            setTask(nextTask);
+            startFromTask(nextTask);
+          }}
+        />
+      </Modal>
 
       {/* 待定稿全屏预览：勾选、写入、撤销都复用右栏卡片那一套回调，
           落笔规则只有一份，不会出现「全屏写一遍、卡片再写一遍」。 */}
