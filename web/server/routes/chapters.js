@@ -20,6 +20,7 @@ const progress = require('../services/progress');
 const chapterSummary = require('../services/summaries/chapterSummary');
 const memory = require('../services/memory/indexer');
 const notes = require('../services/memory/notes');
+const memoryExclusions = require('../services/memory/exclusions');
 const plotCards = require('../services/plotCards');
 const planStore = require('../services/agent/planStore');
 const readiness = require('../services/materials/readiness');
@@ -286,6 +287,20 @@ router.put('/:id', async (req, res) => {
         sourceId: req.params.id,
         reason: '章节正文已清空，待重新同步',
       });
+      // 正文没了，这块来源的剔除记录也没有可挡的块了
+      await memoryExclusions.clearBySource({
+        userId: req.userId,
+        sourceType: 'chapter',
+        sourceId: req.params.id,
+      });
+      // 台账里的块必须无条件清掉：记忆功能关着时 scheduleIndex 不排队，
+      // 只靠它的话「清空正文」会留下一批指向空正文的块，
+      // 重新打开记忆后它们又会被召回。
+      memory.scheduleRemove({
+        userId: req.userId,
+        sourceType: 'chapter',
+        sourceId: req.params.id,
+      });
     }
 
     // 正文变了就把新内容排进记忆索引（后台异步，不阻塞保存）
@@ -541,6 +556,12 @@ router.delete('/:id', async (req, res) => {
 
     // 章节没了，它在记忆库里的块也得跟着消失——否则召回会捞到已删的正文
     memory.scheduleRemove({
+      userId: req.userId,
+      sourceType: 'chapter',
+      sourceId: req.params.id,
+    });
+    // 同步清掉这块来源的剔除记录：排除表不该跟着来源删除一直涨
+    await memoryExclusions.clearBySource({
       userId: req.userId,
       sourceType: 'chapter',
       sourceId: req.params.id,

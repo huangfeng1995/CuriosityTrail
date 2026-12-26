@@ -47,6 +47,14 @@ let testUserId = '';
 /** 当前这轮伪造的模型回复 */
 let behavior = null;
 
+/**
+ * 假模型收到的请求体。
+ *
+ * 验收 AC-02 要证明「被剔除的块正文没有进模型请求」——
+ * 只断言 memory 事件还不够：事件是给作者看的，真正喂给模型的是请求体。
+ */
+const modelRequests = [];
+
 /** 当前使用的会话 id。同一作品内的多次对话共用一个会话。 */
 let conversationId = '';
 
@@ -68,6 +76,7 @@ function startFakeModel() {
         } catch (e) {
           body = {};
         }
+        modelRequests.push(body);
 
         const b = behavior || { content: '' };
 
@@ -165,10 +174,13 @@ async function chat(body) {
  * 结果一条都召不回来，测的就不是召回而是"排除"了。
  *
  * @param {string} body 旧章正文（这一章才是召回得出来的）
+ * @param {object} [options]
+ * @param {number} [options.memorySeq] 可召回那一章的序号。默认 1（当前章的前一章）；
+ *   需要排除「上一章原文注入」这条干扰路径时，把它放到当前章之后（如 5）。
  * @returns {Promise<{workId: string, chapterId: string, memoryChapterId: string}>}
  *   `chapterId` 是当前章，`memoryChapterId` 是可召回的旧章
  */
-async function seedIndexedWork(body) {
+async function seedIndexedWork(body, { memorySeq = 1 } = {}) {
   const workId = crypto.randomUUID();
   const chapterId = crypto.randomUUID();
   const memoryChapterId = crypto.randomUUID();
@@ -188,7 +200,7 @@ async function seedIndexedWork(body) {
       memoryChapterId,
       workId,
       '第一章',
-      1,
+      memorySeq,
       body,
       JSON.stringify([{ id: 'b1', type: 'paragraph', content: body }]),
       now,
@@ -422,19 +434,104 @@ test('控制：excludeRefIds 命中的条目不参与这次生成', async () => 
     '林昭握着一枚青铜令牌，站在雨夜的巷口。'
   );
 
+  // 正控制：第一轮必须真的召回一条。第一轮就是空的，第二轮「没有」证明不了任何事。
   const first = await chat({ message: '林昭接下来会怎么做', workId, chapterId });
   const memory = first.find((e) => e.type === 'memory');
-  assert.strictEqual(memory.refs.length, 1);
+  assert.strictEqual(memory.degraded, false, '第一轮不能是降级结果');
+  assert.ok(memory.refs.length >= 1, '第一轮应当召回至少一条');
+  const target = memory.refs[0];
+
+  const done = first.find((e) => e.type === 'done');
+  assert.ok(done && done.messageId, 'done 事件要带助手消息 id');
+
+  // 第二轮带 replaceMessageId：这一轮是「重新生成」，
+  // 上一版回答的对话三层会被整条排掉——不这么做，新抽出来的 conv_raw
+  // 会随机器快慢决定有没有进候选池，用例就会飘。
+  const second = await chat({
+    message: '林昭接下来会怎么做',
+    workId,
+    chapterId,
+    replaceMessageId: done.messageId,
+    excludeRefIds: [target.id],
+  });
+
+  const secondMemory = second.find((e) => e.type === 'memory');
+  assert.strictEqual(secondMemory.degraded, false, '不能用降级来伪装「剔除生效」');
+  assert.ok(
+    !secondMemory.refs.some((ref) => ref.id === target.id),
+    '被剔除的条目不该再出现'
+  );
+});
+
+test('验收 AC-02：剔除后下一轮 memory 事件与模型请求体都不含该块正文', async () => {
+  const marker = `UNIQUE-CH-${crypto.randomUUID()}`;
+  behavior = {
+    content: JSON.stringify({ action: 'comment', content: '好的。', reason: '', citations: [] }),
+  };
+
+  // 可召回的章放在当前章之后（seq=5）：它不是「上一章」，
+  // 前情注入那条路不会把它的正文带进来，剩下的唯一路径就是记忆召回。
+  const { workId, chapterId, memoryChapterId } = await seedIndexedWork(
+    `${marker} 林昭握着一枚青铜令牌，站在雨夜的巷口。`,
+    { memorySeq: 5 }
+  );
+
+  const first = await chat({ message: '林昭接下来会怎么做', workId, chapterId });
+  const firstMemory = first.find((e) => e.type === 'memory');
+  assert.strictEqual(firstMemory.degraded, false);
+  const ref = firstMemory.refs.find((item) => item.sourceId === memoryChapterId);
+  assert.ok(ref, '正控制：第一轮必须召回这一块');
+  assert.ok(ref.preview.includes(marker), '召回的应当是这一块的正文');
+  assert.strictEqual(typeof ref.chunkNo, 'number', 'memory 事件必须带 chunkNo');
+  assert.ok(ref.contentHash, 'memory 事件必须带 contentHash');
+
+  // 契约往返：事件里的 ref 原样 POST（字段名不改就能用）
+  const excludedRes = await server.request('/api/memories/exclusions', {
+    method: 'POST',
+    body: {
+      workId,
+      reason: '验收剔除',
+      items: [
+        {
+          sourceType: ref.sourceType,
+          sourceId: ref.sourceId,
+          chunkNo: ref.chunkNo,
+          contentHash: ref.contentHash,
+        },
+      ],
+    },
+  });
+  assert.strictEqual(excludedRes.status, 200);
+  assert.strictEqual((await excludedRes.json()).excluded, 1);
+
+  const done = first.find((e) => e.type === 'done');
+  modelRequests.length = 0;
 
   const second = await chat({
     message: '林昭接下来会怎么做',
     workId,
     chapterId,
-    excludeRefIds: [memory.refs[0].id],
+    replaceMessageId: done.messageId,
   });
 
   const secondMemory = second.find((e) => e.type === 'memory');
-  assert.strictEqual(secondMemory.refs.length, 0, '被剔除的条目不该再出现');
+  assert.strictEqual(secondMemory.degraded, false, '不能靠降级让用例变绿');
+  assert.ok(
+    !secondMemory.refs.some((item) => item.id === ref.id),
+    'memory 事件不能含被剔除的 ref'
+  );
+
+  const markerHead = marker.slice(0, 40);
+  assert.ok(modelRequests.length > 0, '假模型应当收到请求');
+  const last = modelRequests[modelRequests.length - 1];
+  assert.ok(
+    !JSON.stringify(last.messages || []).includes(markerHead),
+    'assembleContext 产出的 messages 不能含被剔除的块正文'
+  );
+  assert.ok(
+    !JSON.stringify(last).includes(markerHead),
+    '假模型实际收到的请求体不能含被剔除的块正文'
+  );
 });
 
 test('降级：sidecar 挂了对话照常进行，memory 事件标记 degraded', async () => {

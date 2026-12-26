@@ -15,18 +15,25 @@ const test = require('node:test');
 const assert = require('node:assert');
 
 const { setupTempEnv, startServer } = require('./helpers');
+const { startFakeSidecar } = require('./fakeSidecar');
 
 const env = setupTempEnv();
 
 const app = require('../app');
-const { ready, run, all } = require('../database');
+const { ready, run, all, get } = require('../database');
+const config = require('../config');
+const indexer = require('../services/memory/indexer');
+const exclusions = require('../services/memory/exclusions');
 const notes = require('../services/memory/notes');
 const plotCards = require('../services/plotCards');
 const extractor = require('../services/memory/extractor');
+const retriever = require('../services/memory/retriever');
 const { assembleContext } = require('../services/context');
 
 let server;
 let userId;
+let fakeSidecar;
+let originalBaseUrl;
 
 async function seedWork(title = '记忆作用域测试') {
   const workRes = await server.request('/api/works', { method: 'POST', body: { title } });
@@ -54,6 +61,10 @@ async function rowsOf(workId) {
 
 test.before(async () => {
   await ready;
+  fakeSidecar = await startFakeSidecar();
+  originalBaseUrl = config.vikingBaseUrl;
+  config.vikingBaseUrl = fakeSidecar.url;
+
   server = await startServer(app);
   const sessionRes = await server.request('/api/auth/session');
   const session = await sessionRes.json();
@@ -65,6 +76,8 @@ test.before(async () => {
 
 test.after(async () => {
   if (server) await server.close();
+  if (fakeSidecar) await fakeSidecar.close();
+  if (originalBaseUrl) config.vikingBaseUrl = originalBaseUrl;
   env.cleanup();
 });
 
@@ -355,4 +368,233 @@ test('删作品：本作品专用记忆清掉，通用记忆保留', async () =>
     [userId]
   );
   assert.strictEqual(general.length, 1, '通用记忆不随作品删除');
+});
+
+// ---------------------------------------------------------------------------
+// v1.5 来源级联 / 记忆关闭时的清理 / 重新生成回收
+// ---------------------------------------------------------------------------
+
+test('来源删除：排除台账跟着清（章 / 人物）', async () => {
+  const { work, chapter } = await seedWork('排除清理测试');
+  const now = new Date().toISOString();
+  await run(
+    'INSERT INTO characters (id, work_id, name, created_at, modified_at) VALUES (?, ?, ?, ?, ?)',
+    ['excl-char', work.id, '陈默', now, now]
+  );
+
+  await exclusions.add({
+    userId,
+    workId: work.id,
+    items: [{ sourceType: 'chapter', sourceId: chapter.id, scope: 'source' }],
+  });
+  await exclusions.add({
+    userId,
+    workId: work.id,
+    items: [{ sourceType: 'character', sourceId: 'excl-char', scope: 'source' }],
+  });
+
+  const before = await get(
+    'SELECT COUNT(*) AS n FROM memory_exclusions WHERE user_id = ? AND work_id = ?',
+    [userId, work.id]
+  );
+  assert.strictEqual(before.n, 2);
+
+  const delChar = await server.request('/api/characters/excl-char', { method: 'DELETE' });
+  assert.strictEqual(delChar.status, 200);
+
+  const afterChar = await all(
+    "SELECT id FROM memory_exclusions WHERE user_id = ? AND source_type = 'character'",
+    [userId]
+  );
+  assert.strictEqual(afterChar.length, 0, '人物删除后它的排除行必须清掉');
+
+  const delChapter = await server.request(`/api/chapters/${chapter.id}`, { method: 'DELETE' });
+  assert.strictEqual(delChapter.status, 200);
+
+  const afterChapter = await all(
+    "SELECT id FROM memory_exclusions WHERE user_id = ? AND source_type = 'chapter' AND source_id = ?",
+    [userId, chapter.id]
+  );
+  assert.strictEqual(afterChapter.length, 0, '章节删除后它的排除行必须清掉');
+});
+
+test('记忆关闭时删章 / 清空正文：台账块仍然归零，重开也不召回', async () => {
+  const { work, chapter } = await seedWork('记忆开关测试');
+  await server.request(`/api/chapters/${chapter.id}`, {
+    method: 'PUT',
+    body: {
+      blocks: [
+        { id: 'sw-1', type: 'paragraph', content: '林昭握着一枚青铜令牌，站在雨夜的巷口。' },
+      ],
+    },
+  });
+  await indexer.indexSource({
+    userId,
+    workId: work.id,
+    sourceType: 'chapter',
+    sourceId: chapter.id,
+  });
+  const indexed = await get(
+    'SELECT COUNT(*) AS n FROM memory_chunks WHERE user_id = ? AND source_id = ?',
+    [userId, chapter.id]
+  );
+  assert.ok(indexed.n >= 1, '先要有块');
+
+  const originalEnabled = config.memoryEnabled;
+  config.memoryEnabled = false;
+  try {
+    // 清空正文
+    const emptied = await server.request(`/api/chapters/${chapter.id}`, {
+      method: 'PUT',
+      body: { blocks: [] },
+    });
+    assert.strictEqual(emptied.status, 200);
+    await indexer.whenIdle();
+
+    const afterEmpty = await get(
+      'SELECT COUNT(*) AS n FROM memory_chunks WHERE user_id = ? AND source_id = ?',
+      [userId, chapter.id]
+    );
+    assert.strictEqual(afterEmpty.n, 0, '记忆关闭时清空正文也要把台账清干净');
+
+    // 再写正文、建索引，然后在关闭状态下删章
+    await server.request(`/api/chapters/${chapter.id}`, {
+      method: 'PUT',
+      body: {
+        blocks: [
+          { id: 'sw-2', type: 'paragraph', content: '林昭握着一枚青铜令牌，站在雨夜的巷口。' },
+        ],
+      },
+    });
+  } finally {
+    config.memoryEnabled = originalEnabled;
+  }
+
+  await indexer.indexSource({
+    userId,
+    workId: work.id,
+    sourceType: 'chapter',
+    sourceId: chapter.id,
+  });
+  const reindexed = await get(
+    'SELECT COUNT(*) AS n FROM memory_chunks WHERE user_id = ? AND source_id = ?',
+    [userId, chapter.id]
+  );
+  assert.ok(reindexed.n >= 1, '重新打开后可以再建块');
+
+  config.memoryEnabled = false;
+  try {
+    const del = await server.request(`/api/chapters/${chapter.id}`, { method: 'DELETE' });
+    assert.strictEqual(del.status, 200);
+    await indexer.whenIdle();
+  } finally {
+    config.memoryEnabled = originalEnabled;
+  }
+
+  const left = await get(
+    'SELECT COUNT(*) AS n FROM memory_chunks WHERE user_id = ? AND source_id = ?',
+    [userId, chapter.id]
+  );
+  assert.strictEqual(left.n, 0, '记忆关闭时删章也要归零');
+
+  // 重新启用后不召回（来源已经不存在）
+  const recalled = await retriever.retrieve({
+    userId,
+    workId: work.id,
+    query: '林昭握着一枚青铜令牌',
+    excludeChapterId: chapter.id,
+  });
+  assert.strictEqual(recalled.degraded, false);
+  assert.ok(!recalled.refs.some((ref) => ref.sourceId === chapter.id));
+});
+
+test('重新生成回收：只回收该消息派生且无其他来源的 extract 行，不写墓碑', async () => {
+  const { work, chapter } = await seedWork('回收测试');
+  const tombstonesBefore = await get(
+    'SELECT COUNT(*) AS n FROM memory_tombstones WHERE user_id = ?',
+    [userId]
+  );
+
+  // 同一句话来自两条回答：一条临时消息、一条已无其他来源
+  const sameText = '通篇不要用网络流行语';
+  await notes.recordItems({
+    userId,
+    workId: work.id,
+    chapterId: chapter.id,
+    items: [{ text: sameText, scope: 'general' }],
+    origin: 'extract',
+    sourceMessageId: 'msg-a',
+  });
+  await notes.recordItems({
+    userId,
+    workId: work.id,
+    chapterId: chapter.id,
+    items: [{ text: sameText, scope: 'general' }],
+    origin: 'extract',
+    sourceMessageId: 'msg-b',
+  });
+
+  const row = await get(
+    "SELECT id FROM memories WHERE user_id = ? AND scope = 'general' AND text = ?",
+    [userId, sameText]
+  );
+  assert.ok(row, '同一内容只留一行记忆');
+
+  // 删 msg-a：msg-b 还挂着，不能被回收
+  const first = await notes.reclaimBySource({ userId, sourceId: 'msg-a' });
+  assert.strictEqual(first.reclaimed, 0, '还有别的来源时不能回收');
+  const still = await get('SELECT COUNT(*) AS n FROM memories WHERE id = ?', [row.id]);
+  assert.strictEqual(still.n, 1);
+
+  // 删 msg-b：现在没有任何来源，且是 extract → 删行
+  const second = await notes.reclaimBySource({ userId, sourceId: 'msg-b' });
+  assert.strictEqual(second.reclaimed, 1);
+  const gone = await get('SELECT COUNT(*) AS n FROM memories WHERE id = ?', [row.id]);
+  assert.strictEqual(gone.n, 0);
+
+  const tombstonesAfter = await get(
+    'SELECT COUNT(*) AS n FROM memory_tombstones WHERE user_id = ?',
+    [userId]
+  );
+  assert.strictEqual(tombstonesAfter.n, tombstonesBefore.n, '回收不能写墓碑');
+
+  // 回收后可以重新抽取（没有墓碑挡路）
+  const again = await notes.recordItems({
+    userId,
+    workId: work.id,
+    chapterId: chapter.id,
+    items: [{ text: sameText, scope: 'general' }],
+    origin: 'extract',
+    sourceMessageId: 'msg-c',
+  });
+  assert.strictEqual(again.recorded, 1, '回收后同一句可以重新抽取');
+
+  // manual 的记忆不参与回收
+  const manualText = '全篇保持冷峻白描';
+  await notes.recordManualMessage({
+    userId,
+    workId: work.id,
+    chapterId: chapter.id,
+    text: manualText,
+    sourceMessageId: 'msg-manual',
+  });
+  await notes.reclaimBySource({ userId, sourceId: 'msg-manual' });
+  const manualLeft = await get(
+    'SELECT COUNT(*) AS n FROM memories WHERE user_id = ? AND text = ?',
+    [userId, manualText]
+  );
+  assert.strictEqual(manualLeft.n, 1, 'manual 记忆不因为重新生成被删');
+
+  // 历史无 provenance 的行不动
+  const legacyId = 'legacy-no-provenance';
+  await run(
+    `INSERT INTO memories
+       (id, user_id, work_id, scope, source_type, source_id, text, content_hash,
+        status, invalid_reason, origin, created_at, updated_at)
+     VALUES (?, ?, NULL, 'general', '', '', '历史行没有来源', 'legacy-hash', 'active', '', 'extract', ?, ?)`,
+    [legacyId, userId, new Date().toISOString(), new Date().toISOString()]
+  );
+  await notes.reclaimBySource({ userId, sourceId: 'msg-c' });
+  const legacy = await get('SELECT COUNT(*) AS n FROM memories WHERE id = ?', [legacyId]);
+  assert.strictEqual(legacy.n, 1, '没有来源记录的历史行不能被猜着删');
 });
