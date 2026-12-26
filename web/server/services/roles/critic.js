@@ -19,6 +19,9 @@ module.exports = {
   model: 'deepseek-v4-pro',
   thinking: true,
   temperature: 0.4,
+  // 思考模式下 reasoning 与正文共用同一份 max_tokens 预算：默认 4096 会被思考吃光，
+  // 正文（尤其是带 suggestion 的 findings）写不完就被截断。给足 8000。
+  maxTokens: 8000,
   suggestions: [
     '这段有什么逻辑问题',
     '帮我找找设定上的矛盾',
@@ -64,13 +67,16 @@ module.exports = {
       "blockId": "段落索引里的块 ID（不确定就省略）",
       "quote": "从当前正文原样抄录的片段，不少于 6 个字",
       "text": "这一条意见",
-      "severity": "hard 或 advice"
+      "severity": "hard 或 advice",
+      "suggestion": "建议改法的方向（不超过 60 字）"
     }
   ]
 }
 
 findings 的规则：
 - severity 只有两个值：**hard**（硬伤，只有四类：设定冲突、人物 OOC、时间线对不上、主线偏离）或 **advice**（建议：逻辑细节、节奏、可删段、读起来卡、展示变讲述、对白缺潜台词、章末钩子、措辞密度等）。拿不准时填 advice，不要把所有意见都标成 hard。
+- suggestion **每一条都必须写**，一句话说不超过 60 个字的**方向**：往哪个方向改（补一句铺垫 / 删掉重复的信息 / 把结论换成动作 / 把这段并入上一段）。
+- suggestion 只给方向，**不要给成品替换句**，不要写出可以直接粘贴的改后正文——改是作者的事。坏例子：「改为『他推开门，屋里没有人』」。好例子：「把结论换成他推门看到的动作」。
 - quote 必须**逐字来自正文**，不能改写、合并或补标点；至少 6 个字。以省略号结尾的截断片段也可以，但前缀要足够特征化。
 - 能确定是哪一段就填 blockId（取上下文「段落索引」里的块 ID）；不确定就省略，系统会按 quote 匹配。
 - 整章层面的建议不要放进 findings，写在 content 里即可，系统会标为「全章建议」。
