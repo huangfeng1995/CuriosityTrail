@@ -374,12 +374,17 @@ test('删作品：本作品专用记忆清掉，通用记忆保留', async () =>
 // v1.5 来源级联 / 记忆关闭时的清理 / 重新生成回收
 // ---------------------------------------------------------------------------
 
-test('来源删除：排除台账跟着清（章 / 人物）', async () => {
+test('来源删除：排除台账跟着清（章 / 人物 / 设定）', async () => {
   const { work, chapter } = await seedWork('排除清理测试');
   const now = new Date().toISOString();
   await run(
     'INSERT INTO characters (id, work_id, name, created_at, modified_at) VALUES (?, ?, ?, ?, ?)',
     ['excl-char', work.id, '陈默', now, now]
+  );
+  await run(
+    `INSERT INTO settings (id, work_id, category, name, content, created_at, modified_at)
+     VALUES (?, ?, '世界', '许都', '都城', ?, ?)`,
+    ['excl-setting', work.id, now, now]
   );
 
   await exclusions.add({
@@ -392,12 +397,17 @@ test('来源删除：排除台账跟着清（章 / 人物）', async () => {
     workId: work.id,
     items: [{ sourceType: 'character', sourceId: 'excl-char', scope: 'source' }],
   });
+  await exclusions.add({
+    userId,
+    workId: work.id,
+    items: [{ sourceType: 'setting', sourceId: 'excl-setting', scope: 'source' }],
+  });
 
   const before = await get(
     'SELECT COUNT(*) AS n FROM memory_exclusions WHERE user_id = ? AND work_id = ?',
     [userId, work.id]
   );
-  assert.strictEqual(before.n, 2);
+  assert.strictEqual(before.n, 3);
 
   const delChar = await server.request('/api/characters/excl-char', { method: 'DELETE' });
   assert.strictEqual(delChar.status, 200);
@@ -407,6 +417,15 @@ test('来源删除：排除台账跟着清（章 / 人物）', async () => {
     [userId]
   );
   assert.strictEqual(afterChar.length, 0, '人物删除后它的排除行必须清掉');
+
+  const delSetting = await server.request('/api/settings/excl-setting', { method: 'DELETE' });
+  assert.strictEqual(delSetting.status, 200);
+
+  const afterSetting = await all(
+    "SELECT id FROM memory_exclusions WHERE user_id = ? AND source_type = 'setting'",
+    [userId]
+  );
+  assert.strictEqual(afterSetting.length, 0, '设定删除后它的排除行必须清掉');
 
   const delChapter = await server.request(`/api/chapters/${chapter.id}`, { method: 'DELETE' });
   assert.strictEqual(delChapter.status, 200);
