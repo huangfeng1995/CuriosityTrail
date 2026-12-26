@@ -54,13 +54,51 @@ function writeDraftStore(store) {
   }
 }
 
+/** 被作者放弃的整章回复（按章记 id），避免刷新后又变回待定稿。 */
+const DISCARDED_STORAGE_KEY = 'ct:draft-discarded';
+
+function readDiscardedStore() {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = JSON.parse(window.localStorage.getItem(DISCARDED_STORAGE_KEY) || '{}');
+    return raw && typeof raw === 'object' ? raw : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function writeDiscardedStore(map) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(DISCARDED_STORAGE_KEY, JSON.stringify(map));
+  } catch (e) {
+    /* 同上：只影响刷新后的判断 */
+  }
+}
+
 /** 放弃/丢弃这一章的待定稿：本地也删掉，刷新后不该再挂回来。 */
-export function forgetPendingDraft(chapterId) {
+export function forgetPendingDraft(chapterId, messageKey) {
   if (!chapterId) return;
   const store = readDraftStore();
-  if (!store[chapterId]) return;
-  delete store[chapterId];
-  writeDraftStore(store);
+  if (store[chapterId]) {
+    delete store[chapterId];
+    writeDraftStore(store);
+  }
+  if (!messageKey) return;
+  // 记下被放弃的那条回复：刷新后从服务端回放的整章回复不能又被当成新草稿。
+  const map = readDiscardedStore();
+  map[chapterId] = [...new Set([...(map[chapterId] || []), messageKey])].slice(-20);
+  writeDiscardedStore(map);
+}
+
+/** 这条整章回复是不是已经被作者放弃过。 */
+export function isChapterReplyDiscarded(chapterId, msg) {
+  if (!chapterId || !msg) return false;
+  const list = readDiscardedStore()[chapterId] || [];
+  return (
+    (msg.id && list.includes(msg.id)) ||
+    (msg.serverMessageId && list.includes(msg.serverMessageId))
+  );
 }
 
 export default function useChapterDraft() {
@@ -106,17 +144,20 @@ export default function useChapterDraft() {
       // 本地没有草稿（换了浏览器 / 清过缓存）：服务端回放的整章回复
       // 仍应按待定稿进中间，而不是作为一条大卡片留在右栏。
       const list = Array.isArray(messages) ? messages : [];
+      const discarded = readDiscardedStore()[chapter.id] || [];
       const candidate = [...list]
         .reverse()
-        .find(
-          (item) =>
-            item &&
-            item.role === 'assistant' &&
-            !item.staged &&
-            !item.applied &&
-            /^(append|replace|insert)$/.test(item.action || '') &&
-            String(item.content || '').trim().length >= 300
-        );
+        .find((item) => {
+          if (!item || item.role !== 'assistant' || item.staged || item.applied) return false;
+          if (discarded.includes(item.id)) return false;
+          if (discarded.includes(item.serverMessageId)) return false;
+          const content = String(item.content || '').trim();
+          if (!content) return false;
+          // 整章续写 / 不带目标的整章改写都算整章；行内改写留在原处。
+          if (item.action === 'append') return true;
+          if (item.action === 'replace' && !item.target) return true;
+          return content.length >= 300;
+        });
       const rebuilt = candidate ? createDraft(candidate.content) : null;
       if (rebuilt && rebuilt.paragraphs.length >= 2) {
         dispatch({
@@ -306,7 +347,7 @@ export default function useChapterDraft() {
         patch: { staged: null, draftApplied: false },
       });
       // 本地也立刻清掉：刷新后不该把作者已经放弃的草稿再挂回来。
-      forgetPendingDraft(chapter?.id);
+      forgetPendingDraft(chapter?.id, msg.serverMessageId || msg.id);
       toast.info('已回到生成前，正文没有改动');
     },
     [dispatch, toast, chapter, draftMsg]

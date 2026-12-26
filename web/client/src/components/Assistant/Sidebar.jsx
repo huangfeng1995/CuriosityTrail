@@ -1622,7 +1622,7 @@ export default function AssistantSidebar() {
         patch: { staged: null, draftApplied: false },
       });
       // 右栏的「回生成前」也要清掉本地草稿，刷新后不能又冒出来。
-      forgetPendingDraft(chapter?.id);
+      forgetPendingDraft(chapter?.id, msg.serverMessageId || msg.id);
       toast.info('已回到生成前，正文没有改动');
     },
     [dispatch, toast, chapter?.id]

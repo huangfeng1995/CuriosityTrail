@@ -4,12 +4,29 @@ import { Bookmark, BookmarkCheck } from 'lucide-react';
 import ActionCard from './ActionCard';
 import CitationBadge from './CitationBadge';
 import { draftStats } from './draftParagraphs';
+import { isChapterReplyDiscarded } from './useChapterDraft';
 import MemoryPanel from './MemoryPanel';
 import PlanPauseCard from './PlanPauseCard';
 import ToolPanel from './ToolPanel';
 import HandoffCard from './HandoffCard';
 import { handoffContext, handoffFor } from './handoff';
 import EmptyState from '../EmptyState';
+
+/**
+ * 这条回复是不是「一整章」级别。
+ *
+ * 不只看字数：整章续写（append）与不带目标的整章改写（replace）本身就是整章，
+ * 哪怕模型这次只写了百来字，也不该把全文铺回右栏。
+ * 行内改写（replace 带 target）仍按短回复处理，正文就在原处。
+ */
+function isChapterScaleReply(msg) {
+  const action = (msg && msg.action) || '';
+  const content = String((msg && msg.content) || '').trim();
+  if (!content) return false;
+  if (action === 'append') return true;
+  if (action === 'replace' && !(msg && msg.target)) return true;
+  return content.length >= 300;
+}
 
 /**
  * 「记入记忆」按钮。
@@ -310,13 +327,12 @@ export default function MessageList({
                     applied={msg.applied}
                     // 已进入待定稿的回复不走 ActionCard 的直接应用：
                     // 落笔入口只有一个，避免两条路径写出两份正文。
-                    // 已经写入正文的整章回复同样不再把全文铺回右栏：
-                    // 正文在中间，右栏只留「已写入 + 撤销」。
+                    // 已经写入或已放弃的整章回复也不再铺回右栏：
+                    // 正文在中间，右栏只留交互。
                     staged={
                       Boolean(msg.staged) ||
-                      (Boolean(msg.applied) &&
-                        /^(append|replace|insert)$/.test(msg.action || '') &&
-                        String(msg.content || '').trim().length >= 300)
+                      isChapterReplyDiscarded(currentChapterId, msg) ||
+                      (isChapterScaleReply(msg) && Boolean(msg.applied))
                     }
                     onApply={() => onApply?.(msg)}
                     onRevert={() => onRevert?.(msg)}
