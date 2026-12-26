@@ -5,6 +5,7 @@ import {
   PartitionOutlined,
   BulbOutlined,
   DatabaseOutlined,
+  HighlightOutlined,
   MenuFoldOutlined,
 } from '@ant-design/icons';
 
@@ -25,6 +26,8 @@ import {
  * 只有高优先级问题时才在章节行点一个圆点。
  */
 export const PANELS = [
+  // 「标注」排第一：本章有什么要确认的，比人物卡更常用。
+  { key: 'annotations', label: '标注', icon: <HighlightOutlined /> },
   { key: 'characters', label: '人物', icon: <UserOutlined /> },
   { key: 'settings', label: '设定', icon: <BookOutlined /> },
   { key: 'plot', label: '情节', icon: <PartitionOutlined /> },

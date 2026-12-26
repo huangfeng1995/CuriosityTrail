@@ -58,6 +58,9 @@ export default function ChapterTaskSheet({
   sending,
   open: openProp,
   onOpenChange,
+  // 放进弹层时用：不画折叠头，直接把字段摊开。
+  // 右栏从此只留一个紧凑入口，不再常驻一张大表单。
+  embedded = false,
 }) {
   const [innerOpen, setInnerOpen] = useState(false);
   // 给 open 就受控（建章后由侧栏摊开），不给就保持原来的折叠记忆。
@@ -71,6 +74,56 @@ export default function ChapterTaskSheet({
   const ready = isTaskReady(task);
 
   const setField = (key, value) => onChange?.({ ...task, [key]: value });
+
+  const body = (
+    <div className="ct-task-body">
+      {TASK_FIELDS.filter((field) => CORE_KEYS.includes(field.key)).map((field) => (
+        <Field
+          key={field.key}
+          field={field}
+          value={task?.[field.key]}
+          onChange={setField}
+          disabled={sending}
+        />
+      ))}
+
+      <button
+        type="button"
+        className="ct-task-more"
+        onClick={() => setShowMore((v) => !v)}
+      >
+        {showMore ? '收起更多要求' : '更多要求（可选）'}
+      </button>
+
+      {showMore &&
+        TASK_FIELDS.filter((field) => !CORE_KEYS.includes(field.key)).map((field) => (
+          <Field
+            key={field.key}
+            field={field}
+            value={task?.[field.key]}
+            onChange={setField}
+            disabled={sending}
+          />
+        ))}
+
+      <div className="ct-task-actions">
+        {!ready && <span className="ct-task-hint">填上「这一章要发生什么」才能开写</span>}
+        <Button
+          type="primary"
+          size="small"
+          icon={<Play size={13} />}
+          disabled={!ready || disabled}
+          onClick={() => onStart?.()}
+        >
+          {sending ? '生成中…' : '按任务书开写'}
+        </Button>
+      </div>
+    </div>
+  );
+
+  if (embedded) {
+    return <div className="ct-task is-open is-embedded">{body}</div>;
+  }
 
   return (
     <div className={`ct-task${open ? ' is-open' : ''}`}>
@@ -86,51 +139,7 @@ export default function ChapterTaskSheet({
         {open ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
       </button>
 
-      {open && (
-        <div className="ct-task-body">
-          {TASK_FIELDS.filter((field) => CORE_KEYS.includes(field.key)).map((field) => (
-            <Field
-              key={field.key}
-              field={field}
-              value={task?.[field.key]}
-              onChange={setField}
-              disabled={sending}
-            />
-          ))}
-
-          <button
-            type="button"
-            className="ct-task-more"
-            onClick={() => setShowMore((v) => !v)}
-          >
-            {showMore ? '收起更多要求' : '更多要求（可选）'}
-          </button>
-
-          {showMore &&
-            TASK_FIELDS.filter((field) => !CORE_KEYS.includes(field.key)).map((field) => (
-              <Field
-                key={field.key}
-                field={field}
-                value={task?.[field.key]}
-                onChange={setField}
-                disabled={sending}
-              />
-            ))}
-
-          <div className="ct-task-actions">
-            {!ready && <span className="ct-task-hint">填上「这一章要发生什么」才能开写</span>}
-            <Button
-              type="primary"
-              size="small"
-              icon={<Play size={13} />}
-              disabled={!ready || disabled}
-              onClick={() => onStart?.()}
-            >
-              {sending ? '生成中…' : '按任务书开写'}
-            </Button>
-          </div>
-        </div>
-      )}
+      {open && body}
     </div>
   );
 }

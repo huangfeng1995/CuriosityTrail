@@ -834,7 +834,9 @@ export default function ActionCard({
 
       {findingList}
 
-      {body && <div className="ct-action-body">{body}</div>}
+      {/* 整章草稿已经在中间编辑器的待定稿预览层：右栏不再重复整章正文，
+          否则同一段文字在右栏被挤成一条窄列，作者还得来回比对。 */}
+      {body && !staged && <div className="ct-action-body">{body}</div>}
 
       {/* 形态自检 / 后台修订：正文已经交付，这里只给缺口与可选修订版。
           修订版不自动替换，作者点「用修订版」才写回正文。 */}

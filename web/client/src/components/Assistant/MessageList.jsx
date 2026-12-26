@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
-import { Spin } from 'antd';
+import { Button, Spin } from 'antd';
 import { Bookmark, BookmarkCheck } from 'lucide-react';
 import ActionCard from './ActionCard';
 import CitationBadge from './CitationBadge';
-import DraftReviewCard from './DraftReviewCard';
+import { draftStats } from './draftParagraphs';
 import MemoryPanel from './MemoryPanel';
 import PlanPauseCard from './PlanPauseCard';
 import ToolPanel from './ToolPanel';
@@ -226,24 +226,73 @@ export default function MessageList({
                 </div>
               )}
 
-              {/* 整章待定稿：正文生成后先落在这里，逐段接受再写入。
-                  排在 ActionCard 之前——作者先定稿，再看这条回复的元信息。 */}
-              {msg.staged && (
-                <DraftReviewCard
-                  draft={msg.staged}
-                  applied={!!msg.draftApplied}
-                  disabled={!!sending || (msg.chapterId && currentChapterId && msg.chapterId !== currentChapterId)}
-                  onToggle={(paragraphId) => onToggleDraft?.(msg, paragraphId)}
-                  onSetAll={(accepted) => onSetAllDraft?.(msg, accepted)}
-                  onApply={() => onApplyDraft?.(msg)}
-                  onRevert={() => onRevertDraft?.(msg)}
-                  onOpenFull={() => onOpenFullDraft?.(msg)}
-                  onRewriteParagraph={(paragraph) => onRewriteDraftParagraph?.(msg, paragraph)}
-                  onBackToBefore={() => onDiscardDraft?.(msg)}
-                  onOpenTaskSheet={() => onOpenTaskSheet?.()}
-                  onHandoffWriter={() => onHandoffDraftWriter?.(msg)}
-                />
-              )}
+              {/* 整章草稿不再铺在右栏：它已经在中间编辑器的待定稿预览层里。
+                  这里只留一条紧凑操作条——去看、全接受、放弃、写入。 */}
+              {msg.staged && (() => {
+                const stats = draftStats(msg.staged);
+                const applied = !!msg.draftApplied;
+                const disabled =
+                  !!sending ||
+                  (msg.chapterId && currentChapterId && msg.chapterId !== currentChapterId);
+                return (
+                  <div className={`ct-draft-bar${applied ? ' is-applied' : ''}`}>
+                    <span className="ct-draft-bar-title">
+                      {applied ? '整章已写入正文' : '整章草稿在中间编辑器'}
+                    </span>
+                    <span className="ct-draft-bar-meta">
+                      {applied
+                        ? `${stats.total} 段`
+                        : `接受 ${stats.accepted}/${stats.total} 段 · 约 ${stats.chars} 字`}
+                    </span>
+                    <div className="ct-draft-bar-actions">
+                      {applied ? (
+                        <button
+                          type="button"
+                          className="ct-draft-bar-link"
+                          disabled={disabled}
+                          onClick={() => onRevertDraft?.(msg)}
+                        >
+                          撤销这次写入
+                        </button>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            className="ct-draft-bar-link"
+                            disabled={disabled}
+                            onClick={() => onSetAllDraft?.(msg, true)}
+                          >
+                            全接受
+                          </button>
+                          <button
+                            type="button"
+                            className="ct-draft-bar-link"
+                            disabled={disabled}
+                            onClick={() => onDiscardDraft?.(msg)}
+                          >
+                            放弃
+                          </button>
+                          <Button
+                            size="small"
+                            type="primary"
+                            disabled={disabled || stats.accepted === 0}
+                            onClick={() => onApplyDraft?.(msg)}
+                          >
+                            写入正文
+                          </Button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        className="ct-draft-bar-link"
+                        onClick={() => onOpenTaskSheet?.()}
+                      >
+                        任务书
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {msg.action && msg.action !== 'none' ? (
                 <>

@@ -19,6 +19,7 @@ import { createBlock, countChars } from './blocks';
 import { assessRewrite } from './writebackGuard';
 import { diffInline, renderDiff } from './inlineDiff';
 import { collectCriticFindings } from '../Assistant/findings';
+import { buildChapterAnnotations } from '../Sidebar/chapterAnnotations';
 import { countBlockWords, formatWords } from '../../utils/wordCount';
 import { readinessBadge } from './materialsReadinessView';
 
@@ -27,6 +28,8 @@ const MIN_OUTLINE_CHARS = 40;
 import Block from './Block';
 import BlockPalette from './BlockPalette';
 import BlockToolbar, { ACTIONS as INLINE_ACTIONS } from './BlockToolbar';
+import DraftPreviewLayer from './DraftPreviewLayer';
+import useChapterDraft from '../Assistant/useChapterDraft';
 import ChapterRecap from './ChapterRecap';
 import ExportDialog from '../ExportDialog';
 import StoryChainPanel from './StoryChainPanel';
@@ -131,6 +134,58 @@ export default function ChapterEditor() {
   } = useWorkspace();
 
   const autoPreparedRef = useRef(new Set());
+
+  // 本章待定稿：整章草稿直接摊在正文上方，作者不点「应用」也能读完。
+  // 勾选/写入/撤销与右栏的紧凑操作条共用同一份逻辑（useChapterDraft）。
+  const chapterDraft = useChapterDraft();
+  const { draft: pendingDraft, applied: draftApplied } = chapterDraft;
+  // 待定稿里的段落级边注：质量提示与审稿意见。改动账本由左栏面板负责拉取，
+  // 这里不重复发请求——中间只需要「这一段有没有要注意的」。
+  const previewAnnotations = useMemo(() => {
+    if (!pendingDraft) return [];
+    const findings = collectCriticFindings(messages, blocks);
+    return buildChapterAnnotations({
+      draft: pendingDraft,
+      blocks,
+      findings,
+      changes: [],
+    }).annotations;
+  }, [pendingDraft, messages, blocks]);
+  // 左栏「本章标注」点一条后，这里负责滚到对应段落并高亮一段时间。
+  const [locatedParagraphId, setLocatedParagraphId] = useState('');
+  const locateTimerRef = useRef(null);
+
+  useEffect(() => {
+    const onLocate = (event) => {
+      const detail = event?.detail || {};
+      const { paragraphId, blockId } = detail;
+      if (paragraphId) {
+        setLocatedParagraphId(paragraphId);
+        window.requestAnimationFrame(() => {
+          const el = document.querySelector(
+            `[data-draft-paragraph="${paragraphId}"]`
+          );
+          el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        });
+        clearTimeout(locateTimerRef.current);
+        locateTimerRef.current = window.setTimeout(
+          () => setLocatedParagraphId(''),
+          6000
+        );
+        return;
+      }
+      if (blockId) {
+        const el = document.querySelector(`[data-block-id="${blockId}"]`);
+        el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        setActiveBlockId(blockId);
+      }
+    };
+    window.addEventListener('ct:locate-annotation', onLocate);
+    return () => {
+      window.removeEventListener('ct:locate-annotation', onLocate);
+      clearTimeout(locateTimerRef.current);
+    };
+  }, []);
 
   // P4：打开空章节时自动体检一次素材；只补 agent 能补的缺口，不挡写作。
   useEffect(() => {
@@ -1298,29 +1353,70 @@ export default function ChapterEditor() {
           最后一条被裁在半格中间，就成了一条时有时无、位置随内容浮动的横线。 */}
       <div ref={editorRef} className="ct-editor-scroll">
         <div className="ct-editor-body">
-          <div className="ct-editor-blocks ct-ruled">
-            {blocks.map((block, index) => (
-              <Block
-                key={block.id}
-                block={block}
-                index={index}
-                total={blocks.length}
-                isActive={activeBlockId === block.id}
-                highlightWords={cardHighlight?.words || null}
-                findings={findingsByBlock.get(block.id) || []}
-                activeFindingKey={activeFindingKey}
-                highlightFindingKey={hoverFindingKey}
-                focusSeq={findingFocusSeq}
-                onFindingClick={focusFinding}
-                onFocus={() => setActiveBlockId(block.id)}
-                onChange={(patch) => handleBlockChange(block.id, patch)}
-                onSelect={handleSelect}
-                onDelete={() => handleDelete(block.id)}
-                onMove={(offset) => handleMove(block.id, offset)}
-                onConvert={(id, type) => handleConvert(id, type)}
-              />
-            ))}
-          </div>
+          {pendingDraft ? (
+            <DraftPreviewLayer
+              draft={pendingDraft}
+              applied={draftApplied}
+              disabled={chapterDraft.disabled}
+              chapterLabel={chapter?.seq ? `第 ${chapter.seq} 章` : ''}
+              annotations={previewAnnotations}
+              locatedParagraphId={locatedParagraphId}
+              onToggle={chapterDraft.toggle}
+              onSetAll={chapterDraft.setAll}
+              onApply={chapterDraft.apply}
+              onRevert={chapterDraft.revert}
+              onDiscard={chapterDraft.discard}
+              onRewrite={(paragraph) =>
+                window.dispatchEvent(
+                  new CustomEvent('ct:rewrite-draft-paragraph', {
+                    detail: {
+                      msgId: chapterDraft.draftMsg?.id,
+                      paragraphId: paragraph?.id,
+                    },
+                  })
+                )
+              }
+              onOpenTaskSheet={() =>
+                window.dispatchEvent(new CustomEvent('ct:open-task-sheet'))
+              }
+              onOpenAnnotations={() =>
+                window.dispatchEvent(new CustomEvent('ct:open-annotations'))
+              }
+            />
+          ) : null}
+
+          {pendingDraft &&
+          blocks.every(
+            (block) => block && block.type === 'paragraph' && !String(block.content || '').trim()
+          ) ? (
+            <p className="ct-pending-placeholder">
+              应用后，正文会写在这里。
+            </p>
+          ) : (
+            <div className="ct-editor-blocks ct-ruled">
+              {blocks.map((block, index) => (
+                <Block
+                  key={block.id}
+                  block={block}
+                  index={index}
+                  total={blocks.length}
+                  isActive={activeBlockId === block.id}
+                  highlightWords={cardHighlight?.words || null}
+                  findings={findingsByBlock.get(block.id) || []}
+                  activeFindingKey={activeFindingKey}
+                  highlightFindingKey={hoverFindingKey}
+                  focusSeq={findingFocusSeq}
+                  onFindingClick={focusFinding}
+                  onFocus={() => setActiveBlockId(block.id)}
+                  onChange={(patch) => handleBlockChange(block.id, patch)}
+                  onSelect={handleSelect}
+                  onDelete={() => handleDelete(block.id)}
+                  onMove={(offset) => handleMove(block.id, offset)}
+                  onConvert={(id, type) => handleConvert(id, type)}
+                />
+              ))}
+            </div>
+          )}
 
           <BlockPalette onAdd={(type) => handleAdd(type)} />
         </div>

@@ -4505,7 +4505,12 @@ body.ct-resizing * {
 }
 .ct-draft-text {
   flex: 1;
+  min-width: 0;
   white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  /* 待定稿正文永远横排：窄栏里被挤成一字一列是 bug，不是排版风格。 */
+  writing-mode: horizontal-tb;
 }
 /* 每段末尾的「重写这段」：只把这一段退回给写手，不重写整章。 */
 .ct-draft-rewrite {
@@ -9605,4 +9610,524 @@ textarea.ant-input:-webkit-autofill {
 }
 .ct-export-summary strong {
   color: var(--cinnabar);
+}
+
+/* ============================================================
+   v1.3：正文回中间、左侧本章标注、右侧降噪
+   ============================================================ */
+
+/* ---- 中间编辑器的待定稿预览层 ----
+   写手写完后整章草稿先落在这里：不点「写入正文」也能通读全文，
+   逐段接受/拒绝，写入后才进正式正文。 */
+.ct-pending {
+  margin: 0 0 18px;
+  padding: 12px 14px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--ct-r-card);
+  background: var(--bg-elevated);
+  min-width: 0;
+}
+.ct-pending-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ct-pending-head-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.ct-pending-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--accent-dim);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.ct-pending-meta {
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+.ct-pending-tools {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ct-pending-tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ct-pending-tool:hover:not(:disabled) {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-dim);
+}
+.ct-pending-tool:disabled {
+  color: var(--text-quaternary);
+  cursor: default;
+}
+.ct-pending-tool.is-quiet {
+  border-color: transparent;
+  color: var(--text-tertiary);
+}
+.ct-pending-done {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--bamboo);
+}
+.ct-pending-hint {
+  margin: 8px 0 10px;
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: var(--text-tertiary);
+}
+.ct-pending-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ct-pending-item {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr) 82px;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-faint);
+  border-radius: 8px;
+  background: var(--bg-container);
+  min-width: 0;
+  box-sizing: border-box;
+  transition:
+    background-color 0.2s ease,
+    box-shadow 0.2s ease,
+    opacity 0.2s ease;
+}
+.ct-pending-item.is-rejected {
+  opacity: 0.5;
+  background: var(--bg-sunken);
+}
+.ct-pending-item.is-rejected .ct-pending-text {
+  text-decoration: line-through;
+  text-decoration-color: var(--text-quaternary);
+}
+.ct-pending-item.is-located {
+  box-shadow: inset 0 0 0 2px var(--accent);
+  background: var(--accent-dim);
+}
+.ct-pending-seq {
+  font-size: 11px;
+  color: var(--text-quaternary);
+  text-align: right;
+  padding-top: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.ct-pending-body {
+  min-width: 0;
+}
+.ct-pending-text {
+  /* 横排是硬约束：中栏再窄也按行折，不能出现一字一行。 */
+  writing-mode: horizontal-tb;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  font-family: var(--font-serif);
+  font-size: 15px;
+  line-height: 1.92;
+  color: var(--text-primary);
+}
+.ct-pending-notes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 7px;
+}
+.ct-pending-note {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  line-height: 1.6;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+}
+.ct-pending-note.is-question {
+  background: var(--amber-dim);
+  color: var(--amber);
+}
+.ct-pending-note.is-quality {
+  background: var(--accent-dim);
+  color: var(--accent);
+}
+.ct-pending-note.is-change {
+  background: var(--bamboo-dim);
+  color: var(--bamboo);
+}
+.ct-pending-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+.ct-pending-rewrite {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ct-pending-rewrite:hover:not(:disabled) {
+  color: var(--accent);
+}
+.ct-pending-check {
+  margin-top: 2px;
+}
+.ct-pending-foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 10px;
+}
+.ct-pending-placeholder {
+  margin: 4px 0 12px;
+  padding: 22px 12px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-quaternary);
+}
+
+/* ---- 左栏「本章标注」 ---- */
+.ct-annot {
+  padding: 10px 12px 14px;
+  min-width: 0;
+}
+.ct-annot-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+.ct-annot-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.ct-annot-count {
+  display: inline-flex;
+  align-items: center;
+  height: 17px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--amber-dim);
+  color: var(--amber);
+  font-size: 10.5px;
+}
+.ct-annot-source {
+  font-size: 10.5px;
+  color: var(--text-quaternary);
+}
+.ct-annot-refresh {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+.ct-annot-refresh:hover {
+  color: var(--accent);
+  background: var(--accent-dim);
+}
+.ct-annot-group {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-faint);
+}
+.ct-annot-group-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.ct-annot-group-seq {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+.ct-annot-group-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ct-annot-locate {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+.ct-annot-locate:hover:not(:disabled) {
+  color: var(--accent);
+  background: var(--accent-dim);
+}
+.ct-annot-locate:disabled {
+  color: var(--text-quaternary);
+  cursor: default;
+}
+.ct-annot-items {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.ct-annot-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--bg-container);
+  border-left: 2px solid var(--border);
+  min-width: 0;
+}
+.ct-annot-item.is-question {
+  border-left-color: var(--amber);
+}
+.ct-annot-item.is-quality {
+  border-left-color: var(--accent);
+}
+.ct-annot-item.is-change {
+  border-left-color: var(--bamboo);
+}
+.ct-annot-kind {
+  flex: 0 0 auto;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--bg-hover);
+  color: var(--text-tertiary);
+  font-size: 10px;
+  line-height: 1.7;
+  white-space: nowrap;
+}
+.ct-annot-item-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border: 0;
+  padding: 0;
+  background: none;
+  text-align: left;
+}
+.ct-annot-item-body.is-link {
+  cursor: pointer;
+}
+.ct-annot-item-title {
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--text-primary);
+  word-break: break-word;
+}
+.ct-annot-item-detail {
+  font-size: 10.5px;
+  line-height: 1.55;
+  color: var(--text-tertiary);
+  word-break: break-word;
+}
+
+/* ---- 右侧降噪：窄而统一，只留交互 ---- */
+.ct-msgs {
+  gap: 10px;
+}
+.ct-msgs .ct-action-card,
+.ct-msgs .ct-draft-bar,
+.ct-msgs .ct-handoff,
+.ct-msgs .ct-plan-pause {
+  width: 100%;
+  box-sizing: border-box;
+}
+.ct-action-head {
+  padding: 6px 9px;
+}
+.ct-action-body {
+  writing-mode: horizontal-tb;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.78;
+}
+/* AI 的普通回复不再套一张米色大卡：对话就该像对话。
+   需要落笔的回复仍由 ActionCard 承载。 */
+.ct-msgs .ct-msg-bubble.is-ai {
+  background: transparent;
+  border: 0;
+  padding: 0 2px;
+  border-radius: 0;
+}
+.ct-draft-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 0 0 8px;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  font-size: 11.5px;
+}
+.ct-draft-bar.is-applied {
+  border-color: var(--bamboo);
+}
+.ct-draft-bar-title {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.ct-draft-bar-meta {
+  color: var(--text-tertiary);
+}
+.ct-draft-bar-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ct-draft-bar-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ct-draft-bar-link:disabled {
+  color: var(--text-quaternary);
+  cursor: default;
+}
+.ct-task-entry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+}
+.ct-task-entry:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.ct-task-entry:disabled {
+  color: var(--text-quaternary);
+  cursor: default;
+}
+.ct-task-entry-hint {
+  margin-left: auto;
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+}
+
+/* 左栏灵感空态：有明确标题和一句说明，不靠一个孤立的符号占位。 */
+.ct-insp-empty {
+  margin: 10px 0 0;
+  padding: 14px 12px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  background: var(--bg-container);
+}
+.ct-insp-empty-title {
+  margin: 0 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.ct-insp-empty .ct-hint {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.75;
+  color: var(--text-tertiary);
+}
+
+/* 窄屏：待定稿逐段横排，操作区折到第二行，不压正文列宽。 */
+@media (max-width: 760px) {
+  .ct-pending-item {
+    grid-template-columns: 20px minmax(0, 1fr);
+  }
+  .ct-pending-side {
+    grid-column: 2;
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+  .ct-pending-text {
+    font-size: 14px;
+  }
 }

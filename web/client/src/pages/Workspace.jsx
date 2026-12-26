@@ -19,6 +19,8 @@ import SettingPanel from '../components/Sidebar/SettingPanel';
 import InspirationPanel from '../components/Sidebar/InspirationPanel';
 import PlotCardPanel from '../components/Sidebar/PlotCardPanel';
 import MemoryManagePanel from '../components/Sidebar/MemoryManagePanel';
+import AnnotationPanel from '../components/Sidebar/AnnotationPanel';
+import { pickDraftMessage } from '../components/Assistant/draftSelection';
 import PanelNav, { PANELS } from '../components/Sidebar/PanelNav';
 import usePendingProposals from '../components/Sidebar/usePendingProposals';
 import useRuleIssues, { groupHighIssues } from '../components/Sidebar/ruleIssues';
@@ -50,17 +52,30 @@ export default function Workspace() {
   } = useWorkspace();
   const [leftOpen, setLeftOpen] = useState(false);
   const [rightOpen, setRightOpen] = useState(false);
-  // 左栏四个资料面板。原先的「检查」面板已移除：它与右栏审稿人重复，
+  // 左栏面板。原先的「检查」面板已移除：它与右栏审稿人重复，
   // 规则检查改为后台静默跑，只有高优先级问题时才在章节行点一个圆点。
-  // 只认这四个 key——即使旧状态里残留 'check'，也会落回「人物」，
+  // 只认这几个 key——即使旧状态里残留 'check'，也会落回「人物」，
   // 不会渲染出一块空白面板。
-  const PANEL_KEYS = ['characters', 'settings', 'plot', 'inspirations', 'memories'];
+  const PANEL_KEYS = ['annotations', 'characters', 'settings', 'plot', 'inspirations', 'memories'];
   const [panelKey, setPanelKey] = useState('characters');
   const activePanelKey = PANEL_KEYS.includes(panelKey) ? panelKey : 'characters';
   const isMobile = useIsNarrow();
   const { widths, collapsed, setRight, snapRight, reset, toggleLeft, toggleRight } = useColumnWidths();
   const { focusMode, setFocusMode, setCurrentWorkId } = useFocus();
   const { message: toast } = AntApp.useApp();
+
+  // 待定稿一出现，左栏自动切到「本章标注」：作者不用先猜哪个面板有内容。
+  // 只在待定稿 id 变化时切一次，作者随后手动切走不会被反复拽回来。
+  const activeDraft = useMemo(
+    () => pickDraftMessage(messages, chapter?.id),
+    [messages, chapter?.id]
+  );
+  const lastDraftIdRef = useRef('');
+  useEffect(() => {
+    const id = activeDraft?.id || '';
+    if (id && id !== lastDraftIdRef.current) setPanelKey('annotations');
+    lastDraftIdRef.current = id;
+  }, [activeDraft?.id]);
 
   // 专注模式是覆盖层，不碰 collapsed。
   // collapsed 是作者平时的折叠偏好（持久化在 localStorage），
@@ -253,6 +268,8 @@ export default function Workspace() {
 
   // 当前面板内容。key 变化时用 key 强制重挂载，配合 CSS 做淡入过渡。
   const panelContent = {
+    // 「标注」排在最前：写手交付后作者第一件事是看这一章哪里要确认。
+    annotations: <AnnotationPanel />,
     characters: <CharacterPanel workId={work?.id} proposals={proposalsByKind('character')} />,
     settings: <SettingPanel workId={work?.id} proposals={proposalsByKind('setting')} />,
     plot: (

@@ -1586,6 +1586,20 @@ export default function AssistantSidebar() {
     [send, sending, toast, chapter?.id]
   );
 
+  // 中间预览层点「重写这段」：事件从编辑区过来，发送逻辑仍留在侧栏，
+  // 不把 send 再复制一份到编辑器里。
+  useEffect(() => {
+    const onRewriteDraftParagraph = (event) => {
+      const { msgId, paragraphId } = event?.detail || {};
+      const msg = messages.find((item) => item.id === msgId);
+      const paragraph = msg?.staged?.paragraphs?.find((item) => item.id === paragraphId);
+      if (msg && paragraph) rewriteDraftParagraph(msg, paragraph);
+    };
+    window.addEventListener('ct:rewrite-draft-paragraph', onRewriteDraftParagraph);
+    return () =>
+      window.removeEventListener('ct:rewrite-draft-paragraph', onRewriteDraftParagraph);
+  }, [messages, rewriteDraftParagraph]);
+
   /** 待定稿「回生成前」：丢掉这一版待定稿，正文一个字都没动过。 */
   const discardDraft = useCallback(
     (msg) => {
@@ -2699,15 +2713,40 @@ export default function AssistantSidebar() {
             正文为空时按钮禁用，不发空审请求。
             空章第一屏已经有三问，同一屏不再摆任务书——两张表并排只会让人不知道从哪开始。 */}
         {roleKey === 'writer' && !showKickoff ? (
-          <ChapterTaskSheet
-            task={task}
-            onChange={setTask}
-            onStart={startFromTask}
-            sending={sending}
-            disabled={!chapter?.id}
-            open={taskSheetOpen}
-            onOpenChange={setTaskSheetOpen}
-          />
+          // 右栏只留一个紧凑入口：整张任务书放进弹层，平时不占一屏。
+          <>
+            <button
+              type="button"
+              className="ct-task-entry"
+              disabled={!chapter?.id}
+              onClick={() => setTaskSheetOpen(true)}
+            >
+              本章任务书
+              <span className="ct-task-entry-hint">
+                {isTaskReady(task) ? '已填写，点开修改' : '点开填这一章要发生什么'}
+              </span>
+            </button>
+            <Modal
+              open={taskSheetOpen}
+              title="本章任务书"
+              footer={null}
+              width={520}
+              destroyOnClose
+              onCancel={() => setTaskSheetOpen(false)}
+            >
+              <ChapterTaskSheet
+                embedded
+                task={task}
+                onChange={setTask}
+                sending={sending}
+                disabled={!chapter?.id}
+                onStart={(nextTask) => {
+                  setTaskSheetOpen(false);
+                  startFromTask(nextTask || task);
+                }}
+              />
+            </Modal>
+          </>
         ) : roleKey === 'critic' ? (
           <div className="ct-review-entry">
             <span className="ct-review-entry-text">

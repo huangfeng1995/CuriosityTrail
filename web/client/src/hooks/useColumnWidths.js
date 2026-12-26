@@ -2,11 +2,12 @@ import { useCallback, useEffect, useState } from 'react';
 
 // 2026-11-03 栏宽默认值下调（左 288→240、右 352→288），
 // 2026-11-13 右栏改回按视口算（作者反馈「内容挤在一条窄列」）。
-// 键名跟着升到 v3：旧键记的是老默认值，直接沿用会让老用户永远看不到新默认，
-// 所以旧键只读一次做迁移后即删除。
-const STORAGE_KEY = 'ct.workspace.columns.v3';
-const PREV_STORAGE_KEY = 'ct.workspace.columns.v2';
-const LEGACY_STORAGE_KEY = 'ct.workspace.columns';
+// 2026-12-26（v1.3）右栏回归窄栏：正文回中间后，右栏只放对话与操作，
+// 默认再收一档。键名跟着升到 v4：v3 里存的可能是上一代的宽默认值，
+// 只迁移「作者确实手动拖过」的值。
+const STORAGE_KEY = 'ct.workspace.columns.v4';
+const PREV_STORAGE_KEY = 'ct.workspace.columns.v3';
+const LEGACY_STORAGE_KEY = 'ct.workspace.columns.v2';
 const COLLAPSE_KEY = 'ct.workspace.collapsed';
 
 /**
@@ -33,7 +34,7 @@ export const LEFT_WIDTH = 240;
 const RIGHT_STOPS = [336, 380, 420, 480, 560];
 const SNAP_THRESHOLD = 24;
 
-const DEFAULTS = { left: LEFT_WIDTH, right: 288 };
+const DEFAULTS = { left: LEFT_WIDTH, right: 304 };
 /** v1 时代的默认宽度。用来判断旧值到底是"没动过"还是"手动拖过"。 */
 const LEGACY_DEFAULTS = { left: 288, right: 352 };
 /** v2 时代的右栏默认宽度，迁移时用来识别「没拖过」。 */
@@ -41,13 +42,16 @@ const PREV_RIGHT_DEFAULT = 288;
 const COLLAPSED_DEFAULTS = { left: false, right: false };
 
 /**
- * 右栏默认宽度：按视口比例走，夹在 336–420 之间。
- *
- * 固定 288 在大屏上只占不到两成，对话与卡片被挤成一条窄列；
- * 按比例的默认值在大屏给足位置，窄屏也不会把正文挤没。
- * 下限 336 卡在角色标签「只显示图标」的阈值上——默认状态下五个名字都看得见。
+ * 右栏默认宽度：正文回到中间后，右栏只承载对话与操作，
+ * 按视口比例走并夹在 304–368：大屏不抢正文，窄屏也放得下角色标签。
  */
 function defaultRightWidth() {
+  const vw = typeof window === 'undefined' ? 1440 : window.innerWidth;
+  return Math.min(Math.max(Math.round(vw * 0.2), 304), 368);
+}
+
+/** v3 时代的默认宽度：迁移时用来判断作者有没有手动拖过右栏。 */
+function prevDefaultRightWidth() {
   const vw = typeof window === 'undefined' ? 1440 : window.innerWidth;
   return Math.min(Math.max(Math.round(vw * 0.23), 336), 420);
 }
@@ -60,7 +64,7 @@ const clamp = (v, { min, max }) => Math.min(Math.max(v, min), max);
 /**
  * 读初始宽度。
  *
- * 先读 v3；没有 v3 依次看 v2、v1 旧键做一次性迁移：
+ * 先读 v4；没有 v4 依次看 v3、v2 旧键做一次性迁移：
  * - 旧值和那一代的默认值完全一样 → 用户没拖过，换成当前默认；
  * - 任何一栏和旧默认不同 → 视为手动拖过，保留手动值。
  * 旧键在挂载后即删除，迁移只发生一次。
@@ -82,8 +86,8 @@ function readStoredWidths() {
     // 存储不可用（隐私模式）就往下走默认值
   }
 
-  // v2 → v3：右栏还停在上一个默认值 288 的，说明作者没拖过，
-  // 换成按视口算的新默认；拖过的值一律原样保留。
+  // v3 → v4：右栏还停在上一代默认宽度的，说明作者没拖过，
+  // 换成更窄的新默认；拖过的值一律原样保留。
   try {
     const prevRaw = localStorage.getItem(PREV_STORAGE_KEY);
     if (prevRaw) {
@@ -91,7 +95,7 @@ function readStoredWidths() {
       const right = clamp(Number(prev.right) || PREV_RIGHT_DEFAULT, LIMITS.right);
       return {
         left: LEFT_WIDTH,
-        right: right === PREV_RIGHT_DEFAULT ? fallback.right : right,
+        right: right === prevDefaultRightWidth() ? fallback.right : right,
       };
     }
   } catch {
