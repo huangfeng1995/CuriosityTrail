@@ -10,9 +10,9 @@ import {
 } from './kickoffQuestions';
 
 /**
- * 空章第一屏：先写，还是让写手问三个问题。
+ * 空章第一屏：先写，还是让写手问四个问题。
  *
- * 三问一次只问一题（带 1/3 进度），每题都有默认答案，
+ * 四问一次只问一题（带 1/4 进度），每题都有具体默认答案，
  * 「你定/跳过」就能一路走到开工卡；开工卡再并进现有 chapterTask 开写。
  *
  * 状态由父级持有（state + onStateChange）：作者从后续环节
@@ -123,7 +123,7 @@ export default function ChapterKickoff({
           <span className="ct-kickoff-badge">空章</span>
           <h3 className="ct-kickoff-title">{chapter?.title || '这一章'}还没动笔</h3>
           <p className="ct-kickoff-desc">
-            可以直接写，也可以先答三个问题——写手会照着你的答案起笔，不用再填一整张任务书。
+            可以直接写，也可以先答四个问题——写手会照着你的答案起笔，不用再填一整张任务书。
           </p>
         </div>
         <div className="ct-kickoff-actions">
@@ -143,7 +143,7 @@ export default function ChapterKickoff({
               icon={<MessagesSquare size={14} />}
               onClick={() => patch({ phase: 'question', index: 0, draft: '' })}
             >
-              让写手问我三个问题
+              让写手问我四个问题
             </Button>
           )}
         </div>
@@ -328,7 +328,7 @@ export default function ChapterKickoff({
             });
           }}
         >
-          回到三问
+          回到四问
         </Button>
         <span className="ct-kickoff-spacer" />
         <Button

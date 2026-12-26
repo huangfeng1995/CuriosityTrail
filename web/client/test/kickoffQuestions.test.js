@@ -1,9 +1,9 @@
 /**
- * 开写前三问与开工卡。
+ * 开写前四问与开工卡。
  *
- * 验的是作者不填也能开写的底线：
- *   - 首章与后续章问的不是同一组问题；
- *   - 三题一屏一题，进度 1/3 → 3/3，每题都有默认答案；
+ * 验的是作者不填也能开写的底线，以及问题本身「和这一章有关」：
+ *   - 首章与后续章各四问，一题一卡，进度 1/4 → 4/4；
+ *   - 每题都有具体默认答案，不是「主角」「某人」这类占位名；
  *   - 「你定/跳过」用默认值也能拼出一份能开写的任务书；
  *   - 答案并进现有 chapterTask 字段，不新增协议字段。
  */
@@ -14,14 +14,15 @@ import assert from 'node:assert';
 import {
   CARRY_SUGGESTIONS,
   FIRST_DEFAULTS,
+  HOOK_SUGGESTIONS,
   LATER_DEFAULTS,
-  MEMORY_SUGGESTIONS,
   WANT_SUGGESTIONS,
   buildKickoffTask,
   chapterStage,
   characterChoices,
   characterFlaw,
   defaultCharacter,
+  defaultConflict,
   defaultSentence,
   emptyKickoffState,
   kickoffCard,
@@ -62,22 +63,37 @@ const previous = {
   }),
 };
 
-test('首章三问：主角、想要或逃离、章末画面，默认值齐全', () => {
+test('首章四问：主角、要做成什么、第一处冲突、章末画面', () => {
   const questions = kickoffQuestions({ chapter: firstChapter, characters: [] });
-  assert.strictEqual(questions.length, 3);
+  assert.strictEqual(questions.length, 4);
   assert.deepStrictEqual(
     questions.map((q) => `${q.step}/${q.total}`),
-    ['1/3', '2/3', '3/3']
+    ['1/4', '2/4', '3/4', '4/4']
   );
   assert.deepStrictEqual(
     questions.map((q) => q.key),
-    ['protagonist', 'want', 'memory']
+    ['protagonist', 'want', 'conflict', 'hook']
   );
   assert.strictEqual(questions[0].defaultAnswer, FIRST_DEFAULTS.protagonist);
   assert.strictEqual(questions[1].defaultAnswer, FIRST_DEFAULTS.want);
-  assert.strictEqual(questions[2].defaultAnswer, FIRST_DEFAULTS.memory);
+  assert.strictEqual(questions[2].defaultAnswer, FIRST_DEFAULTS.conflict);
+  assert.strictEqual(questions[3].defaultAnswer, FIRST_DEFAULTS.hook);
   assert.deepStrictEqual(questions[1].suggestions, WANT_SUGGESTIONS);
-  assert.deepStrictEqual(questions[2].suggestions, MEMORY_SUGGESTIONS);
+  assert.deepStrictEqual(questions[3].suggestions, HOOK_SUGGESTIONS);
+  // 题目问的是这一章能直接用的东西，不问「本章作用」这类元问题
+  const titles = questions.map((q) => q.title).join(' ');
+  assert.ok(!/本章作用|谁最想要|记忆点/.test(titles));
+});
+
+test('默认答案具体可写：没有占位名，也没有「第 1 章（推进）」', () => {
+  const questions = kickoffQuestions({ chapter: firstChapter, characters: [] });
+  questions.forEach((question) => {
+    assert.ok(question.defaultAnswer.length > 8, `${question.key} 默认值太短`);
+    assert.ok(
+      !/^(主角|某人|某某|角色|待定|第\s*\d+\s*章)/.test(question.defaultAnswer),
+      `${question.key} 默认值是占位名`
+    );
+  });
 });
 
 test('首章有人物卡时默认取人物卡，大纲点到名的人优先', () => {
@@ -91,7 +107,7 @@ test('首章有人物卡时默认取人物卡，大纲点到名的人优先', ()
   assert.strictEqual(characterFlaw(characters, '查无此人'), '');
 });
 
-test('后续章不再问主角设定：接着写什么、谁挡着、哪里更糟', () => {
+test('后续章问：接着写什么、谁挡着、何时变糟、章末钩子', () => {
   const questions = kickoffQuestions({
     chapter: laterChapter,
     characters,
@@ -99,7 +115,7 @@ test('后续章不再问主角设定：接着写什么、谁挡着、哪里更�
   });
   assert.deepStrictEqual(
     questions.map((q) => q.key),
-    ['carry', 'blocker', 'worse']
+    ['carry', 'blocker', 'worse', 'hook']
   );
   // 上一章的未解线索优先作默认答案
   assert.strictEqual(questions[0].defaultAnswer, '钥匙到底能开哪一扇门');
@@ -107,9 +123,10 @@ test('后续章不再问主角设定：接着写什么、谁挡着、哪里更�
   // 人物卡里标了反派的那个是当前对手
   assert.strictEqual(questions[1].defaultAnswer, '沈崇');
   assert.strictEqual(questions[2].defaultAnswer, LATER_DEFAULTS.worse);
+  assert.strictEqual(questions[3].defaultAnswer, LATER_DEFAULTS.hook);
 });
 
-test('后续章没有上一章摘要时，默认答案仍然可点选', () => {
+test('后续章没有上一章摘要时，默认答案仍然具体可点选', () => {
   const questions = kickoffQuestions({ chapter: laterChapter, characters: [] });
   assert.strictEqual(questions[0].defaultAnswer, LATER_DEFAULTS.carry);
   assert.ok(CARRY_SUGGESTIONS.includes(questions[0].defaultAnswer));
@@ -131,9 +148,22 @@ test('本章一句话：大纲优先，没有大纲用标题', () => {
   assert.strictEqual(defaultSentence({ title: '第 4 章', outline: '' }), '第 4 章');
 });
 
-test('首章开工卡：主角/缺什么、想要什么、章末画面、目标字数', () => {
+test('第一处冲突：大纲里写了就用大纲，否则给具体场合', () => {
+  assert.strictEqual(
+    defaultConflict({ outline: '冲突：祠堂门口被族长拦住' }),
+    '祠堂门口被族长拦住'
+  );
+  assert.strictEqual(defaultConflict({ outline: '' }), FIRST_DEFAULTS.conflict);
+});
+
+test('首章开工卡：主角/缺什么、要做成什么、冲突、章末画面、目标字数', () => {
   const card = kickoffCard({
-    answers: { protagonist: '沈砚', want: '一次证明机会', memory: '门关上以前他回头看了一眼' },
+    answers: {
+      protagonist: '沈砚',
+      want: '拿到族会上的地契，否则再也回不了家',
+      conflict: '祠堂门口被族长拦住',
+      hook: '门关上以前他回头看了一眼',
+    },
     chapter: firstChapter,
     characters,
     task: { targetWords: 3200 },
@@ -141,13 +171,14 @@ test('首章开工卡：主角/缺什么、想要什么、章末画面、目标�
   assert.strictEqual(card.stage, 'first');
   assert.strictEqual(card.protagonist, '沈砚');
   assert.strictEqual(card.flaw, '怕被家族再次排除');
-  assert.strictEqual(card.want, '一次证明机会');
-  assert.strictEqual(card.memory, '门关上以前他回头看了一眼');
+  assert.strictEqual(card.want, '拿到族会上的地契，否则再也回不了家');
+  assert.strictEqual(card.conflict, '祠堂门口被族长拦住');
+  assert.strictEqual(card.hook, '门关上以前他回头看了一眼');
   assert.strictEqual(card.cast, '沈砚；第三人称·主角');
   assert.strictEqual(card.targetWords, 3200);
   assert.deepStrictEqual(
     card.rows.map((row) => row.key),
-    ['sentence', 'protagonist', 'want', 'memory', 'targetWords']
+    ['sentence', 'protagonist', 'want', 'conflict', 'hook', 'targetWords']
   );
   assert.ok(card.rows[1].value.includes('怕被家族再次排除'));
 
@@ -158,9 +189,14 @@ test('首章开工卡：主角/缺什么、想要什么、章末画面、目标�
   );
 });
 
-test('后续章开工卡：接着写、谁挡着、哪里更糟，不出现主角设定', () => {
+test('后续章开工卡：接着写、谁挡着、何时变糟、章末钩子', () => {
   const card = kickoffCard({
-    answers: { carry: '钥匙到底能开哪一扇门', blocker: '沈崇', worse: '他拿到了钥匙，却再也回不去那个家' },
+    answers: {
+      carry: '钥匙到底能开哪一扇门',
+      blocker: '沈崇',
+      worse: '他拿到了钥匙，却再也回不去那个家',
+      hook: '门外有人叫出了他小时候的名字',
+    },
     chapter: laterChapter,
     previous,
     characters,
@@ -169,11 +205,12 @@ test('后续章开工卡：接着写、谁挡着、哪里更糟，不出现主�
   assert.strictEqual(card.stage, 'later');
   assert.deepStrictEqual(
     card.rows.map((row) => row.key),
-    ['sentence', 'carry', 'blocker', 'worse', 'targetWords']
+    ['sentence', 'carry', 'blocker', 'worse', 'hook', 'targetWords']
   );
   assert.strictEqual(card.carry, '钥匙到底能开哪一扇门');
   assert.strictEqual(card.blocker, '沈崇');
   assert.strictEqual(card.worse, '他拿到了钥匙，却再也回不去那个家');
+  assert.strictEqual(card.hook, '门外有人叫出了他小时候的名字');
 });
 
 test('你定/跳过：首章一路取默认值也能拼出能开写的任务书', () => {
@@ -192,7 +229,8 @@ test('你定/跳过：首章一路取默认值也能拼出能开写的任务书'
   assert.ok(task.what.includes('第 1 章'));
   assert.ok(task.what.includes(FIRST_DEFAULTS.protagonist));
   assert.ok(task.what.includes(FIRST_DEFAULTS.want));
-  assert.strictEqual(task.mustKeep, FIRST_DEFAULTS.memory);
+  assert.ok(task.what.includes(FIRST_DEFAULTS.conflict));
+  assert.strictEqual(task.mustKeep, FIRST_DEFAULTS.hook);
   assert.strictEqual(task.targetWords, 5000);
   // 不再出现旧版「本章作用：推进」这类占位
   assert.ok(!task.what.includes('推进'));
@@ -205,6 +243,7 @@ test('后续章「就按这个写」：what 带三项，cast 不覆盖作者已�
       carry: '钥匙到底能开哪一扇门',
       blocker: '沈崇',
       worse: '他拿到了钥匙，却再也回不去那个家',
+      hook: '门外有人叫出了他小时候的名字',
     },
     chapter: laterChapter,
     previous,
@@ -213,7 +252,8 @@ test('后续章「就按这个写」：what 带三项，cast 不覆盖作者已�
   });
   assert.ok(task.what.includes('接着上一章：钥匙到底能开哪一扇门'));
   assert.ok(task.what.includes('这章的阻碍：沈崇'));
-  assert.ok(task.what.includes('章末更糟：他拿到了钥匙'));
+  assert.ok(task.what.includes('局面变糟：他拿到了钥匙'));
+  assert.strictEqual(task.mustKeep, '门外有人叫出了他小时候的名字');
   assert.strictEqual(task.cast, '沈砚；第三人称限知');
   assert.strictEqual(task.targetWords, 2600);
   assert.strictEqual(task.tone, '克制、白描');
@@ -221,18 +261,18 @@ test('后续章「就按这个写」：what 带三项，cast 不覆盖作者已�
 
 test('没有人物卡时，在场人只写视角，不编一个人名', () => {
   const task = buildKickoffTask({
-    answers: { protagonist: '', want: '', memory: '' },
+    answers: { protagonist: '', want: '', conflict: '', hook: '' },
     chapter: firstChapter,
     characters: [],
     baseTask: { targetWords: 3000 },
   });
   assert.strictEqual(task.cast, '第三人称·主角');
-  // 没答记忆点也会用默认画面，不留空占位
-  assert.strictEqual(task.mustKeep, FIRST_DEFAULTS.memory);
+  // 没答章末画面也会用默认画面，不留空占位
+  assert.strictEqual(task.mustKeep, FIRST_DEFAULTS.hook);
   assert.strictEqual(task.targetWords, 3000);
 });
 
-test('三问状态：答案、进度可整体保存与恢复', () => {
+test('四问状态：答案、进度可整体保存与恢复', () => {
   const state = emptyKickoffState(firstChapter);
   assert.strictEqual(state.phase, 'intro');
   assert.strictEqual(state.index, 0);
