@@ -1380,7 +1380,7 @@ export default function ChapterEditor() {
               <InlineDraftBar
                 draft={pendingDraft}
                 applied={draftApplied}
-                disabled={chapterDraft.disabled}
+                disabled={chapterDraft.disabled || noteActions.accepting}
                 chapterLabel={chapter?.seq ? `第 ${chapter.seq} 章` : ''}
                 noteCount={inlineModel.counts.open}
                 onSetAll={chapterDraft.setAll}
@@ -1432,9 +1432,11 @@ export default function ChapterEditor() {
                       notes={notes}
                       activeId={activeNoteId}
                       busyBlocks={noteActions.busyBlocks}
+                      acceptingId={noteActions.acceptingId}
                       preview={noteActions.preview}
                       disabled={chapterDraft.disabled}
                       onOpen={setActiveNoteId}
+                      onAccept={noteActions.accept}
                       onPreview={noteActions.previewNote}
                       onAdopt={noteActions.adopt}
                       onClosePreview={noteActions.closePreview}
@@ -1473,9 +1475,11 @@ export default function ChapterEditor() {
                     notes={notes}
                     activeId={activeNoteId}
                     busyBlocks={noteActions.busyBlocks}
+                    acceptingId={noteActions.acceptingId}
                     preview={noteActions.preview}
                     disabled={chapterDraft.disabled}
                     onOpen={setActiveNoteId}
+                    onAccept={noteActions.accept}
                     onPreview={noteActions.previewNote}
                     onAdopt={noteActions.adopt}
                     onClosePreview={noteActions.closePreview}

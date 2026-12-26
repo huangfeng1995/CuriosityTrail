@@ -4,6 +4,12 @@ import { useWorkspace } from '../../store/workspace';
 import { recordAiChanges } from './aiLedger';
 import { relocateNoteQuote } from './inlineNotes';
 import { adoptPreview, assessPreview, composePreviewText, planNotePreview } from './notePreview';
+import {
+  acceptErrorMessage,
+  acceptingNoteId,
+  isBlockBusy,
+  runNoteAccept,
+} from './noteAccept';
 import { submitFindingReview, validateReason } from '../Assistant/findingReview';
 import {
   clearChapterReview,
@@ -27,17 +33,22 @@ export default function useInlineNoteActions({ model, chapterDraft }) {
   const { blocks, messages, chapter, dispatch, replaceBlockWithHistory } = useWorkspace();
   const { message: toast } = AntApp.useApp();
   const [inFlight, setInFlight] = useState({});
+  // 同步副本：连点两下时 state 还没刷新，靠 ref 才能真正做到同段串行。
+  const inFlightRef = useRef({});
   const [preview, setPreview] = useState(null);
   const undoStackRef = useRef([]);
+  // 落笔前要读「此刻」的正文：请求返回时拿点击时的快照去覆盖会吞掉中途输入。
+  const blocksRef = useRef(blocks);
+  blocksRef.current = blocks;
 
   const currentTextOf = useCallback(
     (item) => {
       if (!item) return '';
       if (item.synthetic) return '';
-      const block = (blocks || []).find((b) => b && b.id === item.blockId);
+      const block = (blocksRef.current || []).find((b) => b && b.id === item.blockId);
       return block ? String(block.content || '') : '';
     },
-    [blocks]
+    []
   );
 
   const itemOf = useCallback(
@@ -53,17 +64,20 @@ export default function useInlineNoteActions({ model, chapterDraft }) {
   );
 
   const busyBlocks = useMemo(() => new Set(Object.keys(inFlight)), [inFlight]);
+  // 有没有「接受这一处」在途：有就禁用整章「写入正文」，避免两处同时落笔。
+  const acceptingId = useMemo(() => acceptingNoteId(inFlight), [inFlight]);
+  const accepting = Boolean(acceptingId);
 
-  const setBusy = useCallback((blockKey, noteId) => {
-    setInFlight((prev) => ({ ...prev, [blockKey]: noteId }));
+  const setBusy = useCallback((blockKey, noteId, mode = 'preview') => {
+    inFlightRef.current = { ...inFlightRef.current, [blockKey]: { noteId, mode } };
+    setInFlight(inFlightRef.current);
   }, []);
 
   const clearBusy = useCallback((blockKey) => {
-    setInFlight((prev) => {
-      const next = { ...prev };
-      delete next[blockKey];
-      return next;
-    });
+    const next = { ...inFlightRef.current };
+    delete next[blockKey];
+    inFlightRef.current = next;
+    setInFlight(next);
   }, []);
 
   /** 记一条本地失败原因：批注仍是未处理，作者可以原地重试。 */
@@ -82,7 +96,7 @@ export default function useInlineNoteActions({ model, chapterDraft }) {
     async (note) => {
       if (!note || !note.noteId) return;
       const blockKey = note.blockId || '';
-      if (!blockKey || inFlight[blockKey]) return;
+      if (!blockKey || isBlockBusy(inFlightRef.current, blockKey)) return;
 
       const item = itemOf(note);
       const plan = planNotePreview({
@@ -99,7 +113,7 @@ export default function useInlineNoteActions({ model, chapterDraft }) {
         return;
       }
 
-      setBusy(blockKey, note.noteId);
+      setBusy(blockKey, note.noteId, 'preview');
       try {
         const res = await fetch('/api/ai/inline', {
           method: 'POST',
@@ -119,6 +133,7 @@ export default function useInlineNoteActions({ model, chapterDraft }) {
 
         setPreview({
           noteId: note.noteId,
+          mode: 'preview',
           reviewKey: note.reviewKey || '',
           blockId: plan.blockId,
           blockIndex: (blocks || []).findIndex((b) => b && b.id === plan.blockId),
@@ -139,6 +154,7 @@ export default function useInlineNoteActions({ model, chapterDraft }) {
         // 失败不写正文：预览里说明原因，批注仍是未处理，可以再改一次。
         setPreview({
           noteId: note.noteId,
+          mode: 'preview',
           reviewKey: note.reviewKey || '',
           blockId: blockKey,
           blockIndex: -1,
@@ -149,6 +165,7 @@ export default function useInlineNoteActions({ model, chapterDraft }) {
           range: plan.range,
           afterText: '',
           nextText: '',
+          code: e.code || '',
           error: e.message || '这次没有改出来',
         });
       } finally {
@@ -164,6 +181,128 @@ export default function useInlineNoteActions({ model, chapterDraft }) {
       inFlight,
       itemOf,
       markFailed,
+      setBusy,
+      toast,
+    ]
+  );
+
+  /**
+   * 接受这一处：AI 现场改写锚定的这一句并直接落笔。
+   *
+   * 与「重写这一句」的区别：不经过预览，改完就替换正文（一次一个撤销步）。
+   * 请求期间本条按钮禁用、整章「写入正文」禁用；失败时正文与待定稿
+   * 一个字不动，批注回到未处理，并给出「重试」。
+   */
+  const accept = useCallback(
+    async (note) => {
+      if (!note || !note.noteId) return;
+      const blockKey = note.blockId || '';
+      if (!blockKey || isBlockBusy(inFlightRef.current, blockKey)) return;
+
+      const item = itemOf(note);
+      setPreview(null);
+      setBusy(blockKey, note.noteId, 'accept');
+
+      try {
+        const result = await runNoteAccept({
+          note,
+          item,
+          blocks,
+          workId: chapter?.work_id,
+          chapterId: chapter?.id,
+          // 每次现读：请求返回后落笔前还会再读一次，重新定位锚定原句。
+          getText: () => currentTextOf(item),
+          fetchFn: async (payload) => {
+            const res = await fetch('/api/ai/inline', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              credentials: 'include',
+              body: JSON.stringify(payload),
+            });
+            const data = await res.json().catch(() => ({}));
+            return { ok: res.ok, status: res.status, data };
+          },
+          write: (payload) => {
+            const blockIndex = (blocksRef.current || []).findIndex(
+              (block) => block && block.id === payload.blockId
+            );
+            adoptPreview(
+              {
+                blockId: payload.blockId,
+                blockIndex,
+                blockText: payload.blockText,
+                nextText: payload.nextText,
+                beforeText: payload.beforeText,
+                afterText: payload.afterText,
+              },
+              {
+                replaceBlockWithHistory,
+                recordAiChanges,
+                chapterId: chapter?.id,
+                blocks: blocksRef.current,
+              }
+            );
+            if (note.reviewKey) {
+              // 已处理 + 记下这一句的前后文，撤销替换据此重定位。
+              writeChapterReview(chapter?.id, note.reviewKey, {
+                status: 'accepted',
+                error: '',
+                beforeText: payload.beforeText,
+                afterText: payload.afterText,
+              });
+            }
+            chapterDraft?.clearNote?.(note.noteId);
+            undoStackRef.current.push({
+              noteId: note.noteId,
+              reviewKey: note.reviewKey || '',
+              paragraphId: item ? item.paragraphId : note.paragraphId,
+              blockId: payload.blockId,
+              beforeText: payload.beforeText,
+              afterText: payload.afterText,
+            });
+            if (undoStackRef.current.length > 50) undoStackRef.current.shift();
+          },
+        });
+
+        if (!result.ok) {
+          // 失败：正文与待定稿都没动，批注回到未处理，错误贴在原地供重试。
+          if (note.reviewKey) {
+            writeChapterReview(chapter?.id, note.reviewKey, {
+              status: 'open',
+              error: '',
+              beforeText: '',
+              afterText: '',
+            });
+          }
+          setPreview({
+            noteId: note.noteId,
+            mode: 'accept',
+            reviewKey: note.reviewKey || '',
+            blockId: blockKey,
+            paragraphId: item ? item.paragraphId : '',
+            code: result.code || '',
+            error: acceptErrorMessage(result.code, result.error),
+          });
+          return;
+        }
+
+        setPreview(null);
+        toast.success('已按批注改好这一句');
+      } finally {
+        clearBusy(blockKey);
+      }
+    },
+    [
+      blocks,
+      chapter?.id,
+      chapter?.work_id,
+      chapterDraft,
+      clearBusy,
+      currentTextOf,
+      inFlight,
+      itemOf,
+      recordAiChanges,
+      replaceBlockWithHistory,
       setBusy,
       toast,
     ]
@@ -350,6 +489,9 @@ export default function useInlineNoteActions({ model, chapterDraft }) {
 
   return {
     preview,
+    accept,
+    accepting,
+    acceptingId,
     previewNote,
     adopt,
     closePreview,

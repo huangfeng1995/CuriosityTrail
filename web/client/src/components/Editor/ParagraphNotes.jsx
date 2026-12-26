@@ -42,9 +42,11 @@ export default function ParagraphNotes({
   notes,
   activeId = '',
   busyBlocks,
+  acceptingId = '',
   preview = null,
   disabled = false,
   onOpen,
+  onAccept,
   onPreview,
   onAdopt,
   onClosePreview,
@@ -104,7 +106,16 @@ export default function ParagraphNotes({
         <div className="ct-inline-note-bubble" role="group" aria-label="正文批注">
           {visible.map((note) => {
             const status = note.status;
-            const busy = busyBlocks?.has?.(note.blockId) || status === 'rewriting';
+            const accepting = acceptingId === note.noteId;
+            // 同段串行：这一块在途时，本条所有按钮都禁用；别的批注不受影响。
+            const busy = accepting || busyBlocks?.has?.(note.blockId) || status === 'rewriting';
+            const canAccept =
+              !note.draftHint &&
+              !note.archived &&
+              note.precision !== 'block' &&
+              status !== 'accepted' &&
+              status !== 'ignored' &&
+              status !== 'handled';
             const canRewrite =
               !note.draftHint &&
               !note.archived &&
@@ -172,19 +183,29 @@ export default function ParagraphNotes({
                 ) : null}
 
                 <div className="ct-note-acts">
-                  {canRewrite && (
+                  {canAccept && (
                     <button
                       type="button"
                       className="ct-note-act is-primary"
                       disabled={disabled || busy}
+                      onClick={() => onAccept?.(note)}
+                      title="AI 现场改写这一句并写进正文，可撤销"
+                    >
+                      <Check size={11} /> {accepting ? '正在改这一句…' : '接受这一处'}
+                    </button>
+                  )}
+                  {canRewrite && (
+                    <button
+                      type="button"
+                      className="ct-note-act"
+                      disabled={disabled || busy}
                       onClick={() => onPreview?.(note)}
                       title={
                         note.precision === 'block'
-                          ? '按这条批注重写整段，先出预览'
-                          : '按这条批注重写这一句，先出预览'
+                          ? '先看一版整段改写预览，不落笔'
+                          : '先看一版改写预览，不落笔'
                       }
                     >
-                      <Check size={11} />{' '}
                       {busy
                         ? '生成中…'
                         : note.precision === 'block'
@@ -196,7 +217,7 @@ export default function ParagraphNotes({
                     <button
                       type="button"
                       className="ct-note-act"
-                      disabled={disabled}
+                      disabled={disabled || busy}
                       onClick={() => onUndo?.(note)}
                       title="还原这一处替换"
                     >
@@ -208,7 +229,7 @@ export default function ParagraphNotes({
                       <button
                         type="button"
                         className="ct-note-act"
-                        disabled={disabled}
+                        disabled={disabled || busy}
                         onClick={() => onReview?.(note, 'rejected', '')}
                         title="不采纳这条意见，正文不变"
                       >
@@ -217,7 +238,7 @@ export default function ParagraphNotes({
                       <button
                         type="button"
                         className="ct-note-act"
-                        disabled={disabled}
+                        disabled={disabled || busy}
                         onClick={() => onReview?.(note, 'resolved', '')}
                         title="这条已经处理好了（正文可能已手动改过）"
                       >
@@ -226,7 +247,7 @@ export default function ParagraphNotes({
                       <button
                         type="button"
                         className="ct-note-act"
-                        disabled={disabled}
+                        disabled={disabled || busy}
                         onClick={() =>
                           setForm({ noteId: note.noteId, verdict: 'ignored', reason: '', error: '', busy: false })
                         }
@@ -237,7 +258,7 @@ export default function ParagraphNotes({
                       <button
                         type="button"
                         className="ct-note-act"
-                        disabled={disabled}
+                        disabled={disabled || busy}
                         onClick={() =>
                           setForm({ noteId: note.noteId, verdict: 'appealed', reason: '', error: '', busy: false })
                         }
@@ -253,7 +274,9 @@ export default function ParagraphNotes({
                   <div className={`ct-note-preview${ownPreview.error ? ' is-error' : ''}`}>
                     <div className="ct-note-preview-head">
                       {ownPreview.error
-                        ? '这一版没改成'
+                        ? ownPreview.mode === 'accept'
+                          ? '接受这一处没改成'
+                          : '这一版没改成'
                         : ownPreview.kind === 'block'
                           ? '整段预览'
                           : '这一句预览'}
@@ -268,30 +291,45 @@ export default function ParagraphNotes({
                       </div>
                     )}
                     <div className="ct-note-preview-acts">
-                      {!ownPreview.error && (
+                      {ownPreview.error ? (
                         <button
                           type="button"
                           className="ct-note-act is-primary"
-                          disabled={disabled}
-                          onClick={() => onAdopt?.()}
-                          title="替换正文，可撤销"
+                          disabled={disabled || busy}
+                          onClick={() =>
+                            ownPreview.mode === 'accept'
+                              ? onAccept?.(note)
+                              : onPreview?.(note)
+                          }
                         >
-                          采用这版
+                          重试
                         </button>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            className="ct-note-act is-primary"
+                            disabled={disabled || busy}
+                            onClick={() => onAdopt?.()}
+                            title="替换正文，可撤销"
+                          >
+                            采用这版
+                          </button>
+                          <button
+                            type="button"
+                            className="ct-note-act"
+                            disabled={disabled || busy}
+                            onClick={() => onPreview?.(note)}
+                            title="按这条批注再生成一版"
+                          >
+                            再改一次
+                          </button>
+                        </>
                       )}
                       <button
                         type="button"
                         className="ct-note-act"
                         disabled={disabled || busy}
-                        onClick={() => onPreview?.(note)}
-                        title="按这条批注再生成一版"
-                      >
-                        再改一次
-                      </button>
-                      <button
-                        type="button"
-                        className="ct-note-act"
-                        disabled={disabled}
                         onClick={() => onClosePreview?.()}
                       >
                         关闭
