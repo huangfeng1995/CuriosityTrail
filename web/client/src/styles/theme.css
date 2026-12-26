@@ -1377,6 +1377,110 @@ body.ct-resizing * {
   flex: 0 0 auto;
   white-space: nowrap;
 }
+
+/* ---------- AI 自动记忆块（左栏第二栏） ---------- */
+/* 台账与块是两套账本，视觉上也要分开，否则作者会以为删台账就够了。 */
+.ct-memory-notes-tip {
+  margin: 0 0 8px;
+}
+.ct-memory-chunks {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-faint);
+}
+.ct-memory-chunks-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.ct-memory-chunks-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.ct-memory-chunks-tip {
+  margin: 2px 0 6px;
+}
+.ct-memory-chunk-group {
+  margin-bottom: 8px;
+}
+.ct-memory-chunk-group-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 4px 0 2px;
+  font-size: 11px;
+  color: var(--accent);
+  border-bottom: 1px dashed var(--border-faint);
+}
+.ct-memory-chunk-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--border-faint);
+}
+.ct-memory-chunk-item.is-orphan {
+  opacity: 0.7;
+}
+.ct-memory-chunk-body {
+  min-width: 0;
+  flex: 1;
+}
+.ct-memory-chunk-preview {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-tertiary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.ct-memory-chunk-state {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-quaternary);
+  padding: 6px 0;
+}
+.ct-memory-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-top: 6px;
+}
+
+/* ---------- AI 建议弹窗 ---------- */
+.ct-suggest-list {
+  max-height: 46vh;
+  overflow-y: auto;
+  margin-bottom: 10px;
+}
+.ct-suggest-item {
+  padding: 7px 0;
+  border-bottom: 1px solid var(--border-faint);
+}
+.ct-suggest-item .ant-checkbox-wrapper {
+  align-items: flex-start;
+}
+.ct-suggest-text {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.ct-suggest-meta {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--text-quaternary);
+}
+.ct-suggest-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 /* 只读条目：不做 hover 高亮，避免看起来像能点开。 */
 .ct-item-main.as-static {
   cursor: default;
@@ -5292,6 +5396,20 @@ body.ct-resizing * {
   padding-inline: 0 !important;
   font-size: 12px !important;
   color: var(--text-secondary) !important;
+}
+/* 剔除后的摘要：面板里始终留一行「已剔除 N 条」，
+   提醒作者当前回答是在剔除之后重新生成的。 */
+.ct-memory-excluded-count {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--text-quaternary);
+  flex-shrink: 0;
+}
+.ct-memory-hint {
+  margin: 2px 0 0;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--text-quaternary);
 }
 
 /* 工具过程条：AI 这次现查了什么，与记忆面板同视觉语言但语义不同 */
