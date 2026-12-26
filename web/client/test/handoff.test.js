@@ -94,12 +94,13 @@ test('预填草稿带当前章与选中意见，作者还要自己确认发送',
     chapter: { seq: 1, title: '第 1 章 白桦' },
     finding: { quote: '白桦树皮白色' },
   });
-  assert.equal(withFinding, '承接第 1 章 白桦的这条意见：「白桦树皮白色」。');
+  assert.ok(withFinding.includes('第 1 章 白桦'));
+  assert.ok(withFinding.includes('原句「白桦树皮白色」'));
 });
 
 test('没有章节时草稿仍然读得通', () => {
   const draft = handoffDraft({ suggestion: { roleKey: 'writer' }, chapter: null });
-  assert.equal(draft, '承接当前章，继续。');
+  assert.match(draft, /承接当前章继续往下写/);
 });
 
 test('审稿交接带完整意见：逐条列全，不截 80 字', () => {
@@ -116,7 +117,7 @@ test('审稿交接带完整意见：逐条列全，不截 80 字', () => {
   assert.ok(draft.includes(longOpinion), '长意见必须完整保留');
   assert.ok(draft.includes('[硬伤]'));
   assert.ok(draft.includes('[建议]'));
-  assert.ok(draft.includes('原文片段「他犹豫了很久，心里想了许多。」'));
+  assert.ok(draft.includes('原句「他犹豫了很久，心里想了许多。」'));
   assert.ok(draft.includes('只改这几处'));
 });
 
@@ -128,4 +129,38 @@ test('审稿交接：只有一条选中意见时也引用完整原文', () => {
     finding: { quote },
   });
   assert.ok(draft.includes(quote));
+});
+
+test('交接带本章目标、正文最后一段、选中的意见与必须保留', () => {
+  const draft = handoffDraft({
+    suggestion: { roleKey: 'writer' },
+    chapter: { seq: 5, title: '雪停' },
+    findings: [
+      { key: 'a', severity: 'hard', text: '他不会在这里认输', quote: '他转身就走。' },
+      { key: 'b', severity: 'advice', text: '收尾太满', quote: '灯火一盏盏灭下去。' },
+    ],
+    finding: { key: 'b', severity: 'advice', text: '收尾太满', quote: '灯火一盏盏灭下去。' },
+    lastParagraph: '他把门带上，院里只剩一行脚印。',
+    goal: '他想在雪停前把信送出去',
+    task: { mustKeep: '老周必须活着；' },
+  });
+
+  assert.ok(draft.includes('本章目标：他想在雪停前把信送出去'));
+  assert.ok(draft.includes('正文最后一段：「他把门带上，院里只剩一行脚印。」'));
+  assert.ok(draft.includes('必须保留：老周必须活着'));
+  // 选中的那条排在最前
+  assert.ok(draft.indexOf('收尾太满') < draft.indexOf('他不会在这里认输'));
+});
+
+test('没有选中意见时也带本章目标与上一段结尾，不只写「继续」', () => {
+  const draft = handoffDraft({
+    suggestion: { roleKey: 'writer' },
+    chapter: { seq: 2, title: '夜路' },
+    lastParagraph: '他把灯吹灭，屋里黑下来。',
+    goal: '他要找到那封信',
+  });
+  assert.ok(!/^承接第 2 章「夜路」，继续。$/.test(draft));
+  assert.ok(draft.includes('本章目标：他要找到那封信'));
+  assert.ok(draft.includes('正文最后一段：「他把灯吹灭，屋里黑下来。」'));
+  assert.ok(draft.includes('从最后一段接着写'));
 });

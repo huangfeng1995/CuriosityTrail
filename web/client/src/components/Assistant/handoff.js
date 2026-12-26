@@ -99,47 +99,93 @@ export function handoffContext({ chapter, finding } = {}) {
   return bits;
 }
 
+/** 章节称呼：标题本身已经带「第 N 章」时不再套一层。 */
+function chapterLabelOf(chapter) {
+  const rawTitle = String((chapter && chapter.title) || '').trim();
+  if (rawTitle) {
+    if (/^第\s*\S+\s*章/.test(rawTitle)) return rawTitle;
+    if (chapter.seq) return `第 ${chapter.seq} 章「${rawTitle}」`;
+    return rawTitle;
+  }
+  return chapter && chapter.seq ? `第 ${chapter.seq} 章` : '当前章';
+}
+
+function clip(value, max) {
+  const body = String(value === undefined || value === null ? '' : value).trim();
+  return body.length > max ? `${body.slice(0, max)}…` : body;
+}
+
+/** 「必须保留」允许是数组或分号/换行分隔的字符串。 */
+function keepList(value) {
+  if (Array.isArray(value)) return value.map((item) => clip(item, 80)).filter(Boolean);
+  return String(value || '')
+    .split(/[；;\n]/)
+    .map((item) => clip(item, 80))
+    .filter(Boolean);
+}
+
 /**
  * 点交接卡后预填进输入框的草稿。
  *
  * 只是把上下文摆到作者眼前，作者可以整段改掉再发；
  * 不调用发送，不产生任何请求。
  *
- * 审稿交接给写手时带**完整意见**：逐条列出全部意见正文与原文片段，
- * 不再只截 80 字引文——截断之后写手看不到后半句，改出来只对一半。
+ * 交给写手时不再只写一句「继续」：把这一章的目标、正文最后一段、
+ * 选中的审稿意见（问题 / 严重度 / 原句）和必须保留的东西一起带过去。
+ * 没有选中意见时至少带章号、本章目标和上一段结尾，写手才知道从哪接。
  */
-export function handoffDraft({ suggestion, chapter, finding, findings } = {}) {
+export function handoffDraft({
+  suggestion,
+  chapter,
+  finding,
+  findings,
+  lastParagraph,
+  goal,
+  mustKeep,
+  task,
+} = {}) {
   if (!suggestion) return '';
-  const rawTitle = String((chapter && chapter.title) || '').trim();
-  // 章节标题本身常常就是「第 1 章 白桦」，不要再套一层「第 1 章」。
-  const chapterLabel = rawTitle
-    ? /^第\s*\S+\s*章/.test(rawTitle)
-      ? rawTitle
-      : chapter.seq
-        ? `第 ${chapter.seq} 章「${rawTitle}」`
-        : rawTitle
-    : chapter && chapter.seq
-      ? `第 ${chapter.seq} 章`
-      : '当前章';
+  const label = chapterLabelOf(chapter);
+  const goalText = clip(goal || (chapter && chapter.outline) || (task && task.what), 200);
+  const last = clip(lastParagraph, 220);
+  const keep = keepList((task && task.mustKeep) || mustKeep);
 
   const list = (Array.isArray(findings) ? findings : []).filter(
     (item) => item && (String(item.text || '').trim() || String(item.quote || '').trim())
   );
-  if (list.length) {
-    const lines = [`承接${chapterLabel}的审稿意见，请逐条处理：`];
-    list.forEach((item, index) => {
+  const selected =
+    finding && (String(finding.text || '').trim() || String(finding.quote || '').trim())
+      ? finding
+      : null;
+  // 选中的那条排在最前：作者点的是它，写手就该先看到它。
+  const ordered = selected
+    ? [selected, ...list.filter((item) => !selected.key || item.key !== selected.key)]
+    : list;
+
+  const lines = [];
+  if (ordered.length) {
+    lines.push(`承接${label}的审稿意见，请逐条处理：`);
+    if (goalText) lines.push(`本章目标：${goalText}`);
+    if (last) lines.push(`正文最后一段：「${last}」`);
+    lines.push('要改的地方：');
+    ordered.forEach((item, index) => {
       const flag = item.severity === 'hard' ? '硬伤' : '建议';
-      lines.push(`${index + 1}. [${flag}] ${String(item.text || '').trim()}`);
-      const quote = String(item.quote || '').trim();
-      if (quote) lines.push(`   原文片段「${quote}」`);
+      const problem = clip(item.text, 500) || '按原句标出的地方改';
+      lines.push(`${index + 1}. [${flag}] ${problem}`);
+      const quote = clip(item.quote, 200);
+      if (quote) lines.push(`   原句「${quote}」`);
+      const advice = clip(item.suggestion, 200);
+      if (advice && advice !== problem) lines.push(`   怎么改：${advice}`);
+      else lines.push('   怎么改：按这条意见处理这一段，其余段落保持不动。');
     });
     lines.push('只改这几处，其余段落保持不动。');
-    return lines.join('\n');
+  } else {
+    lines.push(`承接${label}继续往下写。`);
+    if (goalText) lines.push(`本章目标：${goalText}`);
+    if (last) lines.push(`正文最后一段：「${last}」`);
+    lines.push('从最后一段接着写，不要重开场、不要复述前文；人称与口吻保持一致。');
   }
 
-  const quote = String((finding && (finding.quote || finding.text)) || '').trim();
-  if (quote) {
-    return `承接${chapterLabel}的这条意见：「${quote}」。`;
-  }
-  return `承接${chapterLabel}，继续。`;
+  if (keep.length) lines.push(`必须保留：${keep.join('；')}`);
+  return lines.join('\n');
 }

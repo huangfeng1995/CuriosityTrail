@@ -1091,18 +1091,26 @@ export default function AssistantSidebar() {
         return;
       }
       dispatch({ type: 'role/set', roleKey: suggestion.roleKey });
-      // 审稿交接带完整意见：把这条回复里的意见全部带上，不只 80 字引文。
+      // 审稿交接带完整上下文：章号、本章目标、正文最后一段、全部意见与必留项。
+      // 只写「继续」时写手不知道从哪接，改出来往往重开一段。
+      const lastParagraph = [...(blocks || [])]
+        .reverse()
+        .map((block) => String(block?.content || '').trim())
+        .find(Boolean) || '';
       const draft = handoffDraft({
         suggestion,
         chapter,
         finding: activeFinding,
         findings: findingsByMessage.get(msg?.id) || msg?.findings || [],
+        lastParagraph,
+        goal: chapter?.outline || task.what,
+        task,
       });
       setInput((prev) => (prev.trim() ? `${prev.trim()}\n${draft}` : draft));
       window.setTimeout(() => inputRef.current?.focus?.(), 0);
       toast.success(`已切到${suggestion.roleName}，内容已放进输入框，确认后再发送`);
     },
-    [activeFinding, chapter, dispatch, sending, toast, findingsByMessage]
+    [activeFinding, chapter, dispatch, sending, toast, findingsByMessage, blocks, task]
   );
 
   /**
