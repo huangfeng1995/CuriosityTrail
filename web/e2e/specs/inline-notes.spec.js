@@ -303,7 +303,11 @@ test.describe('接受这一处：失败路径', () => {
     const preview = bubble.locator('.ct-note-preview.is-error');
     await expect(preview).toBeVisible();
     await expect(preview.locator('.ct-note-preview-head')).toHaveText('接受这一处没改成');
-    await expect(preview.locator('.ct-note-preview-error')).not.toBeEmpty();
+    const errorText = await preview.locator('.ct-note-preview-error').innerText();
+    // 错误码映射成中文：英文原始错误（fetch failed / upstream 502）不能出现在作者眼前。
+    expect(errorText).toMatch(/[\u4e00-\u9fa5]/);
+    expect(errorText).not.toContain('fetch failed');
+    expect(errorText).not.toMatch(/ECONN|ETIMEDOUT/);
     const retry = preview.locator('button', { hasText: '重试' });
     await expect(retry).toBeVisible();
 
@@ -355,6 +359,15 @@ test.describe('接受这一处：成功路径', () => {
       // 落笔成功给出明确回执。
       await expect(page.locator('.ant-message').last()).toContainText('已按批注改好这一句');
 
+      // 已接受的那一处仍留在正文：左侧标记 + 「已改」气泡，点开有撤销入口。
+      const targetBlock = page.locator('[data-block-id="blk-rain-2"]');
+      await expect(targetBlock).toHaveClass(/has-findings/);
+      await expect(page.locator('.ct-inline-notes .ct-note-chip').first()).toContainText('已改');
+      await targetBlock.locator('.ct-block-finding-trigger').hover();
+      const acceptedPop = page.locator('.ant-popover').last();
+      await expect(acceptedPop).toContainText('已按这处改过');
+      await expect(acceptedPop.locator('.ct-block-finding-undo')).toBeVisible();
+
       // 等自动落库（防抖 800ms）后刷新：正文不回退，批注仍是已改。
       const f = fixture();
       await expect(async () => {
@@ -368,8 +381,49 @@ test.describe('接受这一处：成功路径', () => {
       await page.reload();
       await expect(page.locator('.ct-chapter-title')).toBeVisible();
       await expect(page.locator('textarea[placeholder="正文…"]').nth(1)).toHaveValue(expected);
+
+      // 刷新后：标记还在，撤销仍可达，撤销后原句逐字还原。
+      const reloadedBlock = page.locator('[data-block-id="blk-rain-2"]');
+      await expect(reloadedBlock).toHaveClass(/has-findings/);
+      await reloadedBlock.locator('.ct-block-finding-trigger').hover();
+      const reloadedPop = page.locator('.ant-popover').last();
+      await expect(reloadedPop).toContainText('已按这处改过');
+      await reloadedPop.locator('.ct-block-finding-undo').click();
+      await expect(page.locator('textarea[placeholder="正文…"]').nth(1)).toHaveValue(
+        '陈默把伞收了，' + SEED_ANCHOR_QUOTE + '。'
+      );
     } finally {
       // 还原成「没有可用 provider」，后面的用例/规格仍走失败路径。
+      await setAiConfig(page, {
+        provider: 'deepseek',
+        ollama: { baseUrl: 'http://127.0.0.1:1', model: 'qwen2.5:7b' },
+      });
+      await fake.close();
+    }
+  });
+
+  test('afterText 被手改：归档到左栏「已处理」并提示撤销用 ⌘Z', async ({ page }) => {
+    const fake = await startFakeOllama(SEED_REPLACEMENT);
+    try {
+      await setAiConfig(page, {
+        provider: 'ollama',
+        ollama: { baseUrl: fake.url, model: 'qwen2.5:7b' },
+      });
+
+      await openWithNotes(page);
+      const bubble = await openNoteBubble(page);
+      await bubble.locator('button', { hasText: '接受这一处' }).click();
+      const target = page.locator('textarea[placeholder="正文…"]').nth(1);
+      await expect(target).toHaveValue('陈默把伞收了，' + SEED_REPLACEMENT + '。');
+
+      // 手改这一段，让 afterText 也对不上：批注不能静默消失。
+      await target.fill('陈默把伞收了，这一段后来被作者手改过。');
+      await page.locator('.ct-panel-tab:has-text("标注")').click();
+      const archive = page.locator('.ct-annot-archive');
+      await expect(archive).toBeVisible();
+      await expect(archive).toContainText('已处理');
+      await expect(archive).toContainText('无法自动定位，撤销请用');
+    } finally {
       await setAiConfig(page, {
         provider: 'deepseek',
         ollama: { baseUrl: 'http://127.0.0.1:1', model: 'qwen2.5:7b' },
