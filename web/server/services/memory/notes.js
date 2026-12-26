@@ -19,6 +19,7 @@
 
 const crypto = require('crypto');
 const { all, get, run } = require('../../database');
+const tx = require('./transaction');
 
 /** 单条记忆的长度上限。记忆是提示词里的硬约束，不能变成一段小作文。 */
 const MAX_TEXT = 240;
@@ -225,6 +226,55 @@ async function addTombstone(userId, hash) {
 }
 
 /**
+ * 记一条记忆来源。
+ *
+ * 一条记忆可以挂多个来源：同一句偏好可能来自两条不同的回答。
+ * 重新生成时只回收「这条消息派生的、且没有别的来源」的记忆，
+ * 所以来源必须逐条落库，不能只留一个 message_id 字段。
+ *
+ * @param {object} params
+ * @param {string} params.memoryId
+ * @param {string} params.userId
+ * @param {string} [params.workId]
+ * @param {'message'|'chapter'|'manual'} params.sourceKind
+ * @param {string} params.sourceId
+ * @param {'extract'|'manual'} params.origin
+ */
+async function addProvenance({ memoryId, userId, workId = '', sourceKind, sourceId, origin }) {
+  if (!memoryId || !userId || !sourceKind || !sourceId) return;
+  await run(
+    `INSERT OR IGNORE INTO memory_provenance
+       (memory_id, user_id, work_id, source_kind, source_id, origin, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [memoryId, userId, workId || '', sourceKind, sourceId, origin, new Date().toISOString()]
+  );
+}
+
+/**
+ * 取一条记忆的 id（按去重键）。
+ *
+ * `INSERT OR IGNORE` 命中已有行时拿不到 id，但来源还是要记在它身上，
+ * 所以按唯一键回查一次。
+ *
+ * @param {object} params
+ * @param {string} params.userId
+ * @param {string} params.workId
+ * @param {string} params.scope
+ * @param {string} params.sourceType
+ * @param {string} params.sourceId
+ * @param {string} params.hash
+ * @returns {Promise<{id: string, origin: string}|null>}
+ */
+function findMemoryByKey({ userId, workId, scope, sourceType, sourceId, hash }) {
+  return get(
+    `SELECT id, origin FROM memories
+     WHERE user_id = ? AND IFNULL(work_id, '') = ? AND scope = ?
+       AND source_type = ? AND source_id = ? AND content_hash = ?`,
+    [userId, scope === 'general' ? '' : workId || '', scope, sourceType, sourceId, hash]
+  );
+}
+
+/**
  * 批量写入抽取结果。
  *
  * @param {object} params
@@ -233,10 +283,18 @@ async function addTombstone(userId, hash) {
  * @param {string} [params.chapterId]
  * @param {Array<{text: string, scope?: string, sourceName?: string}>} params.items
  * @param {string} [params.origin] manual | extract | rule
+ * @param {string} [params.sourceMessageId] 这一轮助手消息 id（来源追踪用）
  * @returns {Promise<{recorded: number, dropped: number, vectorTexts: string[]}>}
  *   vectorTexts 是「作品级、不写台账」的条目：调用方继续走原来的向量事实层。
  */
-async function recordItems({ userId, workId = '', chapterId = '', items, origin = 'extract' }) {
+async function recordItems({
+  userId,
+  workId = '',
+  chapterId = '',
+  items,
+  origin = 'extract',
+  sourceMessageId = '',
+}) {
   const list = Array.isArray(items) ? items : [];
   if (!userId || !list.length) return { recorded: 0, dropped: 0, vectorTexts: [] };
 
@@ -310,13 +368,14 @@ async function recordItems({ userId, workId = '', chapterId = '', items, origin 
       continue;
     }
 
+    const memoryId = crypto.randomUUID();
     const result = await run(
       `INSERT OR IGNORE INTO memories
          (id, user_id, work_id, scope, source_type, source_id, text, content_hash,
           status, invalid_reason, origin, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', '', ?, ?, ?)`,
       [
-        crypto.randomUUID(),
+        memoryId,
         userId,
         resolved.scope === 'general' ? null : workId || null,
         resolved.scope,
@@ -329,8 +388,54 @@ async function recordItems({ userId, workId = '', chapterId = '', items, origin 
         ts,
       ]
     );
-    if (result.changes) recorded += 1;
-    else dropped += 1;
+
+    const provOrigin = origin === 'manual' ? 'manual' : 'extract';
+    const sameKey = {
+      userId,
+      workId,
+      scope: resolved.scope,
+      sourceType: resolved.sourceType,
+      sourceId: resolved.sourceId,
+      hash,
+    };
+
+    if (result.changes) {
+      recorded += 1;
+      // 新行：来源直接挂在刚生成的 id 上
+      if (sourceMessageId) {
+        await addProvenance({
+          memoryId,
+          userId,
+          workId,
+          sourceKind: 'message',
+          sourceId: sourceMessageId,
+          origin: provOrigin,
+        });
+      }
+    } else {
+      dropped += 1;
+      // 命中已有行：内容没变，但「这条记忆是谁带来的」必须补上，
+      // 否则重新生成时回收不到它（同一句话来自两条回答就是这种情况）。
+      const existing = await findMemoryByKey(sameKey);
+      if (existing && sourceMessageId) {
+        if (provOrigin === 'manual' && existing.origin !== 'manual') {
+          // 作者手动记入过这句：升格成 manual，重新生成不再回收
+          await run('UPDATE memories SET origin = ?, updated_at = ? WHERE id = ?', [
+            'manual',
+            ts,
+            existing.id,
+          ]);
+        }
+        await addProvenance({
+          memoryId: existing.id,
+          userId,
+          workId,
+          sourceKind: 'message',
+          sourceId: sourceMessageId,
+          origin: provOrigin,
+        });
+      }
+    }
   }
 
   return { recorded, dropped, vectorTexts };
@@ -342,7 +447,7 @@ async function recordItems({ userId, workId = '', chapterId = '', items, origin 
  * 其余内容照旧走 conv_manual 向量层——手动记住的东西作者能在对话里看见，
  * 不需要在台账里再列一遍。
  */
-async function recordManualMessage({ userId, workId = '', chapterId = '', text }) {
+async function recordManualMessage({ userId, workId = '', chapterId = '', text, sourceMessageId = '' }) {
   if (classifyText(text) !== 'general') return 0;
   const result = await recordItems({
     userId,
@@ -350,6 +455,7 @@ async function recordManualMessage({ userId, workId = '', chapterId = '', text }
     chapterId,
     items: [{ text, scope: 'general' }],
     origin: 'manual',
+    sourceMessageId,
   });
   return result.recorded;
 }
@@ -367,14 +473,24 @@ async function createManual({ userId, workId = '', scope, sourceType = '', sourc
   if (scope === 'general') {
     const hash = hashText(clean);
     if (await isTombstoned(userId, hash)) return { error: '这条内容已被删除，不能重新添加' };
+    const memoryId = crypto.randomUUID();
     const result = await run(
       `INSERT OR IGNORE INTO memories
          (id, user_id, work_id, scope, source_type, source_id, text, content_hash,
           status, invalid_reason, origin, created_at, updated_at)
        VALUES (?, ?, NULL, 'general', '', '', ?, ?, 'active', '', 'manual', ?, ?)`,
-      [crypto.randomUUID(), userId, clean, hash, new Date().toISOString(), new Date().toISOString()]
+      [memoryId, userId, clean, hash, new Date().toISOString(), new Date().toISOString()]
     );
-    return result.changes ? { ok: true } : { error: '这条记忆已经存在' };
+    if (!result.changes) return { error: '这条记忆已经存在' };
+    await addProvenance({
+      memoryId,
+      userId,
+      workId: '',
+      sourceKind: 'manual',
+      sourceId: 'panel',
+      origin: 'manual',
+    });
+    return { ok: true };
   }
 
   if (!workId) return { error: '缺少作品' };
@@ -389,14 +505,23 @@ async function createManual({ userId, workId = '', scope, sourceType = '', sourc
   const hash = hashText(clean);
   if (await isTombstoned(userId, hash)) return { error: '这条内容已被删除，不能重新添加' };
   const ts = new Date().toISOString();
+  const memoryId = crypto.randomUUID();
   const result = await run(
     `INSERT OR IGNORE INTO memories
        (id, user_id, work_id, scope, source_type, source_id, text, content_hash,
         status, invalid_reason, origin, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', '', 'manual', ?, ?)`,
-    [crypto.randomUUID(), userId, workId, scope, sourceType, sourceId, clean, hash, ts, ts]
+    [memoryId, userId, workId, scope, sourceType, sourceId, clean, hash, ts, ts]
   );
   if (!result.changes) return { error: '这条记忆已经存在' };
+  await addProvenance({
+    memoryId,
+    userId,
+    workId,
+    sourceKind: 'manual',
+    sourceId: 'panel',
+    origin: 'manual',
+  });
   return { ok: true };
 }
 
@@ -523,29 +648,58 @@ async function invalidateBySource({ userId, sourceType, sourceId, reason = '来�
   return result.changes || 0;
 }
 
-/** 删除若干条：先落墓碑，再删行。删掉的内容不会被抽回复活。 */
+/**
+ * 删除若干条：先落墓碑，再删来源记录与记忆行。
+ *
+ * 整批一个 SAVEPOINT：中途任何一条失败就整体回滚。
+ * 不回滚的话会留下「墓碑已写、行还在」的半状态——作者看到删不掉，
+ * 下次抽取又被墓碑挡住，那条内容就永远卡在那里。
+ *
+ * 删不存在的 id 不算失败，计入 missing。
+ *
+ * @param {object} params
+ * @param {string} params.userId
+ * @param {string[]} params.ids
+ * @returns {Promise<{removed: number, missing: number}>}
+ */
 async function remove({ userId, ids }) {
   const list = (Array.isArray(ids) ? ids : []).filter(Boolean);
-  if (!userId || !list.length) return 0;
+  if (!userId || !list.length) return { removed: 0, missing: 0 };
 
-  const rows = await all(
-    `SELECT id, content_hash FROM memories
-     WHERE user_id = ? AND id IN (${list.map(() => '?').join(',')})`,
-    [userId, ...list]
-  );
-  if (!rows.length) return 0;
+  const placeholders = list.map(() => '?').join(',');
+  return tx.inTransaction(async () => {
+    const rows = await all(
+      `SELECT id, content_hash FROM memories
+       WHERE user_id = ? AND id IN (${placeholders})`,
+      [userId, ...list]
+    );
 
-  for (const row of rows) {
-    await addTombstone(userId, row.content_hash);
-  }
-  const result = await run(
-    `DELETE FROM memories WHERE user_id = ? AND id IN (${list.map(() => '?').join(',')})`,
-    [userId, ...list]
-  );
-  return result.changes || 0;
+    for (const row of rows) {
+      await addTombstone(userId, row.content_hash);
+    }
+    // 来源记录跟着删：记忆行都没了，来源只会成为孤儿行
+    await run(
+      `DELETE FROM memory_provenance WHERE user_id = ? AND memory_id IN (${placeholders})`,
+      [userId, ...list]
+    );
+    const result = await run(
+      `DELETE FROM memories WHERE user_id = ? AND id IN (${placeholders})`,
+      [userId, ...list]
+    );
+
+    const removed = result.changes || 0;
+    return { removed, missing: Math.max(0, list.length - removed) };
+  });
 }
 
-/** 清理全部失效来源。清理后同样落墓碑。 */
+/**
+ * 清理全部失效来源。清理后同样落墓碑。
+ *
+ * @param {object} params
+ * @param {string} params.userId
+ * @param {string} [params.workId]
+ * @returns {Promise<number>} 清掉的条数
+ */
 async function cleanupInvalid({ userId, workId = '' }) {
   if (!userId) return 0;
 
@@ -556,14 +710,78 @@ async function cleanupInvalid({ userId, workId = '' }) {
     params.push(workId);
   }
 
-  const rows = await all(`SELECT id, content_hash FROM memories WHERE ${where}`, params);
-  if (!rows.length) return 0;
+  return tx.inTransaction(async () => {
+    const rows = await all(`SELECT id, content_hash FROM memories WHERE ${where}`, params);
+    if (!rows.length) return 0;
 
-  for (const row of rows) {
-    await addTombstone(userId, row.content_hash);
-  }
-  const result = await run(`DELETE FROM memories WHERE ${where}`, params);
-  return result.changes || 0;
+    for (const row of rows) {
+      await addTombstone(userId, row.content_hash);
+    }
+    const ids = rows.map((row) => row.id);
+    await run(
+      `DELETE FROM memory_provenance
+       WHERE user_id = ? AND memory_id IN (${ids.map(() => '?').join(',')})`,
+      [userId, ...ids]
+    );
+    const result = await run(`DELETE FROM memories WHERE ${where}`, params);
+    return result.changes || 0;
+  });
+}
+
+/**
+ * 回收一条消息派生出来的记忆（重新生成用）。
+ *
+ * 与「作者删除」完全不同：
+ *   1. 查这条消息带来的记忆（memory_provenance）；
+ *   2. 删掉这些来源记录；
+ *   3. 记忆已经没有任何来源、且 origin='extract' → 删行，**不写墓碑**
+ *      （写墓碑会让作者以后重新抽到同一句也被挡住，而这不是作者的删除动作）；
+ *   4. origin='manual' 或还有别的来源的记忆保留；
+ *   5. 只有带来源记录的记忆参与回收——历史行（v1.5 之前抽取的）没有来源，
+ *      不能猜，作者仍可在左栏手动删。
+ *
+ * @param {object} params
+ * @param {string} params.userId
+ * @param {string} params.sourceId 消息 id
+ * @returns {Promise<{reclaimed: number}>}
+ */
+async function reclaimBySource({ userId, sourceId }) {
+  if (!userId || !sourceId) return { reclaimed: 0 };
+
+  const rows = await all(
+    `SELECT DISTINCT memory_id FROM memory_provenance
+     WHERE user_id = ? AND source_kind = 'message' AND source_id = ?`,
+    [userId, sourceId]
+  );
+  if (!rows.length) return { reclaimed: 0 };
+
+  return tx.inTransaction(async () => {
+    await run(
+      `DELETE FROM memory_provenance
+       WHERE user_id = ? AND source_kind = 'message' AND source_id = ?`,
+      [userId, sourceId]
+    );
+
+    let reclaimed = 0;
+    for (const row of rows) {
+      const left = await get(
+        'SELECT COUNT(*) AS n FROM memory_provenance WHERE memory_id = ?',
+        [row.memory_id]
+      );
+      if (left && left.n > 0) continue;
+
+      const memory = await get('SELECT id, origin FROM memories WHERE id = ? AND user_id = ?', [
+        row.memory_id,
+        userId,
+      ]);
+      if (!memory || memory.origin !== 'extract') continue;
+
+      await run('DELETE FROM memories WHERE id = ? AND user_id = ?', [row.memory_id, userId]);
+      reclaimed += 1;
+    }
+
+    return { reclaimed };
+  });
 }
 
 module.exports = {
@@ -577,6 +795,7 @@ module.exports = {
   classifyText,
   conservativeItems,
   resolveSource,
+  sourceExists,
   recordItems,
   recordManualMessage,
   createManual,
@@ -584,6 +803,8 @@ module.exports = {
   loadForContext,
   formatForContext,
   invalidateBySource,
+  addProvenance,
   remove,
   cleanupInvalid,
+  reclaimBySource,
 };

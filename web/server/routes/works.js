@@ -87,6 +87,10 @@ const WORK_CHILD_TABLES = [
   'materials',
   'memory_chunks',
   'memories',
+  // 排除台账与记忆来源也带 work_id：作品删了它们必须一起清，
+  // 否则新作品复用同一个 id（恢复备份）时会继承上一部作品的剔除名单。
+  'memory_exclusions',
+  'memory_provenance',
   'inspiration_ignores',
   'inspirations',
   'consistency_findings',
@@ -417,4 +421,7 @@ router.post('/:id/chapters', async (req, res) => {
   }
 });
 
+// 挂在路由对象上导出：deleteWork.test.js 要枚举「所有带 work_id 的表」
+// 来确认清单没有漏。不影响 app.use 的用法。
 module.exports = router;
+module.exports.WORK_CHILD_TABLES = WORK_CHILD_TABLES;

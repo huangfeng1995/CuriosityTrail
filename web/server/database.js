@@ -91,6 +91,9 @@ let db = new sqlite3.Database(config.dbPath);
  *              memory_tombstones）与情节卡待同步标记（plot_cards.stale）。
  *              新表只增不改，老库启动建空表；stale 只加空列（默认 0），
  *              老卡行为不变。旧代码不读这些表/列。
+ * 版本 26 内增量（不提高 user_version）：召回块排除台账（memory_exclusions）
+ *              与记忆来源（memory_provenance）。两张新表只增不改，老库启动
+ *              建空表；旧代码不读它们，回退时保留即可，不需要迁移或删除。
  */
 const SCHEMA_VERSION = 26;
 
@@ -803,6 +806,54 @@ CREATE TABLE IF NOT EXISTS memory_tombstones (
   created_at   TEXT NOT NULL,
   PRIMARY KEY (user_id, content_hash)
 );
+
+-- 召回块排除台账。与 memory_tombstones 分工不同：
+--   墓碑 = 作者删除台账条目，禁止下一次抽取把同一内容写回（跨作品、按内容 hash）；
+--   排除 = 作者剔除 AI 召回块，禁止再次召回（按作品、按块 hash 或整来源，可撤销）。
+--
+-- 剔除**不删块、不删向量、不写墓碑**：原块还在台账里，作者能看见也能撤销。
+-- 排除键优先用 content_hash（重切块后块号会漂移，hash 不会）；
+-- chunk_no 只存下来做展示。唯一索引用 partial index 分别约束两种粒度。
+CREATE TABLE IF NOT EXISTS memory_exclusions (
+  id           TEXT PRIMARY KEY,
+  user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  work_id      TEXT NOT NULL,
+  scope        TEXT NOT NULL DEFAULT 'chunk' CHECK (scope IN ('chunk','source')),
+  source_type  TEXT NOT NULL,
+  source_id    TEXT NOT NULL,
+  chunk_no     INTEGER NOT NULL DEFAULT -1,
+  content_hash TEXT NOT NULL DEFAULT '',
+  reason       TEXT NOT NULL DEFAULT '',
+  origin       TEXT NOT NULL DEFAULT 'manual' CHECK (origin IN ('manual','cascade')),
+  created_at   TEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_mem_excl_chunk
+  ON memory_exclusions(user_id, source_type, source_id, content_hash)
+  WHERE scope = 'chunk';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_mem_excl_source
+  ON memory_exclusions(user_id, source_type, source_id)
+  WHERE scope = 'source';
+CREATE INDEX IF NOT EXISTS idx_mem_excl_work
+  ON memory_exclusions(user_id, work_id);
+
+-- 记忆来源。一条记忆可挂多个来源；重新生成/删除消息时据此回收。
+-- 不建外键：升级库上 PRAGMA foreign_keys 不总开，清理由代码显式完成。
+CREATE TABLE IF NOT EXISTS memory_provenance (
+  memory_id   TEXT NOT NULL,
+  user_id     TEXT NOT NULL,
+  work_id     TEXT NOT NULL,
+  source_kind TEXT NOT NULL CHECK (source_kind IN ('message','chapter','manual')),
+  source_id   TEXT NOT NULL,
+  origin      TEXT NOT NULL CHECK (origin IN ('extract','manual')),
+  created_at  TEXT NOT NULL,
+  PRIMARY KEY (memory_id, source_kind, source_id, origin)
+);
+
+CREATE INDEX IF NOT EXISTS idx_memory_prov_source
+  ON memory_provenance(user_id, source_kind, source_id);
+CREATE INDEX IF NOT EXISTS idx_memory_prov_work
+  ON memory_provenance(user_id, work_id);
 
 -- 文风规则卡。
 --

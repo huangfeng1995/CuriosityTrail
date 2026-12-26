@@ -16,6 +16,7 @@ const { all, get, run } = require('../database');
 const { ownedWork, ownedCharacter } = require('../services/scope');
 const memory = require('../services/memory/indexer');
 const notes = require('../services/memory/notes');
+const memoryExclusions = require('../services/memory/exclusions');
 
 const router = express.Router();
 const now = () => new Date().toISOString();
@@ -268,6 +269,13 @@ router.delete('/:id', async (req, res) => {
       sourceType: 'character',
       sourceId: req.params.id,
       reason: '人物卡已删除',
+    });
+
+    // 人物没了，这个来源的剔除记录也一起清
+    await memoryExclusions.clearBySource({
+      userId: req.userId,
+      sourceType: 'character',
+      sourceId: req.params.id,
     });
 
     res.json({ ok: true });

@@ -170,7 +170,7 @@ async function rememberManual({ userId, workId, conversationId, messageId, conte
     // 明确的长期偏好额外进记忆台账（跨作品常驻注入）。
     // 其余内容留在向量层就够，台账不再重复列一遍。
     try {
-      await notes.recordManualMessage({ userId, workId, chapterId, text });
+      await notes.recordManualMessage({ userId, workId, chapterId, text, sourceMessageId: messageId });
     } catch (e) {
       console.error('手动记忆写入台账失败（不影响向量层）：', e.message);
     }
@@ -239,6 +239,9 @@ function rememberTurn({
         chapterId,
         items,
         origin: 'extract',
+        // 来源追踪：这句记忆是从这一轮回答里抽出来的，
+        // 重新生成时要能按消息 id 把它们回收掉。
+        sourceMessageId: messageId,
       });
       if (vectorTexts.length) {
         rememberFacts({ userId, workId, conversationId, messageId, facts: vectorTexts });

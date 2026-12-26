@@ -80,11 +80,13 @@ router.post('/rebuild', async (req, res) => {
 /**
  * POST /api/memory/search
  *
- * body: { workId, query, limit? }
+ * body: { workId, query, limit?, includeExcluded? }
  * 调试用：让作者能直接看到"记忆库现在能召回什么"。
+ * includeExcluded=true 时连被剔除的块一起返回——这是排查「为什么删了还觉得有」
+ * 的唯一入口，所以只在这个调试接口开放，正常召回永远过滤排除项。
  */
 router.post('/search', async (req, res) => {
-  const { workId, query, limit } = req.body || {};
+  const { workId, query, limit, includeExcluded } = req.body || {};
 
   if (!workId) return res.status(400).json({ error: '缺少 workId' });
   if (!query || !String(query).trim()) {
@@ -100,6 +102,7 @@ router.post('/search', async (req, res) => {
       workId,
       query: String(query),
       limit,
+      includeExcluded: includeExcluded === true || includeExcluded === 'true',
     });
     res.json(result);
   } catch (err) {

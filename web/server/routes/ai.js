@@ -33,6 +33,7 @@ const memory = require('../services/memory/retriever');
 const memoryClient = require('../services/memory/client');
 const indexer = require('../services/memory/indexer');
 const memoryConv = require('../services/memory/conversation');
+const memoryNotes = require('../services/memory/notes');
 const memorySources = require('../services/memory/sources');
 const plotCards = require('../services/plotCards');
 const cardProposalService = require('../services/cards/proposals');
@@ -973,6 +974,23 @@ router.post('/chat', async (req, res) => {
       ? ['conv_raw', 'conv_fact', 'conv_manual'].map((type) => `${type}:${replaceMessageId}`)
       : [];
 
+    // 重新生成：上一版回答抽出来的通用记忆要跟着作废，否则它会继续常驻注入。
+    //
+    // **同步 await，先于本轮生成**：异步回收的话，本轮上下文里还会带着它，
+    // 作者会看到「刚删掉的记忆又被用了」。回收只删「这条消息派生的、
+    // 没有别的来源」的 extract 行，不写墓碑（作者没删，只是换了个答案）。
+    if (replaceMessageId) {
+      try {
+        await memoryNotes.reclaimBySource({
+          userId: req.userId,
+          sourceId: replaceMessageId,
+        });
+      } catch (e) {
+        // 回收失败不能挡住这次生成：下一轮重新生成还会再试一次
+        console.error(`重新生成回收记忆失败 code=MEMORY_RECLAIM_FAILED：${e.message || e}`);
+      }
+    }
+
     const memoryResult = await recallMemory({
       req,
       workId,
@@ -1154,6 +1172,8 @@ router.post('/chat', async (req, res) => {
     send({
       type: 'memory',
       refs: memoryResult.refs.map((ref) => ({
+        // 仅展示用的拼接串，**不是稳定主键**；前端不得解析它。
+        // 剔除请求请用 sourceType / sourceId / chunkNo / contentHash。
         id: ref.id,
         sourceType: ref.sourceType,
         label: ref.label,
@@ -1161,6 +1181,8 @@ router.post('/chat', async (req, res) => {
         score: ref.score,
         sourceId: ref.sourceId,
         messageId: ref.messageId,
+        chunkNo: ref.chunkNo,
+        contentHash: ref.contentHash,
       })),
       degraded: memoryResult.degraded,
       // 只给诊断码，不给人类可读原因：记忆失败不向作者显示任何提示。
