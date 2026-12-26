@@ -42,6 +42,32 @@ function withinProtectWindow(timestamp, since) {
 }
 
 /**
+ * 块级建议的定位字段。
+ *
+ * 契约补充（交付对齐）：块级建议必须带块定位，前端才能直接按块剔除。
+ *   - 平铺的 sourceType/sourceId/chunkNo/contentHash 与 SSE `memory` 事件的
+ *     引用字段同名同义，作者在右栏剔除、在建议弹窗剔除走同一套参数；
+ *   - 同时保留 `ref` 包一层：左栏面板已按 `item.ref` 取值，两条形状并存，
+ *     不改现有前端代码。
+ *
+ * @param {{source_type: string, source_id: string, chunk_no: number, content_hash: string}} row
+ * @returns {{sourceType: string, sourceId: string, chunkNo: number, contentHash: string, ref: object}}
+ */
+function locator(row) {
+  const sourceType = row.source_type;
+  const sourceId = row.source_id;
+  const chunkNo = row.chunk_no;
+  const contentHash = String(row.content_hash || '');
+  return {
+    sourceType,
+    sourceId,
+    chunkNo,
+    contentHash,
+    ref: { sourceType, sourceId, chunkNo, contentHash },
+  };
+}
+
+/**
  * 生成建议。
  *
  * @param {object} params
@@ -155,12 +181,7 @@ async function suggestCleanup({ userId, workId, chapterId = '', now = Date.now()
           scope: row.source_type,
           reason: '来源已经不存在（孤儿块）',
           confidence: 'high',
-          ref: {
-            sourceType: row.source_type,
-            sourceId: row.source_id,
-            chunkNo: row.chunk_no,
-            contentHash: row.content_hash,
-          },
+          ...locator(row),
         });
         continue;
       }
@@ -174,12 +195,7 @@ async function suggestCleanup({ userId, workId, chapterId = '', now = Date.now()
           scope: row.source_type,
           reason: '同一来源下内容完全重复的块',
           confidence: 'medium',
-          ref: {
-            sourceType: row.source_type,
-            sourceId: row.source_id,
-            chunkNo: row.chunk_no,
-            contentHash: row.content_hash,
-          },
+          ...locator(row),
         });
       } else {
         seenChunk.add(dupKey);

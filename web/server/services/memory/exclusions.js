@@ -73,10 +73,43 @@ async function ledgerContentHash({ userId, workId, sourceType, sourceId, chunkNo
 }
 
 /**
+ * 回查已经存在的排除行 id（唯一键见 idx_mem_excl_chunk / idx_mem_excl_source）。
+ *
+ * @param {object} params
+ * @param {string} params.userId
+ * @param {string} params.scope
+ * @param {string} params.sourceType
+ * @param {string} params.sourceId
+ * @param {string} params.contentHash
+ * @returns {Promise<string>} 查不到返回空串
+ */
+async function existingId({ userId, scope, sourceType, sourceId, contentHash }) {
+  const row =
+    scope === 'chunk'
+      ? await get(
+          `SELECT id FROM memory_exclusions
+           WHERE user_id = ? AND source_type = ? AND source_id = ? AND content_hash = ?
+             AND scope = 'chunk'`,
+          [userId, sourceType, sourceId, contentHash]
+        )
+      : await get(
+          `SELECT id FROM memory_exclusions
+           WHERE user_id = ? AND source_type = ? AND source_id = ? AND scope = 'source'`,
+          [userId, sourceType, sourceId]
+        );
+  return row ? String(row.id || '') : '';
+}
+
+/**
  * 批量写入排除行。
  *
  * 幂等：同一 (用户, 来源, hash) 重复提交只留一行，重复部分计入 already。
  * 块查不到时不报错，计入 missing——作者看到的列表可能已经过期。
+ *
+ * `ids` 与提交项一一对应：新写入的、**以及其他已存在的**排除行 id 都在里面。
+ * 契约补充（交付对齐）：以前只回新写入的 id，already > 0 时前端拿不到 id，
+ * 撤销按钮就没了；重复提交同一块是正常操作（比如刷新后再点一次剔除），
+ * 必须能撤销，所以已存在行的 id 也要返回。
  *
  * @param {object} params
  * @param {string} params.userId
@@ -149,6 +182,8 @@ async function add({ userId, workId, items, reason = '' }) {
         result.ids.push(id);
       } else {
         result.already += 1;
+        const existing = await existingId({ userId, scope, sourceType, sourceId, contentHash });
+        if (existing && !result.ids.includes(existing)) result.ids.push(existing);
       }
     }
   });

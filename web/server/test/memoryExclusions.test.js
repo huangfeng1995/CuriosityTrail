@@ -235,7 +235,9 @@ test('剔除幂等：重复提交只记 already', async () => {
   };
 
   const res1 = await server.request('/api/memories/exclusions', { method: 'POST', body });
-  assert.strictEqual((await res1.json()).excluded, 1);
+  const first1 = await res1.json();
+  assert.strictEqual(first1.excluded, 1);
+  assert.strictEqual(first1.ids.length, 1, '新写入的行要回 id');
 
   const res2 = await server.request('/api/memories/exclusions', {
     method: 'POST',
@@ -244,7 +246,40 @@ test('剔除幂等：重复提交只记 already', async () => {
   const second = await res2.json();
   assert.strictEqual(second.excluded, 0);
   assert.strictEqual(second.already, 1);
-  assert.deepStrictEqual(second.ids, []);
+  // 契约补充：already > 0 时也要回已存在行的 id，否则前端撤销按钮没有目标
+  assert.deepStrictEqual(second.ids, first1.ids, 'already 时 ids 必须指向同一条排除行');
+  assert.ok(second.ids[0]);
+
+  // 用 already 分支拿到的 id 撤销，必须真的生效
+  const undo = await server.request(`/api/memories/exclusions/${second.ids[0]}`, {
+    method: 'DELETE',
+  });
+  assert.strictEqual(undo.status, 200);
+  const after = await recall(workId, chapterId);
+  assert.ok(after.refs.some((ref) => ref.id === target.id), '撤销后该块要重新可召回');
+});
+
+test('整来源重复剔除：already 分支同样回该来源排除行的 id', async () => {
+  const { workId, chapterId } = await seedIndexedWork('林昭握着一枚青铜令牌，站在雨夜的巷口。');
+  const target = (await recall(workId, chapterId)).refs[0];
+  const body = {
+    workId,
+    items: [
+      { sourceType: target.sourceType, sourceId: target.sourceId, scope: 'source' },
+    ],
+  };
+
+  const first = await (await server.request('/api/memories/exclusions', { method: 'POST', body })).json();
+  assert.strictEqual(first.excluded, 1);
+
+  const second = await (
+    await server.request('/api/memories/exclusions', {
+      method: 'POST',
+      body: { ...body, items: [{ ...body.items[0] }] },
+    })
+  ).json();
+  assert.strictEqual(second.already, 1);
+  assert.deepStrictEqual(second.ids, first.ids, 'source 粒度也要回已存在行 id');
 });
 
 test('缺 contentHash 时按来源 + 块号回查台账补齐', async () => {
@@ -657,6 +692,70 @@ test('建议清理：只读、保护名单不出现在建议里', async () => {
     countsBefore.map((row) => row.n),
     '建议接口必须只读'
   );
+});
+
+test('建议清理的块级项带块定位字段，可直接回灌剔除接口', async () => {
+  const { workId, chapterId } = await seedIndexedWork('林昭握着一枚青铜令牌，站在雨夜的巷口。');
+  const old = new Date(Date.now() - 8 * 24 * 3600 * 1000).toISOString();
+  const orphanUri = `viking://resources/u/${userId}/w/${workId}/chapter/gone-chapter-3/0`;
+
+  // 8 天前建、来源已删的孤儿块：不在保护期、也不在保护名单里
+  await run(
+    `INSERT INTO memory_chunks
+       (id, user_id, work_id, source_type, source_id, chunk_no, content, content_hash,
+        viking_uri, status, attempts, indexed_at, created_at, updated_at)
+     VALUES (?, ?, ?, 'chapter', 'gone-chapter-3', 2, '雨夜的巷子里没有灯。', 'orphan-hash-3',
+             ?, 'indexed', 0, ?, ?, ?)`,
+    [crypto.randomUUID(), userId, workId, orphanUri, old, old, old]
+  );
+
+  const res = await server.request('/api/memories/suggest-cleanup', {
+    method: 'POST',
+    body: { workId, chapterId },
+  });
+  assert.strictEqual(res.status, 200);
+  const suggestions = await res.json();
+  const chunkItem = suggestions.find((item) => item.kind === 'chunk' && item.sourceId === 'gone-chapter-3');
+  assert.ok(chunkItem, '孤儿块应当出现在建议里');
+
+  // 与 SSE memory 事件同名的平铺字段 + 兼容的 ref 形状
+  assert.strictEqual(chunkItem.sourceType, 'chapter');
+  assert.strictEqual(chunkItem.sourceId, 'gone-chapter-3');
+  assert.strictEqual(chunkItem.chunkNo, 2);
+  assert.strictEqual(chunkItem.contentHash, 'orphan-hash-3');
+  assert.deepStrictEqual(chunkItem.ref, {
+    sourceType: 'chapter',
+    sourceId: 'gone-chapter-3',
+    chunkNo: 2,
+    contentHash: 'orphan-hash-3',
+  });
+
+  // 前端就是原样拼 items 提交（见 MemoryManagePanel.confirmSuggestions）
+  const excluded = await server.request('/api/memories/exclusions', {
+    method: 'POST',
+    body: {
+      workId,
+      items: [
+        {
+          sourceType: chunkItem.sourceType,
+          sourceId: chunkItem.sourceId,
+          chunkNo: chunkItem.chunkNo,
+          contentHash: chunkItem.contentHash,
+          scope: 'chunk',
+        },
+      ],
+    },
+  });
+  const payload = await excluded.json();
+  assert.strictEqual(payload.excluded, 1);
+
+  const row = await get(
+    `SELECT content_hash FROM memory_exclusions
+     WHERE user_id = ? AND work_id = ? AND source_type = 'chapter' AND source_id = 'gone-chapter-3'`,
+    [userId, workId]
+  );
+  assert.ok(row, '建议项里的定位字段要能直接落成排除行');
+  assert.strictEqual(row.content_hash, 'orphan-hash-3');
 });
 
 test('历史孤儿：台账有块、来源已删 → 召回侧挡住', async () => {

@@ -121,6 +121,9 @@ router.post('/', async (req, res) => {
  *
  * 块粒度以 memory_chunks.content_hash 为准；重复提交幂等；
  * 查不到块只计入 missing，不报错。
+ *
+ * 返回 { ok, excluded, already, missing, ids }：`ids` 里既有新写入行的 id，
+ * 也有已存在排除行的 id（契约补充，v1.4 交付），already > 0 时前端仍可用它做撤销。
  */
 router.post('/exclusions', async (req, res) => {
   const body = req.body || {};
@@ -225,6 +228,10 @@ router.post('/cleanup-invalid', async (req, res) => {
  *
  * body: { workId, chapterId? }  // 纯只读
  * 返回：[{ kind, id, text, scope, reason, confidence }]
+ *
+ * 契约补充（v1.4 交付）：kind='chunk' 的项额外带块定位
+ * `{ sourceType, sourceId, chunkNo, contentHash, ref }`，字段名与 SSE `memory`
+ * 事件一致，前端可原样拼进 POST /api/memories/exclusions 的 items（scope='chunk'）。
  */
 router.post('/suggest-cleanup', async (req, res) => {
   const body = req.body || {};
