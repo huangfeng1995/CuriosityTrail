@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Button, Input, Modal, Dropdown, message } from 'antd';
+import { Button, Input, Modal, Dropdown, message, Tooltip } from 'antd';
 import {
   PlusOutlined,
   BookOutlined,
@@ -7,11 +7,11 @@ import {
   MoreOutlined,
   DeleteOutlined,
   EditOutlined,
+  MenuFoldOutlined,
 } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import api from '../../api/client';
 import { useWorkspace } from '../../store/workspace';
-import WorkCreateModal from '../WorkCreateModal';
 import ChapterCreateModal from '../ChapterCreateModal';
 
 /**
@@ -58,11 +58,11 @@ export default function WorkTree({
   currentChapterId,
   issueCounts,
   onShowIssues,
+  onCollapse,
 }) {
   const { loadWork, dispatch } = useWorkspace();
   const navigate = useNavigate();
   const [works, setWorks] = useState([]);
-  const [creating, setCreating] = useState(false);
 
   const loadWorks = async () => {
     try {
@@ -105,13 +105,19 @@ export default function WorkTree({
         <span className="ct-stat-label" style={{ marginBottom: 0 }}>
           我的作品
         </span>
-        <Button
-          type="text"
-          size="small"
-          icon={<PlusOutlined />}
-          title="新建作品"
-          onClick={() => setCreating(true)}
-        />
+        {/* 收起按钮就放在原来「+」的位置：左栏不能拖宽，鼠标用户需要一个
+            看得见的收起入口；新建作品去「我的作品」页，不在写作页重复。 */}
+        {onCollapse && (
+          <Tooltip title="收起左栏（⌘/Ctrl+Shift+\）">
+            <Button
+              type="text"
+              size="small"
+              icon={<MenuFoldOutlined />}
+              onClick={onCollapse}
+              aria-label="收起左栏"
+            />
+          </Tooltip>
+        )}
       </div>
 
       {works.map((work) => {
@@ -164,14 +170,6 @@ export default function WorkTree({
         );
       })}
 
-      <WorkCreateModal
-        open={creating}
-        onClose={() => setCreating(false)}
-        onCreated={async (work) => {
-          await loadWorks();
-          navigate(`/works/${work.id}`);
-        }}
-      />
     </div>
   );
 }

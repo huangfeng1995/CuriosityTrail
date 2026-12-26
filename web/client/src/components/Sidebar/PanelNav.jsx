@@ -6,7 +6,6 @@ import {
   BulbOutlined,
   DatabaseOutlined,
   HighlightOutlined,
-  MenuFoldOutlined,
 } from '@ant-design/icons';
 
 /**
@@ -35,7 +34,7 @@ export const PANELS = [
   { key: 'memories', label: '记忆', icon: <DatabaseOutlined /> },
 ];
 
-export default function PanelNav({ activeKey, onChange, badges = {}, onCollapse }) {
+export default function PanelNav({ activeKey, onChange, badges = {} }) {
   return (
     <nav className="ct-panel-nav" role="tablist" aria-label="作品资料面板">
       {PANELS.map((p) => {
@@ -65,22 +64,6 @@ export default function PanelNav({ activeKey, onChange, badges = {}, onCollapse 
           </button>
         );
       })}
-      {/* 收起入口常驻在面板栏末尾：左栏不能再拖拽调宽，
-          鼠标用户必须有一个看得见的收起按钮，不能只靠快捷键。 */}
-      {onCollapse && (
-        <button
-          type="button"
-          className="ct-panel-tab is-collapse"
-          onClick={onCollapse}
-          title="收起左栏（⌘/Ctrl+Shift+\）"
-          aria-label="收起左栏"
-        >
-          <span className="ct-panel-tab-icon">
-            <MenuFoldOutlined />
-          </span>
-          <span className="ct-panel-tab-label">收起</span>
-        </button>
-      )}
     </nav>
   );
 }

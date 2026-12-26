@@ -297,12 +297,12 @@ export default function Workspace() {
         currentChapterId={chapter?.id}
         issueCounts={chapterIssueMap}
         onShowIssues={showChapterIssues}
+        onCollapse={toggleLeft}
       />
       <div className="ct-divider" />
       <PanelNav
         activeKey={activePanelKey}
         onChange={setPanelKey}
-        onCollapse={toggleLeft}
         badges={{
           characters: proposalCounts.character,
           settings: proposalCounts.setting,
