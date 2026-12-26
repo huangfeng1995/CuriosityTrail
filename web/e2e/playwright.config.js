@@ -73,6 +73,11 @@ module.exports = defineConfig({
       JWT_SECRET: 'e2e-jwt-secret-for-ci-only',
       ALLOW_MULTI_INSTANCE: '1',
       BACKUP_HOUR: '-1',
+      // 一整套 E2E 会打出上千次请求，默认额度（全局 300 次 / 15 分钟）跑一半就耗光，
+      // 后面所有用例成片 429。限流仍生效，只是把额度调大。
+      RATE_LIMIT_SCALE: '50',
+      // 全局前置已发过一次验证码，auth.spec 再发一次会撞「发送太频繁」的冷却。
+      SMS_RESEND_SECONDS: '0',
     },
   },
 });

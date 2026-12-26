@@ -8,17 +8,19 @@ const { fixture, button } = require('../helpers');
 test.describe('章节写作', () => {
   test.beforeEach(async ({ page }) => {
     const f = fixture();
-    // 把全局 fixture 章节重置成单个空段落块，保证用例互不影响
+    // 把全局 fixture 章节重置成单个段落块，保证用例互不影响。
+    // 必须带正文：内联批注版本里，「只有空占位段」的章节在正文区不渲染任何块
+    // （留给待定稿占位），空内容会得到 0 个 [data-block-id]。
     await page.request.put(`/api/chapters/${f.chapter.id}`, {
-      data: { blocks: [{ id: 'blk-e2e', type: 'paragraph', content: '' }] },
+      data: { blocks: [{ id: 'blk-e2e', type: 'paragraph', content: '开头一句。' }] },
     });
     await page.goto(`/works/${f.work.id}`);
-    await expect(page.locator('.ant-input-borderless')).toBeVisible();
+    await expect(page.locator('.ct-chapter-title')).toBeVisible();
     await expect(page.locator('[data-block-id]')).toHaveCount(1);
   });
 
   test('编辑器展示章节标题与正文块', async ({ page }) => {
-    await expect(page.locator('.ant-input-borderless')).toHaveValue(fixture().chapter.title);
+    await expect(page.locator('.ct-chapter-title')).toHaveValue(fixture().chapter.title);
     await expect(page.locator('textarea[placeholder="正文…"]')).toBeVisible();
   });
 
@@ -46,7 +48,7 @@ test.describe('章节写作', () => {
   });
 
   test('章节标题失焦后保存', async ({ page }) => {
-    const title = page.locator('.ant-input-borderless');
+    const title = page.locator('.ct-chapter-title');
     await title.fill('E2E 改过的标题');
     await title.blur();
     await expect(async () => {
@@ -56,34 +58,22 @@ test.describe('章节写作', () => {
     }).toPass({ timeout: 15000 });
   });
 
-  test('选中段中一句可标为对白，一次撤销还原', async ({ page }) => {
+  test('整段转为对白块，一次撤销还原', async ({ page }) => {
     const text = page.locator('textarea[placeholder="正文…"]');
     await text.fill('第一句。第二句。第三句。');
 
-    // textarea 是自绘内容，没有 DOM Range：设字符下标后补一对鼠标事件，
-    // React 的 onSelect 是靠 mousedown/mouseup 这一路构造出来的，原生 select 事件触发不了。
-    await text.evaluate((el) => {
-      el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-      el.focus();
-      el.setSelectionRange(4, 8);
-      el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
-    });
+    // 「标为对白」的选区工具条已下线：现在走块自带的类型菜单（正文 → 对白）。
+    await page.locator('button[title="转为其他块类型"]').first().click();
+    await page.locator('.ant-dropdown-menu-item:has-text("对白")').click();
 
-    await expect(page.locator('.ct-inline-toolbar')).toBeVisible();
-    await button(page, '标记').click();
-    await page.locator('.ct-tone-menu').locator('button', { hasText: '对白' }).click();
+    await expect(page.locator('input[placeholder="说话人"]')).toBeVisible();
+    await expect(page.locator('textarea.ct-block-dialogue')).toHaveValue(
+      '第一句。第二句。第三句。'
+    );
 
-    // 前段 / 对白 / 后段：原段落被切成三块，对白块带说话人输入框
-    await expect(page.locator('[data-block-id]')).toHaveCount(3);
-    const blocks = page.locator('[data-block-id]');
-    await expect(blocks.nth(0).locator('textarea')).toHaveValue('第一句。');
-    await expect(blocks.nth(1).locator('input[placeholder="说话人"]')).toBeVisible();
-    await expect(blocks.nth(1).locator('textarea')).toHaveValue('第二句。');
-    await expect(blocks.nth(2).locator('textarea')).toHaveValue('第三句。');
-
-    // 一组拆块只记一个撤销点：按一次就回到原段落
+    // 转类型只记一个撤销点：按一次就回到普通段落
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z');
-    await expect(page.locator('[data-block-id]')).toHaveCount(1);
+    await expect(page.locator('input[placeholder="说话人"]')).toHaveCount(0);
     await expect(page.locator('textarea[placeholder="正文…"]')).toHaveValue(
       '第一句。第二句。第三句。'
     );
@@ -101,12 +91,12 @@ test.describe('章节写作', () => {
     await page.goto(`/works/${f.work.id}`);
     await expect(page.locator('[data-block-id]')).toHaveCount(1);
     // 别的用例可能改过标题，现取当前章名，别用 fixture 里的旧值
-    const firstTitle = await page.locator('.ant-input-borderless').inputValue();
+    const firstTitle = await page.locator('.ct-chapter-title').inputValue();
 
     // 写完立刻切章：800ms 防抖还没触发，最容易被上一次实现整段丢掉
     await page.locator('textarea[placeholder="正文…"]').fill('换章前刚写的一句。');
     await page.locator('.ct-tree-label', { hasText: otherTitle }).first().click();
-    await expect(page.locator('.ant-input-borderless')).toHaveValue(otherTitle);
+    await expect(page.locator('.ct-chapter-title')).toHaveValue(otherTitle);
     // 新章还没有块：确认确实切过去了，而不是停在旧章
     await expect(page.locator('[data-block-id]')).toHaveCount(0);
 

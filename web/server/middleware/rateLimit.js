@@ -43,18 +43,28 @@ const common = {
   handler,
 };
 
+/**
+ * 额度倍率。
+ *
+ * E2E 用同一个 IP 串行跑几十个用例、每个用例都整页加载，默认额度（全局 300 次 /
+ * 15 分钟）会在跑到后半段时被耗光，后面的用例就成片 429 —— 表现成「作品打不开」，
+ * 与选择器无关。Playwright 的 webServer 里设 RATE_LIMIT_SCALE 把额度调大，
+ * 限流本身仍在跑；生产不设这个变量，额度维持原值。
+ */
+const SCALE = Math.max(1, Number(process.env.RATE_LIMIT_SCALE) || 1);
+
 /** 登录限流：每 IP 每 15 分钟 10 次。 */
 const loginLimiter = rateLimit({
   ...common,
   windowMs: 15 * 60 * 1000,
-  limit: 10,
+  limit: 10 * SCALE,
 });
 
 /** 发送验证码限流：每 IP 每 15 分钟 10 次。 */
 const smsLimiter = rateLimit({
   ...common,
   windowMs: 15 * 60 * 1000,
-  limit: 10,
+  limit: 10 * SCALE,
 });
 
 /** AI 调用限流：每 IP 每分钟 60 次。 */
@@ -62,14 +72,14 @@ const aiLimiter = rateLimit({
   ...common,
   handler: aiHandler,
   windowMs: 60 * 1000,
-  limit: 60,
+  limit: 60 * SCALE,
 });
 
 /** 全局 API 限流：每 IP 每 15 分钟 300 次。 */
 const apiLimiter = rateLimit({
   ...common,
   windowMs: 15 * 60 * 1000,
-  limit: 300,
+  limit: 300 * SCALE,
 });
 
 module.exports = { loginLimiter, smsLimiter, aiLimiter, apiLimiter };

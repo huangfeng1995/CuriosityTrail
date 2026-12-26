@@ -96,7 +96,7 @@ async function openWorkspace(page) {
     data: { blocks: [{ id: 'blk-e2e', type: 'paragraph', content: '' }] },
   });
   await page.goto(`/works/${f.work.id}`);
-  await expect(page.locator('.ant-input-borderless')).toBeVisible();
+  await expect(page.locator('.ct-chapter-title')).toBeVisible();
 }
 
 async function ask(page) {
@@ -163,17 +163,15 @@ test('无元信息：详情入口不渲染', async ({ page }) => {
   expect(captured.body?.useMemory).toBe(true);
 });
 
-test('记忆偏好关闭：写作页仍读 ct:memory:enabled=false，请求带 false', async ({
-  page,
-}) => {
+test('记忆偏好：写作页不暴露开关，请求始终带 useMemory=true', async ({ page }) => {
   const captured = {};
   await mockChat(page, PLAIN_EVENTS, captured);
   await openWorkspace(page);
-  // 模拟在设置页关掉长期记忆后回到写作页（开关本身已不在写作页）
+  // 长期记忆改由 agent 决定（写作页已删开关），旧偏好键即使存在也不再影响请求
   await page.evaluate(() => localStorage.setItem('ct:memory:enabled', 'false'));
   await page.reload();
-  await expect(page.locator('.ant-input-borderless')).toBeVisible();
+  await expect(page.locator('.ct-chapter-title')).toBeVisible();
   await ask(page);
 
-  expect(captured.body?.useMemory).toBe(false);
+  expect(captured.body?.useMemory).toBe(true);
 });
