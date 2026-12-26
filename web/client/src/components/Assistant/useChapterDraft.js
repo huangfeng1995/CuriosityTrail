@@ -214,7 +214,9 @@ export default function useChapterDraft() {
         });
       // 回放时服务端消息里没有 chapterMode：从按章记下的口径表里补回来，
       // 否则覆盖生成会被当成 append 落笔。
-      const chapterMode = candidate.chapterMode || readDraftMode(chapter.id, candidate) || '';
+      const chapterMode = candidate
+        ? candidate.chapterMode || readDraftMode(chapter.id, candidate) || ''
+        : '';
       const rebuilt = candidate
         ? createDraft(candidate.content, { chapterMode })
         : null;
