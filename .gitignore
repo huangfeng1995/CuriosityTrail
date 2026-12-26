@@ -65,3 +65,5 @@ docs/acceptance/
 patches/
 smoke-evidence/
 verify-screenshots/
+# 用户上传的截图与附件：只作参考，不进版本库
+.attachments/
