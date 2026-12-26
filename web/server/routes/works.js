@@ -62,6 +62,8 @@ function isValidTemplate(value) {
  *     都按先子后父排。
  */
 const WORK_CHILD_TABLES = [
+  // 审稿意见处理记录引用 messages（在循环前先按会话删掉），按 work_id 显式清理
+  'finding_reviews',
   'conversations',
   'anchor_violations',
   'chapter_plans',

@@ -91,6 +91,15 @@ let db = new sqlite3.Database(config.dbPath);
  *              memory_tombstones）与情节卡待同步标记（plot_cards.stale）。
  *              新表只增不改，老库启动建空表；stale 只加空列（默认 0），
  *              老卡行为不变。旧代码不读这些表/列。
+ * 版本 26 内增量（不提高 user_version）：审稿意见的处理状态扩容
+ *              （finding_reviews.verdict 增加 rejected / resolved）。
+ *              SQLite 改不了 CHECK，只能重建 finding_reviews 并原样搬运数据，
+ *              唯一索引 (message_id, finding_id) 与 (chapter_id, created_at)
+ *              在重建后补建（漏建唯一索引会让 ON CONFLICT 直接 500）。
+ *              user_version 仍为 26：旧代码读这张表只会看到 ignored/appealed，
+ *              其余状态在旧前端按「未处理」显示，行为不变。
+ *              彻底回退：`DROP TABLE finding_reviews;` 后由旧版启动时按旧结构重建空表
+ *              （只丢作者的处理记录，正文与意见本体不受影响）。
  */
 const SCHEMA_VERSION = 26;
 
@@ -694,7 +703,8 @@ CREATE TABLE IF NOT EXISTS finding_reviews (
   message_id   TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
   finding_id   TEXT NOT NULL,
   -- ignored：不再作为待办出现；appealed：作者有异议，等 AI 回应
-  verdict      TEXT NOT NULL CHECK (verdict IN ('ignored','appealed')),
+  -- rejected：作者否掉这条改法方向；resolved：作者按这条意见改完了
+  verdict      TEXT NOT NULL CHECK (verdict IN ('ignored','appealed','rejected','resolved')),
   reason       TEXT NOT NULL DEFAULT '',
   reply        TEXT NOT NULL DEFAULT '',
   created_at   TEXT NOT NULL,
@@ -1313,6 +1323,68 @@ async function ensureCardProposalsKinds() {
 }
 
 /**
+ * 26 内增量：finding_reviews.verdict 增加 rejected / resolved。
+ *
+ * 与 ensureCardProposalsKinds 同一套做法（SQLite 改不了 CHECK，只能重建表）：
+ *   1. 建带新 CHECK 的 finding_reviews_v2；
+ *   2. 按列名原样搬运老数据（作者的处理记录一条不丢）；
+ *   3. 删除老表、改名；
+ *   4. 两个索引在重建后补建——DROP TABLE 会把旧索引一起带走，
+ *      其中 (message_id, finding_id) 的唯一索引是 ON CONFLICT 的前提，
+ *      漏建会让「重复处理同一条意见」直接 500。
+ *
+ * 事务由 migrate() 的 BEGIN IMMEDIATE 统一包裹：任何一步失败都会 ROLLBACK，
+ * 老表与 user_version 保持原样。
+ * 回滚方式：迁移失败自动回滚；已升级后要退回旧版，旧代码可以直接跑
+ * （user_version 没变，读到的 ignored/appealed 语义不变，其余状态在旧前端
+ * 视为未处理）；要彻底回到旧结构则 `DROP TABLE finding_reviews;`，
+ * 由旧版启动时按旧 CHECK 重建空表（只丢处理记录）。
+ */
+async function ensureFindingReviewsVerdicts() {
+  const row = await get(
+    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'finding_reviews'"
+  );
+  const sql = String((row && row.sql) || '');
+  // 新库 / 已升级过的库：CHECK 里已经有 rejected，直接跳过。
+  if (!sql || sql.includes("'rejected'")) return;
+
+  await run(`
+    CREATE TABLE finding_reviews_v2 (
+      id           TEXT PRIMARY KEY,
+      user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      work_id      TEXT NOT NULL DEFAULT '',
+      chapter_id   TEXT NOT NULL DEFAULT '',
+      message_id   TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+      finding_id   TEXT NOT NULL,
+      verdict      TEXT NOT NULL CHECK (verdict IN ('ignored','appealed','rejected','resolved')),
+      reason       TEXT NOT NULL DEFAULT '',
+      reply        TEXT NOT NULL DEFAULT '',
+      created_at   TEXT NOT NULL,
+      updated_at   TEXT NOT NULL
+    )
+  `);
+  await run(`
+    INSERT INTO finding_reviews_v2
+      (id, user_id, work_id, chapter_id, message_id, finding_id,
+       verdict, reason, reply, created_at, updated_at)
+    SELECT id, user_id, work_id, chapter_id, message_id, finding_id,
+           verdict, reason, reply, created_at, updated_at
+    FROM finding_reviews
+  `);
+  await run('DROP TABLE finding_reviews');
+  await run('ALTER TABLE finding_reviews_v2 RENAME TO finding_reviews');
+  // ON CONFLICT(message_id, finding_id) 依赖这条唯一索引，必须补回来。
+  await run(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_finding_reviews_unique
+      ON finding_reviews(message_id, finding_id)
+  `);
+  await run(`
+    CREATE INDEX IF NOT EXISTS idx_finding_reviews_chapter
+      ON finding_reviews(chapter_id, created_at)
+  `);
+}
+
+/**
  * 增量迁移。只加表、加列、加索引，不删任何已有业务表。
  * @param {number} fromVersion 当前库的 schema 版本
  */
@@ -1444,6 +1516,9 @@ async function migrate(fromVersion) {
 
     // 16 → 17：card_proposals 的 CHECK 增加 inspiration（重建表，数据原样搬运）
     await ensureCardProposalsKinds();
+
+    // 26 内增量：finding_reviews 的 CHECK 增加 rejected / resolved（同一套重建）
+    await ensureFindingReviewsVerdicts();
 
     // 依赖补列的索引必须放在 ensureColumn 之后：
     // 老库的 work_anchors 可能已有表、没有 source_material_id。

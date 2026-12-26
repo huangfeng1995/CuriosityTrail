@@ -22,6 +22,21 @@ function handler(req, res) {
   });
 }
 
+/**
+ * AI 调用的限流响应：多带一个错误码。
+ *
+ * 前端要把「被限流」和「模型报错」分开显示（一个是等一会儿，一个是换个说法），
+ * 只给 error 文案只能靠字符串猜。其余限流（登录/验证码/全局）不加这个码，
+ * 它们的错误码语义不同，混用会误导前端。
+ */
+function aiHandler(req, res) {
+  res.status(429).json({
+    error: '请求过于频繁，请稍后再试',
+    code: 'AI_RATE_LIMITED',
+    retryAfter: Math.ceil((req.rateLimit?.resetTime || Date.now()) / 1000),
+  });
+}
+
 const common = {
   standardHeaders: 'draft-7',
   legacyHeaders: false,
@@ -45,6 +60,7 @@ const smsLimiter = rateLimit({
 /** AI 调用限流：每 IP 每分钟 60 次。 */
 const aiLimiter = rateLimit({
   ...common,
+  handler: aiHandler,
   windowMs: 60 * 1000,
   limit: 60,
 });

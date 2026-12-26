@@ -17,7 +17,7 @@ const { setupTempEnv, startServer } = require('./helpers');
 
 const env = setupTempEnv();
 const app = require('../app');
-const { ready, get, run } = require('../database');
+const { ready, all, get, run } = require('../database');
 
 let server;
 
@@ -178,6 +178,83 @@ test('申诉保留理由；没有可用模型时如实说明，回应可后补',
   );
   const refreshed = await readFinding(conversationId, messageId, 'f1');
   assert.equal(refreshed.review.reply, '前文确实交代过，这条我撤回。');
+});
+
+test('拒绝 / 已解决：不要求理由，落库后原样贴回', async () => {
+  const { conversationId, messageId } = await seedCriticMessage([
+    finding('f1', '第一句原文', 'hard'),
+    finding('f2', '第二句原文'),
+  ]);
+
+  const rejected = await server.request(`/api/ai/messages/${messageId}/findings/review`, {
+    method: 'POST',
+    body: { findingId: 'f1', verdict: 'rejected' },
+  });
+  assert.equal(rejected.status, 200, '拒绝是 quick click，不该逼作者写理由');
+  assert.equal((await rejected.json()).review.verdict, 'rejected');
+
+  const resolved = await server.request(`/api/ai/messages/${messageId}/findings/review`, {
+    method: 'POST',
+    body: { findingId: 'f2', verdict: 'resolved', reason: '已按这条改完' },
+  });
+  assert.equal(resolved.status, 200);
+
+  const f1 = await readFinding(conversationId, messageId, 'f1');
+  assert.equal(f1.review.verdict, 'rejected', '刷新后仍要读到 rejected');
+  assert.equal(f1.review.reason, '');
+
+  const f2 = await readFinding(conversationId, messageId, 'f2');
+  assert.equal(f2.review.verdict, 'resolved', '刷新后仍要读到 resolved');
+  assert.equal(f2.review.reason, '已按这条改完');
+});
+
+test('删作品：审稿意见处理记录一并清掉', async () => {
+  const user = await get('SELECT id FROM users WHERE phone = ?', [server.phone]);
+  assert.ok(user, '默认测试用户应当存在');
+
+  const workId = crypto.randomUUID();
+  const chapterId = crypto.randomUUID();
+  const conversationId = crypto.randomUUID();
+  const messageId = crypto.randomUUID();
+  const now = new Date().toISOString();
+
+  await run(
+    `INSERT INTO works (id, user_id, title, genre, synopsis, outline, target_words, created_at, modified_at)
+     VALUES (?, ?, '待删除的作品', '', '', '', 0, ?, ?)`,
+    [workId, user.id, now, now]
+  );
+  await run(
+    `INSERT INTO chapters
+       (id, work_id, title, seq, volume, status, content, blocks, outline, word_count, created_at, modified_at)
+     VALUES (?, ?, '第一章', 1, '', 'draft', '', '[]', '', 0, ?, ?)`,
+    [chapterId, workId, now, now]
+  );
+  await run(
+    `INSERT INTO conversations (id, user_id, work_id, title, created_at, updated_at)
+     VALUES (?, ?, ?, '审稿', ?, ?)`,
+    [conversationId, user.id, workId, now, now]
+  );
+  await run(
+    `INSERT INTO messages
+       (id, conversation_id, role, content, role_key, action, payload, citations, created_at, status)
+     VALUES (?, ?, 'assistant', '审稿意见', 'critic', 'comment', ?, '[]', ?, 'complete')`,
+    [messageId, conversationId, JSON.stringify({ action: 'comment', findings: [finding('f1', '第一句原文')] }), now]
+  );
+  await run(
+    `INSERT INTO finding_reviews
+       (id, user_id, work_id, chapter_id, message_id, finding_id,
+        verdict, reason, reply, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, 'f1', 'rejected', '', '', ?, ?)`,
+    [crypto.randomUUID(), user.id, workId, chapterId, messageId, now, now]
+  );
+
+  const res = await server.request(`/api/works/${workId}`, { method: 'DELETE' });
+  assert.equal(res.status, 200);
+
+  const reviews = await all('SELECT id FROM finding_reviews WHERE work_id = ?', [workId]);
+  assert.equal(reviews.length, 0, '升级库上外键未开启，必须显式清理');
+  const messages = await all('SELECT id FROM messages WHERE id = ?', [messageId]);
+  assert.equal(messages.length, 0);
 });
 
 test('别人的消息与不存在的意见一律当作不存在', async () => {

@@ -68,6 +68,8 @@ function startFakeModel(options = {}) {
     // 返回 null 表示「这类请求我不管」，回落到队列与默认值。
     let responder = typeof options.responder === 'function' ? options.responder : null;
     const calls = [];
+    // 被上游（服务端）掐断的响应数：用来验证「客户端断开/超时后，上游请求真的停了」。
+    let abortedResponses = 0;
     // brief 是规划前的独立一步，不计入「写作/规划调用」的次数断言。
     const briefCalls = [];
     // 计划评审也是独立一步，同样不计入写作/规划的调用次数。
@@ -103,7 +105,11 @@ function startFakeModel(options = {}) {
         if (delayMs > 0) {
           await new Promise((resolve) => setTimeout(resolve, delayMs));
           // 客户端已经走了：不再写响应，避免往已关闭的 socket 上写。
-          if (res.destroyed || res.writableEnded) return;
+          // 记一笔，用例据此确认「上游请求确实被中止了」，而不只是服务端自己收尾。
+          if (res.destroyed || res.writableEnded || (res.socket && res.socket.destroyed)) {
+            abortedResponses += 1;
+            return;
+          }
         }
 
         // 模拟供应商直接报错（限流、鉴权失败等）
@@ -203,6 +209,10 @@ function startFakeModel(options = {}) {
         calls,
         briefCalls,
         reviewCalls,
+        /** 被服务端掐断（客户端断开 / 超时）的响应数。 */
+        get abortedResponses() {
+          return abortedResponses;
+        },
         setQueue(next) {
           queue = [...next];
         },

@@ -302,6 +302,14 @@ function extractPartialContent(raw) {
 }
 
 /**
+ * findings 里「建议改法方向」的长度上限。
+ *
+ * 一句话方向，不是成品替换句：超过这个长度的多半是模型把整段改写塞了进来，
+ * 截断比让它撑破批注气泡好。
+ */
+const SUGGESTION_LIMIT = 60;
+
+/**
  * 归一化结构化输出，确保字段齐全且类型正确。
  */
 function normalizeAction(payload) {
@@ -359,6 +367,10 @@ function normalizeAction(payload) {
 
   // 审稿意见的结构化锚点。只做最小校验：quote 必填且不少于 6 字，text 必填；
   // 真实匹配由前端按当前正文实时做，这里不判断块是否存在。
+  //
+  // suggestion 是「建议改法方向」，一句话、不超过 60 字，不给成品替换句。
+  // 它是可选展示项：缺失就置空串（不丢条目，旧消息/旧模型输出照样能用），
+  // 超长按 60 字截断（模型偶尔会把整句改写塞进来，不能让它撑爆气泡）。
   const findings = Array.isArray(payload.findings)
     ? payload.findings
         .map((f, i) => {
@@ -368,13 +380,14 @@ function normalizeAction(payload) {
           if (!quote || !text || quote.replace(/\s+/g, '').length < 6) return null;
           const id = toText(f.id).trim() || `f${i + 1}`;
           const blockId = toText(f.blockId).trim();
+          const suggestion = toText(f.suggestion).trim().slice(0, SUGGESTION_LIMIT);
           // 硬伤 / 建议分层：硬伤是逻辑、设定、事实层面的错，建议是风格与节奏。
           // 模型没标或标了别的值时按建议处理——宁可让作者少看一条「必须改」，
           // 也不能把可选的润色冒充成硬伤。
           const severity = f.severity === 'hard' ? 'hard' : 'advice';
           return blockId
-            ? { id, quote, text, blockId, severity }
-            : { id, quote, text, severity };
+            ? { id, quote, text, suggestion, blockId, severity }
+            : { id, quote, text, suggestion, severity };
         })
         .filter(Boolean)
     : [];
@@ -5781,7 +5794,16 @@ router.post('/messages/:messageId/findings/handled', async (req, res) => {
 // 这里把动作与理由单独记进 finding_reviews，读消息时再贴回 findings。
 // ---------------------------------------------------------------------------
 
-const FINDING_VERDICTS = new Set(['ignored', 'appealed']);
+// 四种处理方式：
+//   ignored  —— 作者不认这一条，不再作为待办出现（要写理由）
+//   appealed —— 作者有异议，等 AI 回应（要写理由）
+//   rejected —— 作者否掉了这条改法方向（不要求理由，一次点击即可）
+//   resolved —— 作者按这条意见改完了（不要求理由）
+// 四种状态与 ignored/appealed 存同一张 finding_reviews，刷新不丢。
+const FINDING_VERDICTS = new Set(['ignored', 'appealed', 'rejected', 'resolved']);
+
+/** 必须留下理由的两种状态：拒绝/已解决只是打标，不逼作者写字。 */
+const VERDICTS_NEED_REASON = new Set(['ignored', 'appealed']);
 
 /** 申诉回应用的提示词：只解释，不改稿。 */
 function buildAppealMessages(finding, reason) {
@@ -5814,7 +5836,8 @@ router.post('/messages/:messageId/findings/review', async (req, res) => {
     return res.status(400).json({ error: '未知的处理方式' });
   }
   // 忽略与申诉都必须留下理由：一句「为什么不认」比一个静默消失的条目有用。
-  if (!reason) {
+  // 拒绝 / 已解决只是打标（作者已经处理完这一条），quick click 就能完成，不逼他写字。
+  if (VERDICTS_NEED_REASON.has(verdict) && !reason) {
     return res.status(400).json({ error: verdict === 'ignored' ? '说说为什么忽略这一条' : '说说你的申诉理由' });
   }
   if (reason.length > 1000) {
@@ -6187,6 +6210,22 @@ router.post('/shape-repairs/:id/dismiss', async (req, res) => {
 // ---------------------------------------------------------------------------
 // POST /api/ai/inline —— 行内操作
 // ---------------------------------------------------------------------------
+
+/** 行内操作的单次上限：改一句话，45 秒还没结果就不值得再等。 */
+const INLINE_TIMEOUT_DEFAULT_MS = 45000;
+
+/**
+ * 行内操作超时（毫秒）。
+ *
+ * 每次请求现读环境变量，而不是模块加载时定死：注入短超时是测试
+ * 验证「超时 → 504」的唯一手段，读一次常量就再也改不动了。
+ * 非正数 / 非数字一律回落到默认值——部署脚本里写错也不该把接口卡死。
+ */
+function inlineTimeoutMs() {
+  const raw = Number(process.env.INLINE_TIMEOUT_MS);
+  return Number.isFinite(raw) && raw > 0 ? raw : INLINE_TIMEOUT_DEFAULT_MS;
+}
+
 router.post('/inline', async (req, res) => {
   const {
     action = 'rewrite',
@@ -6197,12 +6236,30 @@ router.post('/inline', async (req, res) => {
     chapterId,
     roleKey = 'editor',
     instruction,
-    useMemory = true,
+    // 只改一句话不需要召回记忆：作者就在正文里看着这一句。
+    // 未显式传 useMemory 时默认 false（传了就按传的走），
+    // 省掉一次检索，也避免别章的旧内容把这一句带跑。
+    useMemory,
     excludeRefIds = [],
   } = req.body || {};
 
   if (!selection || !String(selection).trim()) {
     return res.status(400).json({ error: '选区内容不能为空' });
+  }
+
+  // blocks 传了就必须能对上 blockId。以前找不到就静默兜到最后一块，
+  // 结果「改第 3 段」实际改成了「第 3 段没有任何上下文」——
+  // 前后文全错，作者还以为模型读错了稿子。宁可 400 让他刷新页面。
+  // 不传 blocks 是合法路径：按库里的章节解析。
+  const wantedBlockId = String(blockId || '').trim();
+  if (Array.isArray(blocks) && blocks.length && wantedBlockId) {
+    const hit = blocks.some((b) => b && String(b.id) === wantedBlockId);
+    if (!hit) {
+      return res.status(400).json({
+        code: 'INLINE_BLOCK_NOT_FOUND',
+        error: '当前段落不在提交的正文里（可能已经改动过），刷新页面后再试。',
+      });
+    }
   }
 
   const INLINE_ACTIONS = {
@@ -6217,15 +6274,31 @@ router.post('/inline', async (req, res) => {
 
   const actionInstruction = INLINE_ACTIONS[action] || INLINE_ACTIONS.rewrite;
 
+  // 客户端断开（关页面 / 点取消）要把上游请求一起停掉：否则这一轮白白烧一次额度，
+  // 作者还只能拿到一句「网络错误」。
+  //
+  // 挂 res 的 close 而不是 req 的：请求体被 express.json 读完之后，req 的 close
+  // 就代表「这个请求收完了」，在路由里再挂会在请求刚开始时就触发，把每一次
+  // 正常请求都当场中止。res 的 close 才是「连接没了」：正常收尾时
+  // writableEnded 为 true，用这个把正常完成排除掉。
+  const abort = new AbortController();
+  const onClientGone = () => {
+    if (!res.writableEnded) abort.abort();
+  };
+  res.on('close', onClientGone);
+
+  // 改一句话不该等三分钟：provider 层默认 180s，这里单独收窄，
+  // 可用 INLINE_TIMEOUT_MS 覆盖（测试里注短超时用）。
+  const inlineSignal = AbortSignal.any([abort.signal, AbortSignal.timeout(inlineTimeoutMs())]);
+
   try {
-    // 行内操作也要召回：改写一段话时，作者同样希望 AI 记得前情。
     const memoryResult = await recallMemory({
       req,
       workId,
       chapterId,
       blocks,
       instruction: actionInstruction + (instruction ? `。${instruction}` : ''),
-      useMemory,
+      useMemory: useMemory === undefined ? false : Boolean(useMemory),
       excludeRefIds,
       scope: 'inline',
     });
@@ -6268,7 +6341,12 @@ router.post('/inline', async (req, res) => {
         thinking: role?.thinking === null || role?.thinking === undefined
           ? undefined
           : (role.thinking ? 'enabled' : 'disabled'),
+        // 审稿人开着思考，reasoning 与正文共用这份预算：按角色自带的 8000 给，
+        // 别的角色不传，沿用供应商设置里的默认值。
+        maxTokens: role?.maxTokens,
         jsonOutput: true,
+        // 超时 + 客户端断开：一路传到 provider 的 fetch，断开即停。
+        signal: inlineSignal,
         ...overrides,
       });
 
@@ -6403,6 +6481,10 @@ router.post('/inline', async (req, res) => {
     }
 
     res.status(500).json({ error: errorText(err), code: rawCode || 'AI_PROVIDER_ERROR' });
+  } finally {
+    // 请求收尾必须摘掉监听：连接复用时 res 对象可能还活着，
+    // 留着监听会在下一次 close 时误触一次中止。
+    res.off('close', onClientGone);
   }
 });
 
