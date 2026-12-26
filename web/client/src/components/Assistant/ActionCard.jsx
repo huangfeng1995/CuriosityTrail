@@ -287,6 +287,7 @@ export default function ActionCard({
   const openNotes = summarySource.filter(
     (note) =>
       note &&
+      !note.draftHint &&
       (note.status === 'open' ||
         note.status === 'failed' ||
         note.status === 'rewriting' ||

@@ -7,6 +7,10 @@
  *
  * 合并视图 = 真实正文块 + 待定稿段落（合成 id `draft:pN`），
  * 落位顺序完全复用 Editor/draftPlacement 的规则。
+ *
+ * 但**批注只锚定已落正文的真实块**：待定稿还没写进正文，拿它当改写目标
+ * 会改一段作者还没接受的文字。合并视图只用来排序、编号，以及把只对得上
+ * 待定稿的意见显示成「质量提示」（可忽略/拒绝，不提供改写）。
  */
 
 import {
@@ -19,6 +23,7 @@ import {
   normalizeStaged,
 } from '../Assistant/draftParagraphs.js';
 import { planDraftPlacement } from './draftPlacement.js';
+import { reviewKeyOf } from './noteReviews.js';
 
 /** 批注状态。open 之后可能被接受/拒绝，也可能一次请求里临时 rewriting/failed。 */
 export const NOTE_STATUS = {
@@ -38,6 +43,8 @@ export const NOTE_STATUS = {
 export const ARCHIVE_STATUS = new Set([
   NOTE_STATUS.STALE,
   NOTE_STATUS.IGNORED,
+  NOTE_STATUS.REJECTED,
+  NOTE_STATUS.RESOLVED,
   NOTE_STATUS.HANDLED,
   NOTE_STATUS.UNLOCATED,
 ]);
@@ -141,24 +148,28 @@ export function buildMergedView(blocks, staged, action, target, chapterMode = ''
   return { items, mergedBlocks, plan, draft };
 }
 
-/** 状态优先级：本地 note > payload.handled > review.verdict > locate.status。 */
-export function resolveNoteStatus(finding, localNote) {
+/** 状态优先级：本地 note > 本地处理记录 > payload.handled > review.verdict > locate.status。 */
+export function resolveNoteStatus(finding, localNote, localReview) {
   if (localNote && localNote.status) return localNote.status;
+  if (localReview && localReview.status) return localReview.status;
   if (finding && finding.handled) return NOTE_STATUS.HANDLED;
-  if (finding && finding.review && finding.review.verdict === 'ignored') {
-    return NOTE_STATUS.IGNORED;
-  }
+  const verdict = finding && finding.review && finding.review.verdict;
+  if (verdict === 'ignored') return NOTE_STATUS.IGNORED;
+  if (verdict === 'rejected') return NOTE_STATUS.REJECTED;
+  if (verdict === 'resolved') return NOTE_STATUS.RESOLVED;
   if (finding && finding.status === 'located') return NOTE_STATUS.OPEN;
   if (finding && finding.status === 'stale') return NOTE_STATUS.STALE;
   return NOTE_STATUS.UNLOCATED;
 }
 
 /** 一条 finding → 正文批注。 */
-function toNote(finding, view, stagedNotes) {
+function toNote(finding, view, stagedNotes, localReviews) {
   const item = view.items.find((entry) => entry.id === finding.blockId) || null;
   const noteId = finding.key;
   const localNote = stagedNotes[noteId] || null;
-  let status = resolveNoteStatus(finding, localNote);
+  const reviewKey = reviewKeyOf(finding);
+  const localReview = (reviewKey && localReviews && localReviews[reviewKey]) || null;
+  let status = resolveNoteStatus(finding, localNote, localReview);
   let reason = finding.reason || '';
   let archived = false;
 
@@ -173,10 +184,17 @@ function toNote(finding, view, stagedNotes) {
   return {
     ...finding,
     noteId,
+    reviewKey,
     status,
     archived,
     reason,
     localNote,
+    localReview,
+    // 已采用的替换：刷新后仍能拿 afterText 重新定位，撤销替换不必依赖全局 undo。
+    beforeText: (localReview && localReview.beforeText) || (localNote && localNote.beforeText) || '',
+    afterText: (localReview && localReview.afterText) || (localNote && localNote.afterText) || '',
+    // 合成段落上的批注只是质量提示：不占编号，也不提供改写按钮。
+    draftHint: Boolean(item && item.synthetic),
     // 改法：服务端可能没给，界面要能区分「没给」与「给了空的」。
     suggestion: text(finding.suggestion).trim(),
     paragraphId: item ? item.paragraphId : '',
@@ -195,6 +213,7 @@ function assignMarkers(notes) {
   const numbered = notes
     .filter(
       (note) =>
+        !note.draftHint &&
         isNoteOpen(note.status) &&
         note.paragraphIndex >= 0 &&
         note.status !== NOTE_STATUS.STALE &&
@@ -233,6 +252,7 @@ export function notesByParagraph(notes) {
  * @param {string} [params.action] append | insert | replace
  * @param {string} [params.target]
  * @param {string} [params.chapterMode]
+ * @param {Object} [params.localReviews] 本地的拒绝/已解决记录（键见 noteReviews）
  */
 export function buildInlineNotes({
   blocks,
@@ -241,17 +261,33 @@ export function buildInlineNotes({
   action = '',
   target = '',
   chapterMode = '',
+  localReviews = null,
 } = {}) {
   const view = buildMergedView(blocks, staged, action, target, chapterMode);
   const draft = view.draft;
   const stagedNotes = (draft && draft.notes) || {};
 
-  // 合并视图（含合成 draft:pN）交给同一定位器：批注可以落在待定稿段落上。
-  const findings = view.mergedBlocks.length
-    ? collectCriticFindings(messages, view.mergedBlocks)
+  // 真实块的批注按真实正文定位：合并视图里有合成段落时，
+  // 同一句话可能在待定稿里也出现一次，按合并视图算会平白变成「多处命中」。
+  const realBlocks = (Array.isArray(blocks) ? blocks : []).filter((block) => block && block.id);
+  const realFindings = realBlocks.length ? collectCriticFindings(messages, realBlocks) : [];
+  const locatedReal = new Map(
+    realFindings.filter((finding) => finding.status === 'located').map((f) => [f.key, f])
+  );
+
+  // 只对得上待定稿的意见：显示成待定稿段落的质量提示，不当改写目标。
+  const hintFindings = view.mergedBlocks.length
+    ? collectCriticFindings(messages, view.mergedBlocks).filter(
+        (finding) =>
+          finding.status === 'located' &&
+          String(finding.blockId || '').startsWith('draft:') &&
+          !locatedReal.has(finding.key)
+      )
     : [];
 
-  let notes = findings.map((finding) => toNote(finding, view, stagedNotes));
+  let notes = [...realFindings, ...hintFindings].map((finding) =>
+    toNote(finding, view, stagedNotes, localReviews)
+  );
   notes = assignMarkers(notes);
   notes.sort(
     (a, b) =>
@@ -281,15 +317,18 @@ export function buildInlineNotes({
     archives: {
       stale: archive(NOTE_STATUS.STALE),
       ignored: archive(NOTE_STATUS.IGNORED),
+      rejected: archive(NOTE_STATUS.REJECTED),
+      resolved: archive(NOTE_STATUS.RESOLVED),
       handled: archive(NOTE_STATUS.HANDLED),
       unlocated: archive(NOTE_STATUS.UNLOCATED),
     },
     counts: {
       total: notes.length,
       open: notes.filter((note) => note.marker > 0 && isNoteOpen(note.status)).length,
-      located: notes.filter((note) => note.paragraphIndex >= 0).length,
+      located: notes.filter((note) => note.paragraphIndex >= 0 && !note.draftHint).length,
       archived: notes.filter((note) => note.archived).length,
       accepted: notes.filter((note) => note.status === NOTE_STATUS.ACCEPTED).length,
+      draftHints: notes.filter((note) => note.draftHint).length,
     },
     version: draft ? draft.version : 0,
   };
@@ -328,27 +367,35 @@ export function relocateNoteQuote(textValue, quote, options = {}) {
 }
 
 /**
- * 接受一处批注的请求体。
+ * 按批注重写一段/一句的请求体。
  *
- * selection 只传重新定位后的锚定原句（逐字）；blocks 传合并视图
- * （真实块 + 合成 draft:pN），服务端据此知道待定稿段落也存在。
+ * selection 只传重新定位后的锚定原句（逐字）；blocks 只传**真实正文块**——
+ * 待定稿段落没有落笔，不能作为 inline 的上下文，更不能把 `draft:pN`
+ * 这种合成 id 发给写手。
+ *
+ * @returns {Object|null} 目标不是真实块时返回 null（交由调用方提示）
  */
 export function buildNoteRequest({
   note,
   item,
-  mergedBlocks,
+  blocks,
   workId,
   chapterId,
   anchorText,
+  block = false,
 }) {
-  const lines = [`按批注改这一句：${text(note?.text).trim()}`];
+  if (!item || item.synthetic || !item.id) return null;
+  const head = block ? '按批注重写这一段' : '按批注改这一句';
+  const lines = [`${head}：${text(note?.text).trim()}`];
   if (note?.suggestion) lines.push(`改法：${text(note.suggestion).trim()}`);
   return {
     action: 'rewrite',
     instruction: lines.join('\n'),
     selection: text(anchorText),
-    blockId: item ? item.id : note?.blockId || '',
-    blocks: Array.isArray(mergedBlocks) ? mergedBlocks : [],
+    blockId: item.id,
+    blocks: (Array.isArray(blocks) ? blocks : []).filter(
+      (block) => block && block.id && !String(block.id).startsWith('draft:')
+    ),
     workId: workId || '',
     chapterId: chapterId || '',
     roleKey: 'editor',

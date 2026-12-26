@@ -13,6 +13,7 @@ import {
   countOpenNotes,
 } from '../src/components/Editor/inlineNotes.js';
 import { createDraft } from '../src/components/Assistant/draftParagraphs.js';
+import { reviewKeyOf } from '../src/components/Editor/noteReviews.js';
 
 const BLOCKS = [
   { id: 'b1', type: 'paragraph', content: '他把窗关上，屋里安静下来。' },
@@ -158,7 +159,7 @@ test('编号只给 located 且未处理：stale / ignored 不占号', () => {
   assert.equal(model.counts.open, 2);
 });
 
-test('待定稿段落上的批注：合成 draft:pN 能定位，也进编号', () => {
+test('待定稿段落上的意见只作质量提示：不占编号，也不是 inline 目标', () => {
   const messages = [
     msg('a1', [
       {
@@ -179,10 +180,13 @@ test('待定稿段落上的批注：合成 draft:pN 能定位，也进编号', (
   });
   const note = model.notes[0];
   assert.equal(note.status, 'open');
+  assert.equal(note.draftHint, true);
   assert.equal(note.blockId, 'draft:p1');
   assert.equal(note.paragraphIndex, 2);
-  assert.equal(note.marker, 1);
+  assert.equal(note.marker, 0);
   assert.ok(note.range.start >= 0);
+  assert.equal(model.counts.open, 0);
+  assert.equal(model.counts.draftHints, 1);
 });
 
 test('overwrite 下旧块批注进失效归档，不留在待办', () => {
@@ -205,25 +209,78 @@ test('overwrite 下旧块批注进失效归档，不留在待办', () => {
   assert.equal(model.archives.stale.length, 1);
 });
 
-test('请求构造：selection 只传锚定原句，blocks 带合成段，roleKey=editor，useMemory=false', () => {
-  const item = { id: 'draft:p1', type: 'paragraph', speaker: '', synthetic: true };
+test('请求构造：只带真实块，selection 只传锚定原句，roleKey=editor，useMemory=false', () => {
+  const item = { id: 'b1', type: 'paragraph', speaker: '', synthetic: false };
   const payload = buildNoteRequest({
     note: { text: '这一句太静。', suggestion: '加一点声音。' },
     item,
-    mergedBlocks: [{ id: 'b1', type: 'paragraph', content: '旧正文' }],
+    blocks: [
+      { id: 'b1', type: 'paragraph', content: '他把窗关上，屋里安静下来。' },
+      { id: 'draft:p1', type: 'paragraph', content: '合成段落不该出现在请求里' },
+    ],
     workId: 'w1',
     chapterId: 'c1',
-    anchorText: '风从门缝里钻进来。',
+    anchorText: '他把窗关上',
   });
   assert.equal(payload.action, 'rewrite');
-  assert.equal(payload.selection, '风从门缝里钻进来。');
-  assert.equal(payload.blockId, 'draft:p1');
+  assert.equal(payload.selection, '他把窗关上');
+  assert.equal(payload.blockId, 'b1');
   assert.equal(payload.roleKey, 'editor');
   assert.equal(payload.useMemory, false);
   assert.equal(payload.workId, 'w1');
   assert.equal(payload.chapterId, 'c1');
   assert.ok(payload.instruction.includes('这一句太静。'));
   assert.ok(payload.instruction.includes('加一点声音。'));
+  // v2.1：待定稿段落不作为 inline 目标，请求体里不能出现合成 id。
+  assert.ok(!JSON.stringify(payload).includes('draft:'));
+});
+
+test('请求构造：合成段落不作为目标，直接返回 null', () => {
+  const payload = buildNoteRequest({
+    note: { text: '这一句太静。' },
+    item: { id: 'draft:p1', synthetic: true },
+    blocks: BLOCKS,
+    anchorText: '风从门缝里钻进来。',
+  });
+  assert.equal(payload, null);
+});
+
+test('拒绝 / 已解决：本地记录压过服务端 handled，可恢复为未处理', () => {
+  const base = {
+    id: 'f1',
+    blockId: 'b1',
+    quote: '他把窗关上',
+    text: '动作太轻。',
+  };
+  const messages = [msg('a1', [{ ...base, handled: true }])];
+  const key = reviewKeyOf({ messageId: 'a1', id: 'f1' });
+
+  const rejected = buildInlineNotes({
+    blocks: BLOCKS,
+    messages,
+    localReviews: { [key]: { status: 'rejected' } },
+  });
+  assert.equal(rejected.notes[0].status, 'rejected');
+  assert.equal(rejected.notes[0].marker, 0);
+  assert.equal(rejected.archives.rejected.length, 1);
+
+  const resolved = buildInlineNotes({
+    blocks: BLOCKS,
+    messages,
+    localReviews: { [key]: { status: 'resolved' } },
+  });
+  assert.equal(resolved.notes[0].status, 'resolved');
+  assert.equal(resolved.archives.resolved.length, 1);
+
+  // 恢复为未处理：本地 open 压过 payload.handled，回到待办并重新占编号。
+  const restored = buildInlineNotes({
+    blocks: BLOCKS,
+    messages,
+    localReviews: { [key]: { status: 'open' } },
+  });
+  assert.equal(restored.notes[0].status, 'open');
+  assert.equal(restored.notes[0].marker, 1);
+  assert.equal(restored.counts.open, 1);
 });
 
 test('失败回未处理：failed 仍占编号，可原地重试', () => {

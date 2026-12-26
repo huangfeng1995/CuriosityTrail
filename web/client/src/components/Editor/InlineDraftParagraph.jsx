@@ -108,9 +108,9 @@ export default function InlineDraftParagraph({
             className="ct-inline-act"
             disabled={disabled || sceneBreak}
             onClick={() => onRewrite?.(paragraph)}
-            title="只让写手重写这一段，其余段落不动"
+            title="把这一段退回给写手重写，其余段落不动；不改正文"
           >
-            <PenLine size={11} /> 重写这一段
+            <PenLine size={11} /> 退回重写这一段
           </button>
           <button
             type="button"

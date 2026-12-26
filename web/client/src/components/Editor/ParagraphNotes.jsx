@@ -1,12 +1,20 @@
 import React, { useState } from 'react';
-import { Check, MessageSquareText, RotateCcw, ShieldAlert, X } from 'lucide-react';
+import {
+  Check,
+  CircleCheck,
+  MessageSquareText,
+  RotateCcw,
+  ShieldAlert,
+  X,
+  XCircle,
+} from 'lucide-react';
 import { validateReason } from '../Assistant/findingReview';
 
 const STATUS_LABEL = {
   open: '待处理',
   accepted: '已改',
   rejected: '不改',
-  resolved: '已处理',
+  resolved: '已解决',
   ignored: '已忽略',
   handled: '已处理',
   rewriting: '改写中…',
@@ -17,27 +25,39 @@ const STATUS_LABEL = {
 
 const SEVERITY_LABEL = { hard: '硬伤', advice: '建议' };
 
+/** 这些状态已经归档到左栏「已处理」，正文气泡里不再显示。 */
+const HIDDEN_STATUS = new Set(['rejected', 'resolved', 'ignored', 'handled', 'stale', 'unlocated']);
+
 /**
  * 段落下沿的批注气泡。
  *
  * 折叠时只占一行（34px 网格）：几个编号圆点 + 「批注 N」。
  * 展开后气泡只在本段下方，高度取 34px 整数倍、内部滚动，不盖住正文。
- * 忽略/申诉也在这里完成（右栏只保留一行计数与跳转）。
+ *
+ * 改写只出预览，不自动落笔：预览里「采用这版」才替换正文（一次一个撤销步），
+ * 「再改一次」重新生成，「关闭」丢掉这一版。
+ * 拒绝 / 已解决不改正文、不需要理由；忽略仍必须写一句理由。
  */
 export default function ParagraphNotes({
   notes,
   activeId = '',
   busyBlocks,
+  preview = null,
+  disabled = false,
   onOpen,
-  onAccept,
+  onPreview,
+  onAdopt,
+  onClosePreview,
   onUndo,
   onReview,
-  disabled = false,
 }) {
   const [form, setForm] = useState({ noteId: '', verdict: '', reason: '', error: '', busy: false });
 
-  if (!Array.isArray(notes) || !notes.length) return null;
-  const hasActive = notes.some((note) => note.noteId === activeId);
+  const visible = (Array.isArray(notes) ? notes : []).filter(
+    (note) => note && !HIDDEN_STATUS.has(note.status)
+  );
+  if (!visible.length) return null;
+  const hasActive = visible.some((note) => note.noteId === activeId);
 
   const submitReview = async (note, verdict) => {
     if (form.busy) return;
@@ -48,17 +68,19 @@ export default function ParagraphNotes({
     }
     setForm((prev) => ({ ...prev, busy: true, error: '' }));
     const result = await onReview?.(note, verdict, form.reason.trim());
-    setForm((prev) => ({
-      ...prev,
-      busy: false,
+    setForm({
+      noteId: result?.ok ? '' : form.noteId,
+      verdict: result?.ok ? '' : form.verdict,
+      reason: result?.ok ? '' : form.reason,
       error: result?.ok ? '' : result?.error || '没记下来，稍后再试',
-    }));
+      busy: false,
+    });
   };
 
   return (
     <div className="ct-inline-notes">
       <div className="ct-inline-note-strip">
-        {notes.map((note) => (
+        {visible.map((note) => (
           <button
             key={note.noteId}
             type="button"
@@ -71,25 +93,27 @@ export default function ParagraphNotes({
               {note.marker || <MessageSquareText size={10} />}
             </span>
             <span className="ct-note-chip-status">
-              {STATUS_LABEL[note.status] || '批注'}
+              {note.draftHint ? '提示' : STATUS_LABEL[note.status] || '批注'}
             </span>
           </button>
         ))}
-        <span className="ct-note-strip-label">批注 {notes.length}</span>
+        <span className="ct-note-strip-label">批注 {visible.length}</span>
       </div>
 
       {hasActive && (
         <div className="ct-inline-note-bubble" role="group" aria-label="正文批注">
-          {notes.map((note) => {
+          {visible.map((note) => {
             const status = note.status;
             const busy = busyBlocks?.has?.(note.blockId) || status === 'rewriting';
-            const canAccept =
+            const canRewrite =
+              !note.draftHint &&
               !note.archived &&
               status !== 'accepted' &&
               status !== 'ignored' &&
               status !== 'handled';
-            const canUndo = status === 'accepted' && note.localNote?.afterText;
+            const canUndo = status === 'accepted' && note.afterText;
             const formOpen = form.noteId === note.noteId;
+            const ownPreview = preview && preview.noteId === note.noteId ? preview : null;
             return (
               <div
                 key={note.noteId}
@@ -104,6 +128,7 @@ export default function ParagraphNotes({
                   <span className={`ct-note-status is-${status}`}>
                     {STATUS_LABEL[status] || status}
                   </span>
+                  {note.draftHint ? <span className="ct-note-hint-tag">草稿提示</span> : null}
                   <span style={{ flex: 1 }} />
                   {onOpen && (
                     <button
@@ -126,8 +151,15 @@ export default function ParagraphNotes({
                     原文：{note.quote}
                   </div>
                 ) : null}
-                {status === 'failed' && note.localNote?.error ? (
-                  <div className="ct-note-error">{note.localNote.error}</div>
+                {status === 'failed' && (note.localNote?.error || note.localReview?.error) ? (
+                  <div className="ct-note-error">
+                    {note.localNote?.error || note.localReview?.error}
+                  </div>
+                ) : null}
+                {note.draftHint ? (
+                  <div className="ct-note-review">
+                    这一条只对得上待定稿段落：先接受这一段再看正文，不能直接改写。
+                  </div>
                 ) : null}
                 {note.review?.verdict === 'ignored' && note.review?.reason ? (
                   <div className="ct-note-review">已忽略：{note.review.reason}</div>
@@ -140,15 +172,24 @@ export default function ParagraphNotes({
                 ) : null}
 
                 <div className="ct-note-acts">
-                  {canAccept && (
+                  {canRewrite && (
                     <button
                       type="button"
                       className="ct-note-act is-primary"
                       disabled={disabled || busy}
-                      onClick={() => onAccept?.(note)}
-                      title="按这条批注改这一句，只动锚定的句子"
+                      onClick={() => onPreview?.(note)}
+                      title={
+                        note.precision === 'block'
+                          ? '按这条批注重写整段，先出预览'
+                          : '按这条批注重写这一句，先出预览'
+                      }
                     >
-                      <Check size={11} /> {status === 'rewriting' ? '改写中…' : '接受这一处'}
+                      <Check size={11} />{' '}
+                      {busy
+                        ? '生成中…'
+                        : note.precision === 'block'
+                          ? '按批注重写这一段'
+                          : '重写这一句'}
                     </button>
                   )}
                   {canUndo && (
@@ -162,8 +203,26 @@ export default function ParagraphNotes({
                       <RotateCcw size={11} /> 撤销替换
                     </button>
                   )}
-                  {!note.archived && status !== 'ignored' && status !== 'handled' && (
+                  {!note.archived && (
                     <>
+                      <button
+                        type="button"
+                        className="ct-note-act"
+                        disabled={disabled}
+                        onClick={() => onReview?.(note, 'rejected', '')}
+                        title="不采纳这条意见，正文不变"
+                      >
+                        <XCircle size={11} /> 拒绝
+                      </button>
+                      <button
+                        type="button"
+                        className="ct-note-act"
+                        disabled={disabled}
+                        onClick={() => onReview?.(note, 'resolved', '')}
+                        title="这条已经处理好了（正文可能已手动改过）"
+                      >
+                        <CircleCheck size={11} /> 已解决
+                      </button>
                       <button
                         type="button"
                         className="ct-note-act"
@@ -189,6 +248,57 @@ export default function ParagraphNotes({
                     </>
                   )}
                 </div>
+
+                {ownPreview && (
+                  <div className={`ct-note-preview${ownPreview.error ? ' is-error' : ''}`}>
+                    <div className="ct-note-preview-head">
+                      {ownPreview.error
+                        ? '这一版没改成'
+                        : ownPreview.kind === 'block'
+                          ? '整段预览'
+                          : '这一句预览'}
+                    </div>
+                    {ownPreview.error ? (
+                      <div className="ct-note-preview-error">{ownPreview.error}</div>
+                    ) : (
+                      <div className="ct-note-preview-text">
+                        {ownPreview.kind === 'block'
+                          ? ownPreview.nextText
+                          : ownPreview.afterText}
+                      </div>
+                    )}
+                    <div className="ct-note-preview-acts">
+                      {!ownPreview.error && (
+                        <button
+                          type="button"
+                          className="ct-note-act is-primary"
+                          disabled={disabled}
+                          onClick={() => onAdopt?.()}
+                          title="替换正文，可撤销"
+                        >
+                          采用这版
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="ct-note-act"
+                        disabled={disabled || busy}
+                        onClick={() => onPreview?.(note)}
+                        title="按这条批注再生成一版"
+                      >
+                        再改一次
+                      </button>
+                      <button
+                        type="button"
+                        className="ct-note-act"
+                        disabled={disabled}
+                        onClick={() => onClosePreview?.()}
+                      >
+                        关闭
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {formOpen && (
                   <div className="ct-note-form">

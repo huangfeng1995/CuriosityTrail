@@ -153,7 +153,6 @@ export default function ChapterEditor() {
   const { model: inlineModel } = useInlineNotesModel();
   const noteActions = useInlineNoteActions({
     model: inlineModel,
-    draftMsg: chapterDraft.draftMsg,
     chapterDraft,
   });
   const [activeNoteId, setActiveNoteId] = useState('');
@@ -1433,9 +1432,12 @@ export default function ChapterEditor() {
                       notes={notes}
                       activeId={activeNoteId}
                       busyBlocks={noteActions.busyBlocks}
+                      preview={noteActions.preview}
                       disabled={chapterDraft.disabled}
                       onOpen={setActiveNoteId}
-                      onAccept={noteActions.accept}
+                      onPreview={noteActions.previewNote}
+                      onAdopt={noteActions.adopt}
+                      onClosePreview={noteActions.closePreview}
                       onUndo={noteActions.undo}
                       onReview={noteActions.review}
                     />
@@ -1471,9 +1473,12 @@ export default function ChapterEditor() {
                     notes={notes}
                     activeId={activeNoteId}
                     busyBlocks={noteActions.busyBlocks}
+                    preview={noteActions.preview}
                     disabled={chapterDraft.disabled}
                     onOpen={setActiveNoteId}
-                    onAccept={noteActions.accept}
+                    onPreview={noteActions.previewNote}
+                    onAdopt={noteActions.adopt}
+                    onClosePreview={noteActions.closePreview}
                     onUndo={noteActions.undo}
                     onReview={noteActions.review}
                   />

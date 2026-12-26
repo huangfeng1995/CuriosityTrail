@@ -10524,6 +10524,78 @@ textarea.ant-input:-webkit-autofill {
   margin-top: 4px;
 }
 
+/* 按批注重写的预览：只在本条批注里展开，采用前不动正文。 */
+.ct-note-preview {
+  margin-top: 6px;
+  padding: 6px 8px;
+  border: 1px dashed var(--accent);
+  border-radius: 6px;
+  background: var(--bg-sunken);
+  min-width: 0;
+}
+.ct-note-preview.is-error {
+  border-color: var(--cinnabar);
+  background: transparent;
+}
+.ct-note-preview-head {
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+}
+.ct-note-preview-text {
+  margin-top: 3px;
+  max-height: calc(var(--ruled-size, 34px) * 4);
+  overflow-y: auto;
+  font-family: var(--font-serif);
+  font-size: 12.5px;
+  line-height: 1.8;
+  color: var(--text-primary);
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+.ct-note-preview-error {
+  margin-top: 3px;
+  font-size: 11.5px;
+  color: var(--cinnabar);
+}
+.ct-note-preview-acts {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 5px;
+}
+.ct-note-hint-tag {
+  padding: 0 5px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 999px;
+  font-size: 9.5px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+.ct-note-chip.is-rejected,
+.ct-note-chip.is-resolved,
+.ct-note-status.is-rejected,
+.ct-note-status.is-resolved {
+  color: var(--text-quaternary);
+}
+
+/* 左栏已处理归档里的「恢复」：回到未处理，不改正文。 */
+.ct-annot-restore {
+  margin-left: 4px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 10.5px;
+  line-height: 18px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ct-annot-restore:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
 /* 覆盖模式下被替换的旧块：淡出但仍在正文里，批注进左栏归档。 */
 .ct-inline-archived {
   opacity: 0.45;
