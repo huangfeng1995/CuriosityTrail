@@ -6244,7 +6244,10 @@ router.post('/inline', async (req, res) => {
   } = req.body || {};
 
   if (!selection || !String(selection).trim()) {
-    return res.status(400).json({ error: '选区内容不能为空' });
+    return res.status(400).json({
+      code: 'AI_EMPTY_SELECTION',
+      error: '选区内容不能为空',
+    });
   }
 
   // blocks 传了就必须能对上 blockId。以前找不到就静默兜到最后一块，

@@ -278,3 +278,39 @@ test('老库升级：二次启动幂等，不重复重建也不丢行', async ()
   assert.ok(indexes.includes('idx_finding_reviews_unique'));
   assert.ok(indexes.includes('idx_finding_reviews_chapter'));
 });
+
+test('同一库连续启动两次：finding_reviews 不重建、数据不变', async () => {
+  // 守的是「两处 CHECK 文本不一致」这个坑：SCHEMA 常量里没写 rejected 时，
+  // 每次启动都会判定老表需要重建——数据照样搬得过去，看不出异常，
+  // 但每次启动都在做无谓的 DROP/CREATE（并发启动、备份期间尤其危险）。
+  //
+  // 判定手段用 PRAGMA schema_version：SQLite 每次真正改结构都会 +1，
+  // 而 IF NOT EXISTS 的空操作不会。表被重建过，这个数就一定变了。
+  const before = {
+    schemaVersion: (await db.get('PRAGMA schema_version')).schema_version,
+    tableSql: (
+      await db.get("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'finding_reviews'")
+    ).sql,
+    rows: await db.all('SELECT * FROM finding_reviews ORDER BY id'),
+  };
+
+  await db.close();
+  await db.reopen();
+
+  const after = {
+    schemaVersion: (await db.get('PRAGMA schema_version')).schema_version,
+    tableSql: (
+      await db.get("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'finding_reviews'")
+    ).sql,
+    rows: await db.all('SELECT * FROM finding_reviews ORDER BY id'),
+  };
+
+  assert.strictEqual(
+    after.schemaVersion,
+    before.schemaVersion,
+    '第二次启动不应改动任何表结构：改了就是 finding_reviews 又被重建了一遍'
+  );
+  assert.strictEqual(after.tableSql, before.tableSql, '建表语句要逐字不变');
+  assert.deepStrictEqual(after.rows, before.rows, '处理记录必须逐列不变');
+  assert.ok(after.rows.length >= OLD_REVIEWS.length, '原有记录不能被重建吃掉');
+});

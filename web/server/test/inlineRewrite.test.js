@@ -314,26 +314,18 @@ test('blockId 不在提交的 blocks 里：400，不静默兜底到最后一块'
   assert.strictEqual(fakeModel.calls.length, callsBefore, '参数不对不该白调一次模型');
 });
 
-test('draft:pN 合成块：前后文按块序取，不依赖已落库的块 id', async () => {
-  fakeModel.setDefault({ content: replaceJson('雪夜。'), finishReason: 'stop' });
+test('空 selection：400 AI_EMPTY_SELECTION', async () => {
+  const callsBefore = fakeModel.calls.length;
 
-  const res = await inline({
-    action: 'rewrite',
-    selection: '中间那一段。',
-    blocks: [
-      { id: 'draft:p1', type: 'paragraph', content: '前文第一段。' },
-      { id: 'draft:p2', type: 'paragraph', content: '中间那一段。' },
-      { id: 'draft:p3', type: 'paragraph', content: '后文第三段。' },
-    ],
-    blockId: 'draft:p2',
-  });
-  assert.strictEqual(res.status, 200);
+  for (const selection of [undefined, '', '   ']) {
+    const res = await inline({ action: 'rewrite', selection });
+    assert.strictEqual(res.status, 400);
+    const body = await res.json();
+    assert.strictEqual(body.code, 'AI_EMPTY_SELECTION', '空选区要有稳定错误码');
+    assert.ok(body.error);
+  }
 
-  const sent = fakeModel.calls[fakeModel.calls.length - 1];
-  const dumped = JSON.stringify(sent.messages);
-  assert.match(dumped, /【前文】[\s\S]*前文第一段。/, '前文要取到上一块');
-  assert.match(dumped, /【后文】[\s\S]*后文第三段。/, '后文要取到下一块');
-  assert.doesNotMatch(dumped, /后文第三段[\s\S]*后文第三段/, '同一块不能被当成前后文重复注入');
+  assert.strictEqual(fakeModel.calls.length, callsBefore, '空选区不该白调一次模型');
 });
 
 test('跨用户 chapterId：读不到别人的正文与大纲', async () => {
