@@ -125,6 +125,7 @@ export default function Block({
   highlightFindingKey = '',
   focusSeq = 0,
   onFindingClick,
+  onUndoNote,
   onChange,
   onFocus,
   onSelect,
@@ -493,31 +494,54 @@ export default function Block({
             placement="right"
             content={
               <div className="ct-block-finding-pop">
-                {findings.map((finding) => (
-                  <button
-                    key={finding.key}
-                    type="button"
-                    data-note-id={finding.noteId || finding.key}
-                    className={`ct-block-finding-pop-item${
-                      finding.key === activeFindingKey ||
-                      finding.key === highlightFindingKey
-                        ? ' is-active'
-                        : ''
-                    }${finding.adopted ? ' is-adopted' : ''}`}
-                    onClick={() => onFindingClick?.(finding)}
-                  >
-                    <span className="ct-block-finding-pop-text">
-                      {finding.text}
-                    </span>
-                    <span className="ct-block-finding-pop-loc">
-                      {finding.precision === 'block'
-                        ? '整段级意见'
-                        : finding.paragraphLabel
-                          ? `第 ${finding.paragraphLabel} 段`
-                          : '正文'}
-                    </span>
-                  </button>
-                ))}
+                {findings.map((finding) =>
+                  finding.status === 'accepted' ? (
+                    <div
+                      key={finding.key}
+                      data-note-id={finding.noteId || finding.key}
+                      className="ct-block-finding-pop-item is-accepted"
+                    >
+                      <span className="ct-block-finding-pop-text">
+                        已按这处改过 · {finding.text}
+                      </span>
+                      <button
+                        type="button"
+                        className="ct-block-finding-undo"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onUndoNote?.(finding);
+                        }}
+                        title="还原这一处替换，可撤销"
+                      >
+                        撤销替换
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      key={finding.key}
+                      type="button"
+                      data-note-id={finding.noteId || finding.key}
+                      className={`ct-block-finding-pop-item${
+                        finding.key === activeFindingKey ||
+                        finding.key === highlightFindingKey
+                          ? ' is-active'
+                          : ''
+                      }${finding.adopted ? ' is-adopted' : ''}`}
+                      onClick={() => onFindingClick?.(finding)}
+                    >
+                      <span className="ct-block-finding-pop-text">
+                        {finding.text}
+                      </span>
+                      <span className="ct-block-finding-pop-loc">
+                        {finding.precision === 'block'
+                          ? '整段级意见'
+                          : finding.paragraphLabel
+                            ? `第 ${finding.paragraphLabel} 段`
+                            : '正文'}
+                      </span>
+                    </button>
+                  )
+                )}
               </div>
             }
           >
@@ -533,7 +557,11 @@ export default function Block({
                   ? ' is-active'
                   : ''
               }${findings.every((finding) => finding.adopted) ? ' is-adopted' : ''}`}
-              title={`本段有 ${findings.length} 条审稿意见，点击定位`}
+              title={
+                findings.every((finding) => finding.adopted)
+                  ? `本段有 ${findings.length} 条已处理的批注，点开可撤销替换`
+                  : `本段有 ${findings.length} 条审稿意见，点击定位`
+              }
               onClick={(e) => {
                 e.stopPropagation();
                 onFindingClick?.(findings[0]);

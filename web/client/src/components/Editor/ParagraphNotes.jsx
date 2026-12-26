@@ -89,7 +89,11 @@ export default function ParagraphNotes({
             data-note-id={note.noteId}
             className={`ct-note-chip is-${note.status}${note.noteId === activeId ? ' is-active' : ''}`}
             onClick={() => onOpen?.(note.noteId === activeId ? '' : note.noteId)}
-            title={note.text || '正文批注'}
+            title={
+              note.status === 'accepted'
+                ? '已按这处改过 · 点开可撤销替换'
+                : note.text || '正文批注'
+            }
           >
             <span className="ct-note-chip-mark">
               {note.marker || <MessageSquareText size={10} />}

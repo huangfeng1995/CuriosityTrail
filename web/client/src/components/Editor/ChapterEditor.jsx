@@ -380,10 +380,13 @@ export default function ChapterEditor() {
     const map = new Map();
     inlineModel.notes.forEach((note) => {
       if (!note.blockId || note.archived) return;
-      if (note.status !== 'open' && note.status !== 'failed' && note.status !== 'rewriting') {
-        return;
-      }
-      const item = { ...note, adopted: false };
+      // 已接受的那一处也要留在正文：原句被替换后靠 afterText 重新定位，
+      // 段落左侧的标记就是「已按这处改过 · 撤销替换」的入口。
+      const open =
+        note.status === 'open' || note.status === 'failed' || note.status === 'rewriting';
+      const accepted = note.status === 'accepted' && Boolean(note.range);
+      if (!open && !accepted) return;
+      const item = { ...note, adopted: note.status === 'accepted' };
       if (!map.has(note.blockId)) map.set(note.blockId, []);
       map.get(note.blockId).push(item);
     });
@@ -1463,6 +1466,7 @@ export default function ChapterEditor() {
                         focusFinding(finding);
                         setActiveNoteId(finding.noteId || finding.key);
                       }}
+                      onUndoNote={(finding) => noteActions.undo(finding)}
                       onFocus={() => setActiveBlockId(item.blockId)}
                       onChange={(patch) => handleBlockChange(item.blockId, patch)}
                       onSelect={handleSelect}

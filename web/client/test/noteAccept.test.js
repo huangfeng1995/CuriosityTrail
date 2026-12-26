@@ -6,9 +6,11 @@ import test from 'node:test';
 import assert from 'node:assert';
 
 import {
+  ACCEPT_ERROR_TEXT,
   ACCEPT_INSTRUCTION_TAIL,
   acceptErrorMessage,
   acceptingNoteId,
+  friendlyErrorMessage,
   isBlockBusy,
   planNoteAccept,
   runNoteAccept,
@@ -215,4 +217,42 @@ test('loading 口径：接受这一处在途才算「正在改这一句」', () 
   assert.equal(acceptingNoteId({ b1: { noteId: 'a1:f1:0', mode: 'preview' } }), '');
   assert.equal(acceptingNoteId({}), '');
   assert.equal(acceptingNoteId(null), '');
+});
+
+test('错误文案全覆盖：每个码都是中文，英文原始错误不外泄', () => {
+  for (const [code, text] of Object.entries(ACCEPT_ERROR_TEXT)) {
+    assert.ok(/[\u4e00-\u9fa5]/.test(text), `${code} 应有中文提示`);
+  }
+  assert.equal(
+    friendlyErrorMessage('AI_PROVIDER_ERROR'),
+    '模型服务暂时不可用，请稍后重试'
+  );
+  assert.equal(friendlyErrorMessage('AI_TIMEOUT'), ACCEPT_ERROR_TEXT.AI_TIMEOUT);
+  assert.equal(
+    friendlyErrorMessage('SOMETHING_NEW', 'fetch failed'),
+    ACCEPT_ERROR_TEXT.DEFAULT
+  );
+  assert.equal(friendlyErrorMessage('', 'upstream 502 Bad Gateway'), ACCEPT_ERROR_TEXT.DEFAULT);
+  // 服务端已经给了中文，就沿用服务端那句，不再套模板。
+  assert.equal(friendlyErrorMessage('SOMETHING_NEW', '服务端说了一句中文'), '服务端说了一句中文');
+});
+
+test('provider 失败：给中文提示、不落笔', async () => {
+  const writes = [];
+  const result = await runNoteAccept({
+    note: NOTE,
+    item: ITEM,
+    blocks: BLOCKS,
+    getText: () => BLOCK_TEXT,
+    fetchFn: async () => ({
+      ok: false,
+      status: 500,
+      data: { code: 'AI_PROVIDER_ERROR', error: 'fetch failed' },
+    }),
+    write: (payload) => writes.push(payload),
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'AI_PROVIDER_ERROR');
+  assert.equal(result.error, '模型服务暂时不可用，请稍后重试');
+  assert.equal(writes.length, 0);
 });

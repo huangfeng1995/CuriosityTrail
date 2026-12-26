@@ -18,12 +18,16 @@ const ARCHIVE_META = {
   resolved: { label: '已解决', hint: '这条已经处理好了，可恢复为未处理', restorable: true },
   ignored: { label: '已忽略', hint: '作者明确不要的意见，留在这里可回看理由', restorable: true },
   handled: { label: '已处理', hint: '采纳后回写的意见，可回看', restorable: true },
+  lost: {
+    label: '已处理',
+    hint: '这一处改完后段落又被改过，无法自动定位，撤销请用 ⌘Z',
+  },
   stale: { label: '已失效', hint: '原文改过或这一章被覆盖，批注已对不上正文' },
   unlocated: { label: '未定位', hint: '找不到对应段落，只能按整章参考' },
 };
 
 /** 归档顺序：先放作者主动处理过的，再放系统判定失效/未定位的。 */
-const ARCHIVE_ORDER = ['rejected', 'resolved', 'ignored', 'handled', 'stale', 'unlocated'];
+const ARCHIVE_ORDER = ['rejected', 'resolved', 'ignored', 'handled', 'lost', 'stale', 'unlocated'];
 
 const STATUS_LABEL = {
   open: '待处理',
@@ -300,11 +304,13 @@ export default function AnnotationPanel() {
                         <span className="ct-annot-item-title">{note.text}</span>
                         <span className="ct-annot-item-detail">
                           {note.quote ? `原文：${preview(note.quote, 36)}` : '无原文锚点'}
-                          {note.localReview?.reason
-                            ? ` · ${note.localReview.reason}`
-                            : note.review?.reason
-                              ? ` · ${note.review.reason}`
-                              : ''}
+                          {note.lostHint
+                            ? ` · ${note.lostHint}`
+                            : note.localReview?.reason
+                              ? ` · ${note.localReview.reason}`
+                              : note.review?.reason
+                                ? ` · ${note.review.reason}`
+                                : ''}
                         </span>
                       </button>
                       {group.restorable ? (

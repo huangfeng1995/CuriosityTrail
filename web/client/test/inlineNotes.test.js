@@ -283,6 +283,67 @@ test('拒绝 / 已解决：本地记录压过服务端 handled，可恢复为未
   assert.equal(restored.counts.open, 1);
 });
 
+test('接受后刷新：原句被替换，用 afterText 在同一块重定位，仍渲染且可撤销', () => {
+  const messages = [
+    msg('a1', [
+      { id: 'f1', blockId: 'b1', quote: '他把窗关上，屋里安静', text: '动作太轻。' },
+    ]),
+  ];
+  const key = reviewKeyOf({ messageId: 'a1', id: 'f1' });
+  const localReviews = {
+    [key]: {
+      status: 'accepted',
+      blockId: 'b1',
+      paragraphId: 'b1',
+      beforeText: '他把窗关上，屋里安静',
+      afterText: '他把窗推上',
+    },
+  };
+  const blocks = [{ id: 'b1', type: 'paragraph', content: '他把窗推上，屋里安静下来。' }];
+  const model = buildInlineNotes({ blocks, messages, localReviews });
+  const note = model.notes[0];
+  assert.equal(note.status, 'accepted');
+  assert.equal(note.blockId, 'b1');
+  assert.equal(note.paragraphId, 'b1');
+  assert.equal(note.revived, true);
+  assert.equal(note.lost, false);
+  assert.equal(note.afterText, '他把窗推上');
+  assert.equal(note.range.start, 0);
+  assert.equal(note.range.end, '他把窗推上'.length);
+  assert.equal(model.archives.lost.length, 0);
+
+  // 刷新 = 同一份输入重新算一次：定位结果必须稳定，不能时有时无。
+  const again = buildInlineNotes({ blocks, messages, localReviews });
+  assert.equal(again.notes[0].paragraphId, 'b1');
+  assert.equal(again.notes[0].status, 'accepted');
+});
+
+test('afterText 也定位不到：不静默消失，进左栏已处理并提示 ⌘Z', () => {
+  const messages = [
+    msg('a1', [
+      { id: 'f1', blockId: 'b1', quote: '他把窗关上，屋里安静', text: '动作太轻。' },
+    ]),
+  ];
+  const key = reviewKeyOf({ messageId: 'a1', id: 'f1' });
+  const localReviews = {
+    [key]: {
+      status: 'accepted',
+      blockId: 'b1',
+      beforeText: '他把窗关上，屋里安静',
+      afterText: '他把窗推上',
+    },
+  };
+  const blocks = [{ id: 'b1', type: 'paragraph', content: '这一段后来被手工重写了。' }];
+  const model = buildInlineNotes({ blocks, messages, localReviews });
+  const note = model.notes[0];
+  assert.equal(note.status, 'accepted');
+  assert.equal(note.lost, true);
+  assert.equal(note.paragraphId, '');
+  assert.match(note.lostHint, /⌘Z/);
+  assert.equal(model.archives.lost.length, 1);
+  assert.equal(model.archives.lost[0].noteId, note.noteId);
+});
+
 test('失败回未处理：failed 仍占编号，可原地重试', () => {
   const key = 'a1:f1:0';
   const staged = {

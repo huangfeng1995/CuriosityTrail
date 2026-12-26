@@ -7,6 +7,7 @@ import { adoptPreview, assessPreview, composePreviewText, planNotePreview } from
 import {
   acceptErrorMessage,
   acceptingNoteId,
+  friendlyErrorMessage,
   isBlockBusy,
   runNoteAccept,
 } from './noteAccept';
@@ -122,9 +123,15 @@ export default function useInlineNoteActions({ model, chapterDraft }) {
           body: JSON.stringify(plan.request),
         });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || '请求失败');
+        if (!res.ok) {
+          throw Object.assign(new Error(friendlyErrorMessage(data.code, data.error)), {
+            code: data.code || 'HTTP',
+          });
+        }
         if (data.action !== 'replace' || !data.content) {
-          throw new Error('这次没有改出来，原文已保留');
+          throw Object.assign(new Error(friendlyErrorMessage('EMPTY_RESULT')), {
+            code: 'EMPTY_RESULT',
+          });
         }
 
         const afterSentence = String(data.content);
@@ -152,6 +159,7 @@ export default function useInlineNoteActions({ model, chapterDraft }) {
         }
       } catch (e) {
         // 失败不写正文：预览里说明原因，批注仍是未处理，可以再改一次。
+        // 英文原始错误（fetch failed / provider 502）一律换成中文提示。
         setPreview({
           noteId: note.noteId,
           mode: 'preview',
@@ -166,7 +174,7 @@ export default function useInlineNoteActions({ model, chapterDraft }) {
           afterText: '',
           nextText: '',
           code: e.code || '',
-          error: e.message || '这次没有改出来',
+          error: friendlyErrorMessage(e.code, e.message),
         });
       } finally {
         clearBusy(blockKey);
@@ -243,10 +251,13 @@ export default function useInlineNoteActions({ model, chapterDraft }) {
               }
             );
             if (note.reviewKey) {
-              // 已处理 + 记下这一句的前后文，撤销替换据此重定位。
+              // 已处理 + 记下归属块与这一句的前后文：
+              // 原句被替换后靠 afterText 在同一块里重新定位，撤销替换仍可达。
               writeChapterReview(chapter?.id, note.reviewKey, {
                 status: 'accepted',
                 error: '',
+                blockId: payload.blockId,
+                paragraphId: item ? item.paragraphId : note.paragraphId || payload.blockId,
                 beforeText: payload.beforeText,
                 afterText: payload.afterText,
               });
@@ -270,6 +281,8 @@ export default function useInlineNoteActions({ model, chapterDraft }) {
             writeChapterReview(chapter?.id, note.reviewKey, {
               status: 'open',
               error: '',
+              blockId: '',
+              paragraphId: '',
               beforeText: '',
               afterText: '',
             });
@@ -328,6 +341,8 @@ export default function useInlineNoteActions({ model, chapterDraft }) {
       writeChapterReview(chapter?.id, current.reviewKey, {
         status: 'accepted',
         error: '',
+        blockId: current.blockId || '',
+        paragraphId: current.paragraphId || current.blockId || '',
         beforeText: current.beforeText,
         afterText: current.afterText,
       });
@@ -468,7 +483,7 @@ export default function useInlineNoteActions({ model, chapterDraft }) {
         return { ok: true, review: reviewData };
       } catch (e) {
         if (verdict === 'ignored') clearChapterReview(chapter?.id, key);
-        return { ok: false, error: e.message || '没记下来，稍后再试' };
+        return { ok: false, error: friendlyErrorMessage(e.code, e.message) };
       }
     },
     [chapter?.id, dispatch, messages, toast]

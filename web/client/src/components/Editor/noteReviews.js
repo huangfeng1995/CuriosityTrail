@@ -98,5 +98,15 @@ export function clearChapterReview(chapterId, key) {
  * payload.handled / review.verdict 之前，刷新后也不会又变成已处理。
  */
 export function restoreChapterReview(chapterId, key) {
-  return writeChapterReview(chapterId, key, { status: LOCAL_REVIEW_STATUS.OPEN, reason: '' });
+  return writeChapterReview(chapterId, key, {
+    status: LOCAL_REVIEW_STATUS.OPEN,
+    reason: '',
+    error: '',
+    // 恢复成未处理时，连同「已替换」的定位信息一起清掉：
+    // 留着旧 afterText 会让正文以为这一处还处在已改状态。
+    beforeText: '',
+    afterText: '',
+    blockId: '',
+    paragraphId: '',
+  });
 }

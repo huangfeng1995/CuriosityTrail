@@ -148,6 +148,39 @@ export function buildMergedView(blocks, staged, action, target, chapterMode = ''
   return { items, mergedBlocks, plan, draft };
 }
 
+/**
+ * 接受过的那一处，原句已经被替换：「重定位原句」必然失败。
+ *
+ * 这时不能把批注丢掉（作者还要撤销），要用本地记下的 afterText 在
+ * **同一块**里重新定位改后的句子。找不到说明这一段后来又被手工改过，
+ * 批注保留但标成「定位不到」，进左栏「已处理」并提示用 ⌘Z。
+ */
+function reviveAcceptedFinding(finding, realBlocks, localReviews) {
+  const reviewKey = reviewKeyOf(finding);
+  const local = reviewKey && localReviews ? localReviews[reviewKey] : null;
+  if (!local || local.status !== 'accepted' || !local.blockId) return finding;
+
+  const block = realBlocks.find((item) => item.id === local.blockId);
+  if (!block) return { ...finding, acceptedLost: true };
+
+  const afterText = String(local.afterText || '');
+  if (!afterText.trim()) return { ...finding, acceptedLost: true };
+
+  const hit = findQuoteRangeUnique(String(block.content || ''), afterText);
+  if (!hit.range || hit.ambiguous) return { ...finding, acceptedLost: true };
+
+  return {
+    ...finding,
+    status: 'located',
+    precision: 'quote',
+    blockId: block.id,
+    index: realBlocks.indexOf(block),
+    paragraphLabel: realBlocks.indexOf(block) + 1,
+    range: hit.range,
+    acceptedRevived: true,
+  };
+}
+
 /** 状态优先级：本地 note > 本地处理记录 > payload.handled > review.verdict > locate.status。 */
 export function resolveNoteStatus(finding, localNote, localReview) {
   if (localNote && localNote.status) return localNote.status;
@@ -180,6 +213,8 @@ function toNote(finding, view, stagedNotes, localReviews) {
     archived = true;
   }
   if (ARCHIVE_STATUS.has(status)) archived = true;
+  // 已接受但 afterText 也定位不到：正文里没有落点，只能进左栏「已处理」回看。
+  const lost = status === NOTE_STATUS.ACCEPTED && !item;
 
   return {
     ...finding,
@@ -190,6 +225,9 @@ function toNote(finding, view, stagedNotes, localReviews) {
     reason,
     localNote,
     localReview,
+    lost,
+    lostHint: lost ? '无法自动定位，撤销请用 ⌘Z' : '',
+    revived: Boolean(finding.acceptedRevived),
     // 已采用的替换：刷新后仍能拿 afterText 重新定位，撤销替换不必依赖全局 undo。
     beforeText: (localReview && localReview.beforeText) || (localNote && localNote.beforeText) || '',
     afterText: (localReview && localReview.afterText) || (localNote && localNote.afterText) || '',
@@ -285,9 +323,10 @@ export function buildInlineNotes({
       )
     : [];
 
-  let notes = [...realFindings, ...hintFindings].map((finding) =>
-    toNote(finding, view, stagedNotes, localReviews)
-  );
+  let notes = [
+    ...realFindings.map((finding) => reviveAcceptedFinding(finding, realBlocks, localReviews)),
+    ...hintFindings,
+  ].map((finding) => toNote(finding, view, stagedNotes, localReviews));
   notes = assignMarkers(notes);
   notes.sort(
     (a, b) =>
@@ -321,6 +360,10 @@ export function buildInlineNotes({
       resolved: archive(NOTE_STATUS.RESOLVED),
       handled: archive(NOTE_STATUS.HANDLED),
       unlocated: archive(NOTE_STATUS.UNLOCATED),
+      // 已接受、但改后的句子也定位不到：不能静默消失，进左栏回看。
+      lost: notes.filter(
+        (note) => note.status === NOTE_STATUS.ACCEPTED && !note.paragraphId
+      ),
     },
     counts: {
       total: notes.length,

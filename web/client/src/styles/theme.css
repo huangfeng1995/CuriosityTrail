@@ -2867,6 +2867,30 @@ body.ct-resizing * {
 .ct-block-finding-pop-item.is-adopted {
   opacity: 0.6;
 }
+/* 已按批注改过的那一处：留在正文左侧标记里，点开就能撤销替换。 */
+.ct-block-finding-pop-item.is-accepted {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  opacity: 1;
+  background: var(--accent-dim);
+  cursor: default;
+}
+.ct-block-finding-undo {
+  margin-left: auto;
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-container);
+  color: var(--accent);
+  font-size: 11px;
+  line-height: 18px;
+  cursor: pointer;
+}
+.ct-block-finding-undo:hover {
+  border-color: var(--accent);
+}
 .ct-block-finding-pop-text {
   word-break: break-word;
 }

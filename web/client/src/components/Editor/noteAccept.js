@@ -19,7 +19,7 @@ export const ACCEPT_INSTRUCTION_TAIL =
   '只输出替换这一句的正文，不要重复上下文，不要解释。';
 
 /** 错误码 → 人话。服务端与本地守卫共用一张表。 */
-const ACCEPT_ERROR_TEXT = {
+export const ACCEPT_ERROR_TEXT = {
   NOT_FOUND: '正文里已经找不到这句原话，先手动改',
   AMBIGUOUS: '原句在这一段里出现多次，先手动改清楚要改哪一句',
   DRAFT_TARGET: '待定稿段落不能按批注改写，先接受这一段或退回重写',
@@ -37,10 +37,44 @@ const ACCEPT_ERROR_TEXT = {
   LOCAL_ECHO: '改出来的和原句一样，原句保留',
   NETWORK: '网络没连上，稍后再试',
   HTTP: '服务没有接住这次改写，稍后再试',
+  // 模型服务侧：https://…/web/server/routes/ai.js 里会以 code 返回这些值。
+  AI_PROVIDER_ERROR: '模型服务暂时不可用，请稍后重试',
+  AI_UNAVAILABLE: '模型服务暂时不可用，请稍后重试',
+  AI_TIMEOUT: '这次等太久了，模型服务没有及时回应，请稍后重试',
+  AI_ABORTED: '这次请求被中止了，请再试一次',
+  AI_TRUNCATED: '模型这次没写完，结果已丢弃，请重试',
+  AI_EMPTY_RESPONSE: '模型这次没有返回内容，请重试',
+  AI_NO_BODY: '模型这次没有给出正文，请重试',
+  AI_SHRUNK: '改出来的比原句短太多，已保留原句',
+  AI_CONTENT_FILTER: '这一段被模型的安全策略拦下了，换一种改法再试',
+  AI_REASONING_ONLY: '模型只给了思考过程、没给正文，请重试',
+  AI_CONFIG_ERROR: '模型还没配置好，请在设置里检查后再试',
+  AI_RATE_LIMITED: '请求太频繁了，歇一会儿再试',
+  DEFAULT: '这次没有改出来，原文已保留，请稍后重试',
 };
 
+/** 只要不是中文，就不要把原始英文错误抛给作者。 */
+function hasCJK(value) {
+  return /[\u4e00-\u9fa5]/.test(String(value || ''));
+}
+
+/**
+ * 错误码 → 中文提示。
+ *
+ * 优先用错误码查表；查不到时，只有 fallback 本身是中文才采用，
+ * 否则一律回落到通用中文文案——英文原始错误（如 fetch failed、
+ * upstream 502）绝不能出现在作者眼前。
+ */
+export function friendlyErrorMessage(code, fallback) {
+  const key = String(code || '').trim();
+  if (key && ACCEPT_ERROR_TEXT[key]) return ACCEPT_ERROR_TEXT[key];
+  const text = String(fallback || '').trim();
+  if (text && hasCJK(text)) return text;
+  return ACCEPT_ERROR_TEXT.DEFAULT;
+}
+
 export function acceptErrorMessage(code, fallback) {
-  return ACCEPT_ERROR_TEXT[code] || fallback || '这次没有改出来，原文已保留';
+  return friendlyErrorMessage(code, fallback);
 }
 
 /** 指令：批注原因 + 建议改法 + 只输出这一句。 */
