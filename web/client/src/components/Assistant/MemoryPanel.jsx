@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Button, Tooltip } from 'antd';
 import { ChevronRight, ChevronDown, EyeOff, RotateCcw } from 'lucide-react';
+import { panelVisible, visibleRefs } from './memoryView';
 
 /**
  * 长期记忆面板。
@@ -9,20 +10,40 @@ import { ChevronRight, ChevronDown, EyeOff, RotateCcw } from 'lucide-react';
  * 到底参考了什么。所以每次 AI 回复上方都要挂一块：本次参考了哪几条、
  * 来自哪里、内容是什么，并且允许当场剔除某一条后重新生成。
  *
- * 剔除是**单条**的：整份记忆都用不上的情况很少，
- * 多半是"人名记错了"这种一条的问题。全局关掉放在输入区的开关上。
+ * 剔除是**永久**的：调服务端排除接口，之后每次召回都不再出现，
+ * 但可以撤销（弹窗里点「撤销」）。面板不会因为最后一条被剔除就整块消失——
+ * 「重新生成」入口挂在里面，必须一直在。
  */
-export default function MemoryPanel({ refs = [], onExclude, onRegenerate, regenerating }) {
+export default function MemoryPanel({
+  refs = [],
+  excludedIds = [],
+  onExclude,
+  onRegenerate,
+  regenerating,
+}) {
   const [open, setOpen] = useState(false);
+  const [pendingRefId, setPendingRefId] = useState('');
 
-  // 记忆降级只记服务端日志，界面上不显示任何提示：
-  // 「未启用」「超时」都不是作者需要处理的事，写正文不该被打断。
-  if (!refs.length) return null;
+  if (!panelVisible(refs, excludedIds)) return null;
 
-  const summary = `本次参考了 ${refs.length} 条记忆`;
+  const shown = visibleRefs(refs, excludedIds);
+  const excludedCount = Array.isArray(excludedIds) ? excludedIds.length : 0;
+  const summary = shown.length
+    ? `本次参考了 ${shown.length} 条记忆`
+    : '本次使用的记忆已全部剔除';
+
+  const exclude = async (ref) => {
+    if (!onExclude || pendingRefId) return;
+    setPendingRefId(ref.id);
+    try {
+      await onExclude(ref);
+    } finally {
+      setPendingRefId('');
+    }
+  };
 
   return (
-    <div className="ct-memory">
+    <div className="ct-memory" data-testid="memory-panel">
       <button
         type="button"
         className="ct-memory-head"
@@ -30,11 +51,16 @@ export default function MemoryPanel({ refs = [], onExclude, onRegenerate, regene
       >
         {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
         <span>{summary}</span>
+        {excludedCount > 0 && (
+          <span className="ct-memory-excluded-count" data-testid="memory-excluded-summary">
+            已剔除 {excludedCount} 条
+          </span>
+        )}
       </button>
 
       {open && (
         <div className="ct-memory-list">
-          {refs.map((ref) => (
+          {shown.map((ref) => (
             <div key={ref.id} className="ct-memory-item">
               <div className="ct-memory-item-head">
                 <span className="ct-memory-label">{ref.label}</span>
@@ -44,14 +70,17 @@ export default function MemoryPanel({ refs = [], onExclude, onRegenerate, regene
                   </span>
                 )}
                 {onExclude && (
-                  <Tooltip title="这条不用了，重新生成时排除它">
+                  <Tooltip title="永久剔除：之后 AI 不会再引用这条（可撤销）">
                     <button
                       type="button"
                       className="ct-memory-exclude"
-                      onClick={() => onExclude(ref)}
+                      data-testid="memory-exclude"
+                      data-ref-id={ref.id}
+                      disabled={!!pendingRefId}
+                      onClick={() => exclude(ref)}
                     >
                       <EyeOff size={12} />
-                      剔除
+                      {pendingRefId === ref.id ? '剔除中…' : '剔除'}
                     </button>
                   </Tooltip>
                 )}
@@ -60,11 +89,16 @@ export default function MemoryPanel({ refs = [], onExclude, onRegenerate, regene
             </div>
           ))}
 
+          <p className="ct-memory-hint">
+            剔除 = 永久不再召回（可撤销）；相邻片段可能仍包含少量重叠文字。
+          </p>
+
           {onRegenerate && (
             <div className="ct-memory-actions">
               <Button
                 size="small"
                 type="text"
+                data-testid="memory-regenerate"
                 icon={<RotateCcw size={12} />}
                 onClick={onRegenerate}
                 loading={regenerating}

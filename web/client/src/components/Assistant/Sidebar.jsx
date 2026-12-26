@@ -18,6 +18,7 @@ import {
 import ChapterTaskSheet from './ChapterTaskSheet';
 import ChapterKickoff from './ChapterKickoff';
 import InspirationSuggestions from '../Sidebar/InspirationSuggestions';
+import { mapError } from '../Sidebar/memoryList';
 import { emptyKickoffState } from './kickoffQuestions';
 import DraftFullScreen from './DraftFullScreen';
 import GenerationResumeCard from './GenerationResumeCard';
@@ -1326,22 +1327,125 @@ export default function AssistantSidebar() {
   }, [sending, flushPaused, chapter?.id, flushHead]);
 
   /**
-   * 剔除一条记忆。
+   * 撤销一次剔除：删掉服务端排除行，把条目放回面板。
+   */
+  const undoExcludeMemory = useCallback(
+    async (msg, entry) => {
+      try {
+        if (entry.exclusionId) {
+          await api.delete(`/memories/exclusions/${entry.exclusionId}`);
+        }
+      } catch (err) {
+        toast.error(mapError(err, '撤销失败，请稍后重试'));
+        return;
+      }
+      if (msg?.id) {
+        // toast 里的「撤销」按钮拿的是点击当时的消息快照；
+        // 以 reducer 里的最新状态为准，避免把同一条 ref 放回两次。
+        const latest = messagesRef.current?.find((row) => row.id === msg.id) || msg;
+        dispatch({
+          type: 'message/update',
+          id: msg.id,
+          patch: {
+            memoryRefs: [...(latest.memoryRefs || []), entry.ref],
+            excludedRefIds: (latest.excludedRefIds || []).filter((id) => id !== entry.refId),
+            memoryExclusions: (latest.memoryExclusions || []).filter(
+              (row) => row.refId !== entry.refId
+            ),
+          },
+        });
+      }
+      toast.success('已撤销剔除');
+    },
+    [dispatch, toast]
+  );
+
+  /**
+   * 剔除一条记忆（永久）。
    *
-   * 只是标记，不立刻重发——作者可能一次要剔好几条。
-   * 剔完点「重新生成」才生效。
+   * 以前只是本地标记，刷新 / 下一轮旧记忆又回来了。现在直接写服务端排除表：
+   * 成功后立刻从本条消息的 memoryRefs 移除该条，摘要行累计「已剔除 N 条」。
+   * 失败必须让作者看见，条目原样保留，不能静默。
    */
   const excludeMemory = useCallback(
-    (msg, ref) => {
-      const list = msg.excludedRefIds || [];
-      if (list.includes(ref.id)) return;
-      dispatch({
-        type: 'message/update',
-        id: msg.id,
-        patch: { excludedRefIds: [...list, ref.id] },
-      });
+    async (msg, ref) => {
+      if (!work?.id) {
+        toast.error('请先选择作品');
+        return;
+      }
+      const item = {
+        sourceType: ref.sourceType,
+        sourceId: ref.sourceId,
+        scope: 'chunk',
+      };
+      if (Number.isInteger(ref.chunkNo)) item.chunkNo = ref.chunkNo;
+      if (ref.contentHash) item.contentHash = ref.contentHash;
+
+      try {
+        const res = await api.post('/memories/exclusions', {
+          workId: work.id,
+          items: [item],
+        });
+        const data = res.data || {};
+        const excluded = Number(data.excluded || 0);
+        const already = Number(data.already || 0);
+        const missing = Number(data.missing || 0);
+        // 什么都没落库（块查不到）不能当成功：条目留着，让作者看到真实原因。
+        if (!excluded && !already) {
+          toast.error({
+            content: (
+              <span data-testid="memory-error">
+                {missing ? '这条记忆已经不存在，请刷新后再试' : '剔除失败，请稍后重试'}
+              </span>
+            ),
+          });
+          return;
+        }
+        const entry = {
+          refId: ref.id,
+          exclusionId: data.ids?.[0] || '',
+          ref,
+        };
+
+        dispatch({
+          type: 'message/update',
+          id: msg.id,
+          patch: {
+            memoryRefs: (msg.memoryRefs || []).filter((row) => row.id !== ref.id),
+            excludedRefIds: [...(msg.excludedRefIds || []), ref.id],
+            memoryExclusions: [...(msg.memoryExclusions || []), entry],
+          },
+        });
+
+        toast.success({
+          duration: 6,
+          content: (
+            <span>
+              已剔除，之后不会再被 AI 引用
+              {entry.exclusionId && (
+                <Button
+                  type="link"
+                  size="small"
+                  style={{ paddingInline: 6 }}
+                  onClick={() => undoExcludeMemory(msg, entry)}
+                >
+                  撤销
+                </Button>
+              )}
+            </span>
+          ),
+        });
+      } catch (err) {
+        toast.error({
+          content: (
+            <span data-testid="memory-error">
+              {mapError(err, '剔除失败，请稍后重试')}
+            </span>
+          ),
+        });
+      }
     },
-    [dispatch]
+    [work?.id, dispatch, toast, undoExcludeMemory]
   );
 
   /**
