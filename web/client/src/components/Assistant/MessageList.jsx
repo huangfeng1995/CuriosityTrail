@@ -310,7 +310,14 @@ export default function MessageList({
                     applied={msg.applied}
                     // 已进入待定稿的回复不走 ActionCard 的直接应用：
                     // 落笔入口只有一个，避免两条路径写出两份正文。
-                    staged={Boolean(msg.staged)}
+                    // 已经写入正文的整章回复同样不再把全文铺回右栏：
+                    // 正文在中间，右栏只留「已写入 + 撤销」。
+                    staged={
+                      Boolean(msg.staged) ||
+                      (Boolean(msg.applied) &&
+                        /^(append|replace|insert)$/.test(msg.action || '') &&
+                        String(msg.content || '').trim().length >= 300)
+                    }
                     onApply={() => onApply?.(msg)}
                     onRevert={() => onRevert?.(msg)}
                     findings={findingsByMessage?.get(msg.id) || []}

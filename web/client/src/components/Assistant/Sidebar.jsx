@@ -28,6 +28,7 @@ import {
   insertionIndex,
 } from './researchItems';
 import { handoffDraft } from './handoff';
+import { forgetPendingDraft } from './useChapterDraft';
 import {
   emptyChapterTask,
   autofillChapterTask,
@@ -1620,6 +1621,8 @@ export default function AssistantSidebar() {
         id: msg.id,
         patch: { staged: null, draftApplied: false },
       });
+      // 右栏的「回生成前」也要清掉本地草稿，刷新后不能又冒出来。
+      forgetPendingDraft(chapter?.id);
       toast.info('已回到生成前，正文没有改动');
     },
     [dispatch, toast, chapter?.id]

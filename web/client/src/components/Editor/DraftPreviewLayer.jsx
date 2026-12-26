@@ -128,72 +128,76 @@ export default function DraftPreviewLayer({
         </div>
       </header>
 
-      <p className="ct-pending-hint">
-        整章草稿先摆在这里，不点「写入正文」不会改动原稿；取消勾选的段落不会写进去。
-      </p>
+      {!applied && (
+        <p className="ct-pending-hint">
+          整章草稿先摆在这里，不点「写入正文」不会改动原稿；取消勾选的段落不会写进去。
+        </p>
+      )}
 
-      <ol className="ct-pending-list">
-        {paragraphs.map((paragraph, index) => {
-          const notes = byParagraph.get(paragraph.id) || [];
-          const located = locatedParagraphId === paragraph.id;
-          return (
-            <li
-              key={paragraph.id}
-              data-draft-paragraph={paragraph.id}
-              className={[
-                'ct-pending-item',
-                paragraph.accepted ? '' : 'is-rejected',
-                located ? 'is-located' : '',
-              ]
-                .filter(Boolean)
-                .join(' ')}
-            >
-              <span className="ct-pending-seq">{index + 1}</span>
-              <div className="ct-pending-body">
-                <div className="ct-pending-text">
-                  {paragraph.type === 'scene_break' ? '（分场分隔）' : paragraph.text}
-                </div>
-                {notes.length > 0 && (
-                  <div className="ct-pending-notes">
-                    {notes.map((note) => (
-                      <span
-                        key={note.id}
-                        className={`ct-pending-note is-${note.kind}`}
-                        title={note.detail || note.title}
-                      >
-                        {KIND_LABELS[note.kind] || '标注'}·{note.title}
-                      </span>
-                    ))}
+      {!applied && (
+        <ol className="ct-pending-list">
+          {paragraphs.map((paragraph, index) => {
+            const notes = byParagraph.get(paragraph.id) || [];
+            const located = locatedParagraphId === paragraph.id;
+            return (
+              <li
+                key={paragraph.id}
+                data-draft-paragraph={paragraph.id}
+                className={[
+                  'ct-pending-item',
+                  paragraph.accepted ? '' : 'is-rejected',
+                  located ? 'is-located' : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
+              >
+                <span className="ct-pending-seq">{index + 1}</span>
+                <div className="ct-pending-body">
+                  <div className="ct-pending-text">
+                    {paragraph.type === 'scene_break' ? '（分场分隔）' : paragraph.text}
                   </div>
-                )}
-              </div>
-              <div className="ct-pending-side">
-                <span className={`ct-draft-type ct-draft-type-${paragraph.type}`}>
-                  {TYPE_LABELS[paragraph.type] || '正文'}
-                </span>
-                {!applied && onRewrite && paragraph.type !== 'scene_break' && (
-                  <button
-                    type="button"
-                    className="ct-pending-rewrite"
+                  {notes.length > 0 && (
+                    <div className="ct-pending-notes">
+                      {notes.map((note) => (
+                        <span
+                          key={note.id}
+                          className={`ct-pending-note is-${note.kind}`}
+                          title={note.detail || note.title}
+                        >
+                          {KIND_LABELS[note.kind] || '标注'}·{note.title}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <div className="ct-pending-side">
+                  <span className={`ct-draft-type ct-draft-type-${paragraph.type}`}>
+                    {TYPE_LABELS[paragraph.type] || '正文'}
+                  </span>
+                  {onRewrite && paragraph.type !== 'scene_break' && (
+                    <button
+                      type="button"
+                      className="ct-pending-rewrite"
+                      disabled={disabled}
+                      onClick={() => onRewrite?.(paragraph)}
+                      title="只让写手重写这一段，其余段落不动"
+                    >
+                      <PenLine size={11} /> 重写这段
+                    </button>
+                  )}
+                  <Checkbox
+                    className="ct-pending-check"
+                    checked={paragraph.accepted}
                     disabled={disabled}
-                    onClick={() => onRewrite?.(paragraph)}
-                    title="只让写手重写这一段，其余段落不动"
-                  >
-                    <PenLine size={11} /> 重写这段
-                  </button>
-                )}
-                <Checkbox
-                  className="ct-pending-check"
-                  checked={paragraph.accepted}
-                  disabled={applied || disabled}
-                  onChange={() => onToggle?.(paragraph.id)}
-                  title={paragraph.accepted ? '取消这一段' : '接受这一段'}
-                />
-              </div>
-            </li>
-          );
-        })}
-      </ol>
+                    onChange={() => onToggle?.(paragraph.id)}
+                    title={paragraph.accepted ? '取消这一段' : '接受这一段'}
+                  />
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      )}
 
       {!applied && onOpenTaskSheet && (
         <div className="ct-pending-foot">

@@ -42,11 +42,13 @@ test('按段落分组：审稿意见按原文片段落到对应段落', () => {
   });
 
   assert.equal(model.source, 'draft');
-  assert.equal(model.total, 2);
+  // 第一条是「整章草稿待定稿」的标记，其余按段落归位。
+  assert.equal(model.total, 3);
   assert.equal(model.groups.length, 2);
   assert.equal(model.groups[0].id, 'p1');
-  assert.equal(model.groups[0].items[0].kind, 'question');
-  assert.match(model.groups[0].items[0].detail, /硬伤/);
+  const firstP1 = model.groups[0].items.find((item) => item.kind === 'question');
+  assert.ok(firstP1);
+  assert.match(firstP1.detail, /硬伤/);
   assert.equal(model.groups[1].id, 'p2');
 });
 

@@ -138,6 +138,20 @@ export function buildChapterAnnotations({
 
   const annotations = [];
 
+  // 0) 待定稿本身：整章草稿还没落笔，这件事必须出现在标注里，
+  //    否则一段干净的文字会显示「没有标注」，作者以为左栏坏了。
+  if (draftParagraphs && paragraphs.length) {
+    annotations.push({
+      id: 'draft:pending',
+      kind: 'change',
+      paragraphId: paragraphs[0].id,
+      blockId: '',
+      paragraphIndex: 0,
+      title: '整章草稿待定稿',
+      detail: `共 ${paragraphs.length} 段，接受后才写进正文；点这里回到第一段。`,
+    });
+  }
+
   // 1) 待确认问题：审稿意见里还没处理、没失效、没被忽略的。
   (Array.isArray(findings) ? findings : []).forEach((finding) => {
     if (!finding) return;

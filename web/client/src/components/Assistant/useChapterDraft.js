@@ -1,8 +1,9 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { App as AntApp } from 'antd';
 import { useWorkspace } from '../../store/workspace';
 import {
   applyDraftToBlocks,
+  createDraft,
   draftStats,
   setAllAccepted,
   toggleParagraph,
@@ -23,6 +24,44 @@ export { draftBelongsTo, pickDraftMessage };
  *
  * 纯视图状态不放进这里；纯函数规则仍在 ./draftParagraphs 与 ./draftSelection。
  */
+
+/**
+ * 未落笔的待定稿存在浏览器本地。
+ *
+ * 待定稿是客户端状态（消息上的 staged），服务端会话里没有它；
+ * 换布局（宽屏 ↔ 窄屏）、刷新页面都会让会话重新从服务端回放，
+ * 不存一份的话草稿会凭空消失——作者会以为写手白写了。
+ * 只按章存，落笔或放弃后立即清掉。
+ */
+const DRAFT_STORAGE_KEY = 'ct:pending-drafts';
+
+function readDraftStore() {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = JSON.parse(window.localStorage.getItem(DRAFT_STORAGE_KEY) || '{}');
+    return raw && typeof raw === 'object' ? raw : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function writeDraftStore(store) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(store));
+  } catch (e) {
+    /* 存不下就只丢「刷新后还在」这一点，不影响本次会话 */
+  }
+}
+
+/** 放弃/丢弃这一章的待定稿：本地也删掉，刷新后不该再挂回来。 */
+export function forgetPendingDraft(chapterId) {
+  if (!chapterId) return;
+  const store = readDraftStore();
+  if (!store[chapterId]) return;
+  delete store[chapterId];
+  writeDraftStore(store);
+}
 
 export default function useChapterDraft() {
   const {
@@ -47,6 +86,93 @@ export default function useChapterDraft() {
   const blockedByChapter = Boolean(
     draftMsg?.chapterId && chapter?.id && draftMsg.chapterId !== chapter.id
   );
+
+  // 已经为哪一章做过「恢复 / 确认没有可恢复的草稿」。
+  const hydratedRef = useRef('');
+
+  // 把本地存的待定稿挂回这一章的消息上。
+  //
+  // 不能只挂一次：切布局/刷新时右栏会重新从服务端回放会话，
+  // messages 被整批替换成「没有 staged」的版本，草稿会跟着消失。
+  // 所以只要当前没有待定稿、本地又存着，就再挂一次。
+  useEffect(() => {
+    if (!chapter?.id) return;
+    if (draftMsg) {
+      hydratedRef.current = chapter.id;
+      return;
+    }
+    const saved = readDraftStore()[chapter.id];
+    if (!saved) {
+      // 本地没有草稿（换了浏览器 / 清过缓存）：服务端回放的整章回复
+      // 仍应按待定稿进中间，而不是作为一条大卡片留在右栏。
+      const list = Array.isArray(messages) ? messages : [];
+      const candidate = [...list]
+        .reverse()
+        .find(
+          (item) =>
+            item &&
+            item.role === 'assistant' &&
+            !item.staged &&
+            !item.applied &&
+            /^(append|replace|insert)$/.test(item.action || '') &&
+            String(item.content || '').trim().length >= 300
+        );
+      const rebuilt = candidate ? createDraft(candidate.content) : null;
+      if (rebuilt && rebuilt.paragraphs.length >= 2) {
+        dispatch({
+          type: 'message/update',
+          id: candidate.id,
+          patch: {
+            staged: rebuilt,
+            stagedAction: candidate.action || 'append',
+            stagedTarget: candidate.target || '',
+            stagedSnapshot: null,
+          },
+        });
+      }
+      hydratedRef.current = chapter.id;
+      return;
+    }
+    const list = Array.isArray(messages) ? messages : [];
+    const target =
+      (saved.serverMessageId &&
+        list.find((item) => item.serverMessageId === saved.serverMessageId)) ||
+      list.find((item) => item.id === saved.messageId) ||
+      [...list].reverse().find((item) => item.role === 'assistant' && !item.staged);
+    if (!target) return;
+    dispatch({
+      type: 'message/update',
+      id: target.id,
+      patch: {
+        staged: saved.staged,
+        draftApplied: !!saved.draftApplied,
+        chapterMode: saved.chapterMode || '',
+        stagedAction: saved.stagedAction || '',
+        stagedTarget: saved.stagedTarget || '',
+        stagedSnapshot: saved.stagedSnapshot || null,
+      },
+    });
+    hydratedRef.current = chapter.id;
+  }, [chapter?.id, messages, draftMsg, dispatch]);
+
+  // 草稿有变化就写回本地。删除只在「放弃」时做（见 discard / forgetPendingDraft）：
+  // 这里若看到空就删，会在会话回放的瞬间把还没挂回来的草稿一起删掉。
+  useEffect(() => {
+    if (!chapter?.id || hydratedRef.current !== chapter.id) return;
+    if (!draftMsg || !draftMsg.staged) return;
+    const store = readDraftStore();
+    store[chapter.id] = {
+      messageId: draftMsg.id,
+      serverMessageId: draftMsg.serverMessageId || '',
+      staged: draftMsg.staged,
+      draftApplied: !!draftMsg.draftApplied,
+      chapterMode: draftMsg.chapterMode || '',
+      stagedAction: draftMsg.stagedAction || draftMsg.action || '',
+      stagedTarget: draftMsg.stagedTarget || draftMsg.target || '',
+      stagedSnapshot: draftMsg.stagedSnapshot || null,
+    };
+    writeDraftStore(store);
+  }, [chapter?.id, draftMsg, draftMsg?.staged, draftMsg?.draftApplied]);
 
   /** 勾选/取消一段。只动这条消息上的待定稿，不碰正文。 */
   const toggle = useCallback(
@@ -179,6 +305,8 @@ export default function useChapterDraft() {
         id: msg.id,
         patch: { staged: null, draftApplied: false },
       });
+      // 本地也立刻清掉：刷新后不该把作者已经放弃的草稿再挂回来。
+      forgetPendingDraft(chapter?.id);
       toast.info('已回到生成前，正文没有改动');
     },
     [dispatch, toast, chapter, draftMsg]
