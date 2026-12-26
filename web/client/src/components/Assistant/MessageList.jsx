@@ -87,6 +87,10 @@ export default function MessageList({
   onRegenerate,
   onRemember,
   findingsByMessage,
+  // inlineNotes 的按消息批注（右栏只显示一行计数与跳转）。
+  notesByMessage,
+  onOpenNote,
+  onOpenDraft,
   chapterSeq,
   currentChapterId,
   activeFindingKey,
@@ -243,70 +247,25 @@ export default function MessageList({
                 </div>
               )}
 
-              {/* 整章草稿不再铺在右栏：它已经在中间编辑器的待定稿预览层里。
-                  这里只留一条紧凑操作条——去看、全接受、放弃、写入。 */}
+              {/* 整章草稿的操作入口已收进正文折叠条：右栏只留一行指路，
+                  不再摆一排全接受/放弃/写入按钮。 */}
               {msg.staged && (() => {
                 const stats = draftStats(msg.staged);
                 const applied = !!msg.draftApplied;
-                const disabled =
-                  !!sending ||
-                  (msg.chapterId && currentChapterId && msg.chapterId !== currentChapterId);
                 return (
-                  <div className={`ct-draft-bar${applied ? ' is-applied' : ''}`}>
-                    <span className="ct-draft-bar-title">
-                      {applied ? '整章已写入正文' : '整章草稿在中间编辑器'}
-                    </span>
-                    <span className="ct-draft-bar-meta">
+                  <div className={`ct-draft-line${applied ? ' is-applied' : ''}`}>
+                    <span className="ct-draft-line-text">
                       {applied
-                        ? `${stats.total} 段`
-                        : `接受 ${stats.accepted}/${stats.total} 段 · 约 ${stats.chars} 字`}
+                        ? `整章已写入正文 · ${stats.total} 段`
+                        : `整章草稿在正文 · 接受 ${stats.accepted}/${stats.total} 段`}
                     </span>
-                    <div className="ct-draft-bar-actions">
-                      {applied ? (
-                        <button
-                          type="button"
-                          className="ct-draft-bar-link"
-                          disabled={disabled}
-                          onClick={() => onRevertDraft?.(msg)}
-                        >
-                          撤销这次写入
-                        </button>
-                      ) : (
-                        <>
-                          <button
-                            type="button"
-                            className="ct-draft-bar-link"
-                            disabled={disabled}
-                            onClick={() => onSetAllDraft?.(msg, true)}
-                          >
-                            全接受
-                          </button>
-                          <button
-                            type="button"
-                            className="ct-draft-bar-link"
-                            disabled={disabled}
-                            onClick={() => onDiscardDraft?.(msg)}
-                          >
-                            放弃
-                          </button>
-                          <Button
-                            size="small"
-                            type="primary"
-                            disabled={disabled || stats.accepted === 0}
-                            onClick={() => onApplyDraft?.(msg)}
-                          >
-                            写入正文
-                          </Button>
-                        </>
-                      )}
-                      <button
-                        type="button"
-                        className="ct-draft-bar-link"
-                        onClick={() => onOpenTaskSheet?.()}
-                      >
-                        任务书
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      className="ct-draft-line-link"
+                      onClick={() => onOpenDraft?.(msg)}
+                    >
+                      去看
+                    </button>
                   </div>
                 );
               })()}
@@ -337,6 +296,8 @@ export default function MessageList({
                     onApply={() => onApply?.(msg)}
                     onRevert={() => onRevert?.(msg)}
                     findings={findingsByMessage?.get(msg.id) || []}
+                    noteSummary={notesByMessage?.get(msg.id) || null}
+                    onOpenNotes={(note) => onOpenNote?.(note, msg)}
                     qualityReview={msg.qualityReview}
                     beatCheck={msg.beatCheck}
                     planDegraded={msg.planDegraded}

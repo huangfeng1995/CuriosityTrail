@@ -1,0 +1,265 @@
+/**
+ * 正文批注单一数据源：合并视图、状态优先级、编号、请求构造、定位失败。
+ */
+
+import test from 'node:test';
+import assert from 'node:assert';
+
+import {
+  buildMergedView,
+  buildInlineNotes,
+  buildNoteRequest,
+  relocateNoteQuote,
+  countOpenNotes,
+} from '../src/components/Editor/inlineNotes.js';
+import { createDraft } from '../src/components/Assistant/draftParagraphs.js';
+
+const BLOCKS = [
+  { id: 'b1', type: 'paragraph', content: '他把窗关上，屋里安静下来。' },
+  { id: 'b2', type: 'paragraph', content: '雨落在青砖上，一层薄白。' },
+];
+
+const STAGED = createDraft(
+  ['风从门缝里钻进来。', '「谁在里头？」老吏的声音从门外传进来。'].join('\n\n')
+);
+
+function msg(id, findings, roleKey = 'critic') {
+  return {
+    id,
+    role: 'assistant',
+    roleKey,
+    action: 'comment',
+    findings,
+  };
+}
+
+test('合并视图：append 把待定稿段落排在正文之后', () => {
+  const view = buildMergedView(BLOCKS, STAGED, 'append', '');
+  assert.deepEqual(
+    view.items.map((item) => item.id),
+    ['b1', 'b2', 'draft:p1', 'draft:p2']
+  );
+  assert.equal(view.items[2].synthetic, true);
+  assert.equal(view.mergedBlocks.length, 4);
+  assert.equal(view.mergedBlocks[2].id, 'draft:p1');
+  assert.equal(view.mergedBlocks[2].content, '风从门缝里钻进来。');
+});
+
+test('合并视图：insert 复用 target 解析（先块 id，再 content.includes，最后末尾）', () => {
+  assert.deepEqual(
+    buildMergedView(BLOCKS, STAGED, 'insert', 'b1').items.map((item) => item.id),
+    ['b1', 'draft:p1', 'draft:p2', 'b2']
+  );
+  assert.deepEqual(
+    buildMergedView(BLOCKS, STAGED, 'insert', '屋里安静').items.map((item) => item.id),
+    ['b1', 'draft:p1', 'draft:p2', 'b2']
+  );
+  assert.deepEqual(
+    buildMergedView(BLOCKS, STAGED, 'insert', '找不到的落点').items.map((item) => item.id),
+    ['b1', 'b2', 'draft:p1', 'draft:p2']
+  );
+});
+
+test('合并视图：空占位段不留在正文里（与 applyDraftToBlocks 同一规则）', () => {
+  const view = buildMergedView(
+    [{ id: 'blank', type: 'paragraph', content: '   ' }],
+    STAGED,
+    'append',
+    ''
+  );
+  assert.deepEqual(view.items.map((item) => item.id), ['draft:p1', 'draft:p2']);
+});
+
+test('合并视图：overwrite 待定稿在前，旧块标 archived 不消失', () => {
+  const view = buildMergedView(BLOCKS, STAGED, 'append', '', 'overwrite');
+  assert.deepEqual(
+    view.items.map((item) => item.id),
+    ['draft:p1', 'draft:p2', 'b1', 'b2']
+  );
+  assert.equal(view.items[2].archived, true);
+  assert.equal(view.items[0].archived, false);
+});
+
+test('状态优先级：本地 note > payload.handled > review.ignored > locate', () => {
+  const staged = {
+    ...STAGED,
+    notes: {
+      'a1:f1:0': { status: 'accepted', beforeText: '他把窗关上', afterText: '他把窗推上' },
+    },
+  };
+  const messages = [
+    msg('a1', [
+      {
+        id: 'f1',
+        blockId: 'b1',
+        quote: '他把窗关上',
+        text: '动作太轻。',
+        suggestion: '改成「推上」。',
+        handled: true,
+      },
+    ]),
+  ];
+  const model = buildInlineNotes({
+    blocks: BLOCKS,
+    messages,
+    staged,
+    action: 'append',
+    target: '',
+  });
+  assert.equal(model.notes[0].status, 'accepted');
+  assert.equal(model.notes[0].marker, 0);
+  assert.equal(model.notes[0].suggestion, '改成「推上」。');
+  assert.equal(countOpenNotes(model), 0);
+});
+
+test('状态优先级：handled 压过 locate，ignored 进归档', () => {
+  const messages = [
+    msg('a1', [
+      { id: 'f1', blockId: 'b1', quote: '他把窗关上', text: '已处理。', handled: true },
+      {
+        id: 'f2',
+        blockId: 'b2',
+        quote: '雨落在青砖上',
+        text: '不要这条。',
+        review: { verdict: 'ignored', reason: '故意留白' },
+      },
+    ]),
+  ];
+  const model = buildInlineNotes({ blocks: BLOCKS, messages });
+  assert.deepEqual(
+    model.notes.map((note) => note.status),
+    ['handled', 'ignored']
+  );
+  assert.equal(model.archives.handled.length, 1);
+  assert.equal(model.archives.ignored.length, 1);
+});
+
+test('编号只给 located 且未处理：stale / ignored 不占号', () => {
+  const messages = [
+    msg('a1', [
+      { id: 'f1', blockId: 'b1', quote: '他把窗关上，屋里', text: '一。' },
+      { id: 'f2', blockId: 'b1', quote: '屋里安静下来', text: '二。' },
+      { id: 'f3', blockId: 'b2', quote: '对不上的一句原文', text: '三。' },
+      {
+        id: 'f4',
+        blockId: 'b2',
+        quote: '雨落在青砖上',
+        text: '四。',
+        review: { verdict: 'ignored', reason: '不改' },
+      },
+    ]),
+  ];
+  const model = buildInlineNotes({ blocks: BLOCKS, messages });
+  const byId = Object.fromEntries(model.notes.map((note) => [note.id, note]));
+  assert.equal(byId.f1.marker, 1);
+  assert.equal(byId.f2.marker, 2);
+  assert.equal(byId.f3.marker, 0);
+  assert.equal(byId.f4.marker, 0);
+  assert.equal(model.counts.open, 2);
+});
+
+test('待定稿段落上的批注：合成 draft:pN 能定位，也进编号', () => {
+  const messages = [
+    msg('a1', [
+      {
+        id: 'f1',
+        blockId: 'draft:p1',
+        quote: '风从门缝里钻进来',
+        text: '这一句太静。',
+        suggestion: '加一点声音。',
+      },
+    ]),
+  ];
+  const model = buildInlineNotes({
+    blocks: BLOCKS,
+    messages,
+    staged: STAGED,
+    action: 'append',
+    target: '',
+  });
+  const note = model.notes[0];
+  assert.equal(note.status, 'open');
+  assert.equal(note.blockId, 'draft:p1');
+  assert.equal(note.paragraphIndex, 2);
+  assert.equal(note.marker, 1);
+  assert.ok(note.range.start >= 0);
+});
+
+test('overwrite 下旧块批注进失效归档，不留在待办', () => {
+  const messages = [
+    msg('a1', [
+      { id: 'f1', blockId: 'b1', quote: '他把窗关上', text: '旧块的批注。' },
+    ]),
+  ];
+  const model = buildInlineNotes({
+    blocks: BLOCKS,
+    messages,
+    staged: STAGED,
+    action: 'append',
+    target: '',
+    chapterMode: 'overwrite',
+  });
+  assert.equal(model.notes[0].status, 'stale');
+  assert.equal(model.notes[0].reason, 'overwritten');
+  assert.equal(model.notes[0].marker, 0);
+  assert.equal(model.archives.stale.length, 1);
+});
+
+test('请求构造：selection 只传锚定原句，blocks 带合成段，roleKey=editor，useMemory=false', () => {
+  const item = { id: 'draft:p1', type: 'paragraph', speaker: '', synthetic: true };
+  const payload = buildNoteRequest({
+    note: { text: '这一句太静。', suggestion: '加一点声音。' },
+    item,
+    mergedBlocks: [{ id: 'b1', type: 'paragraph', content: '旧正文' }],
+    workId: 'w1',
+    chapterId: 'c1',
+    anchorText: '风从门缝里钻进来。',
+  });
+  assert.equal(payload.action, 'rewrite');
+  assert.equal(payload.selection, '风从门缝里钻进来。');
+  assert.equal(payload.blockId, 'draft:p1');
+  assert.equal(payload.roleKey, 'editor');
+  assert.equal(payload.useMemory, false);
+  assert.equal(payload.workId, 'w1');
+  assert.equal(payload.chapterId, 'c1');
+  assert.ok(payload.instruction.includes('这一句太静。'));
+  assert.ok(payload.instruction.includes('加一点声音。'));
+});
+
+test('失败回未处理：failed 仍占编号，可原地重试', () => {
+  const key = 'a1:f1:0';
+  const staged = {
+    ...STAGED,
+    notes: { [key]: { status: 'failed', error: '正文里已经找不到这句原话' } },
+  };
+  const messages = [
+    msg('a1', [
+      {
+        id: 'f1',
+        blockId: 'b1',
+        quote: '他把窗关上，屋里',
+        text: '动作太轻。',
+      },
+    ]),
+  ];
+  const model = buildInlineNotes({ blocks: BLOCKS, messages, staged, action: 'append' });
+  assert.equal(model.notes[0].status, 'failed');
+  assert.equal(model.notes[0].marker, 1);
+  assert.equal(model.notes[0].localNote.error, '正文里已经找不到这句原话');
+  assert.equal(model.counts.open, 1);
+});
+
+test('定位：找不到 / 多处相同都失败；对话引文去掉「说话人：」后能定位', () => {
+  assert.equal(relocateNoteQuote('他把窗关上。', '不存在').ok, false);
+  assert.deepEqual(
+    relocateNoteQuote('他走了。他走了。', '他走了。'),
+    { ok: false, code: 'AMBIGUOUS' }
+  );
+
+  const hit = relocateNoteQuote('「谁在里头？」老吏的声音从门外传进来。', '老吏：「谁在里头？」', {
+    type: 'dialogue',
+    speaker: '老吏',
+  });
+  assert.equal(hit.ok, true);
+  assert.equal(hit.anchorText, '「谁在里头？」');
+});

@@ -1,16 +1,30 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Tooltip } from 'antd';
-import { Crosshair, RefreshCw, StickyNote } from 'lucide-react';
+import { Archive, Crosshair, RefreshCw, StickyNote } from 'lucide-react';
 import { useWorkspace } from '../../store/workspace';
-import { collectCriticFindings } from '../Assistant/findings';
-import { pickDraftMessage } from '../Assistant/draftSelection';
 import { fetchAiChanges } from '../Editor/aiLedger';
-import { buildChapterAnnotations } from './chapterAnnotations';
+import useInlineNotesModel from '../Editor/useInlineNotesModel';
+import { buildQualityAndChanges } from './chapterAnnotations';
 
 const KIND_META = {
-  question: { label: '待确认', className: 'is-question' },
+  question: { label: '批注', className: 'is-question' },
   quality: { label: '质量', className: 'is-quality' },
   change: { label: '改动', className: 'is-change' },
+};
+
+const ARCHIVE_META = {
+  stale: { label: '已失效', hint: '原文改过或这一章被覆盖，批注已对不上正文' },
+  ignored: { label: '已忽略', hint: '作者明确不要的意见，留在这里可回看理由' },
+  unlocated: { label: '未定位', hint: '找不到对应段落，只能按整章参考' },
+};
+
+const STATUS_LABEL = {
+  open: '待处理',
+  accepted: '已改',
+  rejected: '不改',
+  resolved: '已处理',
+  failed: '没改成',
+  rewriting: '改写中…',
 };
 
 /** 段落预览：太长只取开头，作者靠它认段，不靠它在左栏读全章。 */
@@ -22,14 +36,13 @@ function preview(text, max = 28) {
 /**
  * 左侧「本章标注」。
  *
- * 按段落列出这一类东西：质量提示、AI 改动、审稿意见里还没处理的问题。
- * 点一条就把中间编辑器滚到对应段落并高亮，正文里也有一道边注。
- *
- * 数据直接取当前工作区的 messages / blocks / 待定稿，切章不需要手动刷新：
- * store 一变这里就重算。
+ * 正文批注（待确认/已改/没改成）来自 inlineNotes 这一份模型；
+ * 质量提示与 AI 改动仍来自 chapterAnnotations。失效、已忽略、未定位
+ * 单独归档在底部，不会因为右栏瘦身而消失。
  */
 export default function AnnotationPanel() {
-  const { chapter, blocks, messages } = useWorkspace();
+  const { chapter, blocks } = useWorkspace();
+  const { model } = useInlineNotesModel();
   const [changes, setChanges] = useState([]);
   const [reloadKey, setReloadKey] = useState(0);
 
@@ -45,7 +58,6 @@ export default function AnnotationPanel() {
     };
   }, [chapter?.id, reloadKey]);
 
-  // 行内改写/整章写入后账本会变：跟着刷新，不要求作者切章重进。
   useEffect(() => {
     const onChanged = (event) => {
       if (event?.detail?.chapterId && event.detail.chapterId !== chapter?.id) return;
@@ -55,36 +67,43 @@ export default function AnnotationPanel() {
     return () => window.removeEventListener('ct:ai-changes-changed', onChanged);
   }, [chapter?.id]);
 
-  const findings = useMemo(
-    () => collectCriticFindings(messages, blocks),
-    [messages, blocks]
-  );
-  const draftMsg = useMemo(
-    () => pickDraftMessage(messages, chapter?.id),
-    [messages, chapter?.id]
-  );
-
-  const model = useMemo(
+  const qualityModel = useMemo(
     () =>
-      buildChapterAnnotations({
-        draft: draftMsg?.staged || null,
+      buildQualityAndChanges({
+        draft: model.draft,
         blocks,
-        findings,
         changes,
       }),
-    [draftMsg, blocks, findings, changes]
+    [model.draft, blocks, changes]
   );
 
-  const locate = useCallback((item) => {
-    if (!item) return;
+  const noteGroups = useMemo(
+    () =>
+      model.groups
+        .map((group) => ({
+          ...group,
+          activeNotes: group.notes.filter(
+            (note) => note.status === 'open' || note.status === 'failed'
+          ),
+        }))
+        .filter((group) => group.activeNotes.length > 0),
+    [model]
+  );
+
+  const archiveGroups = useMemo(
+    () =>
+      ['stale', 'ignored', 'unlocated'].map((key) => ({
+        key,
+        ...ARCHIVE_META[key],
+        items: model.archives[key] || [],
+      })),
+    [model]
+  );
+
+  const locate = useCallback((detail) => {
+    if (!detail) return;
     window.dispatchEvent(
-      new CustomEvent('ct:locate-annotation', {
-        detail: {
-          annotationId: item.id,
-          paragraphId: item.paragraphId,
-          blockId: item.blockId,
-        },
-      })
+      new CustomEvent('ct:locate-annotation', { detail })
     );
   }, []);
 
@@ -92,17 +111,17 @@ export default function AnnotationPanel() {
     return <p className="ct-hint">先选一章，再看这一章的标注。</p>;
   }
 
+  const total = noteGroups.reduce((sum, group) => sum + group.activeNotes.length, 0) + qualityModel.total;
+
   return (
     <div className="ct-annot">
       <div className="ct-annot-head">
         <span className="ct-annot-title">
           <StickyNote size={13} /> 本章标注
         </span>
-        <span className="ct-annot-count">{model.total} 条</span>
+        <span className="ct-annot-count">{total} 条</span>
         <span style={{ flex: 1 }} />
-        <span className="ct-annot-source">
-          {model.source === 'draft' ? '按待定稿' : '按正文'}
-        </span>
+        <span className="ct-annot-source">{model.draft ? '按待定稿' : '按正文'}</span>
         <Tooltip title="重新读取 AI 改动账本">
           <button
             type="button"
@@ -115,42 +134,33 @@ export default function AnnotationPanel() {
         </Tooltip>
       </div>
 
-      {model.total === 0 ? (
+      {total === 0 ? (
         <p className="ct-hint">
           这一章还没有标注。写手生成整章草稿、审稿人给出意见后，这里会按段落列出来。
         </p>
       ) : null}
 
-      {model.loose.length > 0 && (
+      {qualityModel.loose.length > 0 && (
         <div className="ct-annot-group">
           <div className="ct-annot-group-head">
             <span className="ct-annot-group-seq">整章</span>
-            <span className="ct-annot-group-text">不属于某一段的意见</span>
+            <span className="ct-annot-group-text">不属于某一段的提示</span>
           </div>
           <ul className="ct-annot-items">
-            {model.loose.map((item) => (
+            {qualityModel.loose.map((item) => (
               <li key={item.id} className={`ct-annot-item ${KIND_META[item.kind]?.className || ''}`}>
                 <span className="ct-annot-kind">{KIND_META[item.kind]?.label || '标注'}</span>
                 <div className="ct-annot-item-body">
                   <div className="ct-annot-item-title">{item.title}</div>
                   {item.detail ? <div className="ct-annot-item-detail">{item.detail}</div> : null}
                 </div>
-                <button
-                  type="button"
-                  className="ct-annot-locate"
-                  onClick={() => locate(item)}
-                  disabled={!item.paragraphId && !item.blockId}
-                  title="定位到正文"
-                >
-                  <Crosshair size={12} />
-                </button>
               </li>
             ))}
           </ul>
         </div>
       )}
 
-      {model.groups.map((group) => (
+      {noteGroups.map((group) => (
         <div className="ct-annot-group" key={group.id}>
           <div className="ct-annot-group-head">
             <span className="ct-annot-group-seq">{group.index + 1}</span>
@@ -158,7 +168,61 @@ export default function AnnotationPanel() {
             <button
               type="button"
               className="ct-annot-locate"
-              onClick={() => locate(group.items[0])}
+              onClick={() =>
+                locate({
+                  paragraphId: group.paragraphId,
+                  blockId: group.synthetic ? '' : group.blockId,
+                  noteId: group.activeNotes[0]?.noteId || '',
+                })
+              }
+              title="定位到这一段"
+            >
+              <Crosshair size={12} />
+            </button>
+          </div>
+          <ul className="ct-annot-items">
+            {group.activeNotes.map((note) => (
+              <li
+                key={note.noteId}
+                className={`ct-annot-item ${KIND_META.question.className}`}
+                data-note-id={note.noteId}
+              >
+                <span className="ct-annot-kind">批注</span>
+                <button
+                  type="button"
+                  className="ct-annot-item-body is-link"
+                  onClick={() =>
+                    locate({
+                      paragraphId: note.paragraphId,
+                      blockId: note.blockId,
+                      noteId: note.noteId,
+                    })
+                  }
+                >
+                  <span className="ct-annot-item-title">
+                    {note.marker ? `#${note.marker} ` : ''}
+                    {note.text}
+                  </span>
+                  <span className="ct-annot-item-detail">
+                    {STATUS_LABEL[note.status] || '待处理'}
+                    {note.suggestion ? ` · 改法：${note.suggestion}` : ' · 未给改法，可手动编辑'}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+
+      {qualityModel.groups.map((group) => (
+        <div className="ct-annot-group" key={group.id}>
+          <div className="ct-annot-group-head">
+            <span className="ct-annot-group-seq">{group.index + 1}</span>
+            <span className="ct-annot-group-text">{preview(group.text)}</span>
+            <button
+              type="button"
+              className="ct-annot-locate"
+              onClick={() => locate({ paragraphId: group.id, blockId: group.blockId })}
               title="定位到这一段"
             >
               <Crosshair size={12} />
@@ -171,7 +235,7 @@ export default function AnnotationPanel() {
                 <button
                   type="button"
                   className="ct-annot-item-body is-link"
-                  onClick={() => locate(item)}
+                  onClick={() => locate({ paragraphId: item.paragraphId, blockId: item.blockId })}
                 >
                   <span className="ct-annot-item-title">{item.title}</span>
                   {item.detail ? <span className="ct-annot-item-detail">{item.detail}</span> : null}
@@ -181,6 +245,55 @@ export default function AnnotationPanel() {
           </ul>
         </div>
       ))}
+
+      {archiveGroups.some((group) => group.items.length > 0) && (
+        <div className="ct-annot-archive">
+          <div className="ct-annot-archive-head">
+            <Archive size={12} /> 归档
+          </div>
+          {archiveGroups.map((group) =>
+            group.items.length ? (
+              <div className="ct-annot-group is-archive" key={group.key}>
+                <div className="ct-annot-group-head">
+                  <span className="ct-annot-group-seq">{group.label}</span>
+                  <span className="ct-annot-group-text">
+                    {group.items.length} 条 · {group.hint}
+                  </span>
+                </div>
+                <ul className="ct-annot-items">
+                  {group.items.map((note) => (
+                    <li
+                      key={note.noteId}
+                      className={`ct-annot-item is-${group.key}`}
+                      data-note-id={note.noteId}
+                    >
+                      <span className="ct-annot-kind">{group.label}</span>
+                      <button
+                        type="button"
+                        className="ct-annot-item-body is-link"
+                        onClick={() =>
+                          locate({
+                            paragraphId: note.paragraphId,
+                            blockId: note.blockId,
+                            noteId: note.noteId,
+                          })
+                        }
+                        disabled={!note.paragraphId && !note.blockId}
+                      >
+                        <span className="ct-annot-item-title">{note.text}</span>
+                        <span className="ct-annot-item-detail">
+                          {note.quote ? `原文：${preview(note.quote, 36)}` : '无原文锚点'}
+                          {note.review?.reason ? ` · ${note.review.reason}` : ''}
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null
+          )}
+        </div>
+      )}
     </div>
   );
 }

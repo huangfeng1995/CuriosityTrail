@@ -5,7 +5,12 @@ import {
   applyDraftToBlocks,
   createDraft,
   draftStats,
+  normalizeStaged,
   setAllAccepted,
+  setStagedNote,
+  setStagedParagraphText,
+  clearStagedNote,
+  stagedParagraphText,
   toggleParagraph,
 } from './draftParagraphs';
 import { changesBetweenBlocks, recordAiChanges } from '../Editor/aiLedger';
@@ -101,6 +106,54 @@ export function isChapterReplyDiscarded(chapterId, msg) {
   );
 }
 
+/**
+ * 记下这次整章生成用的是哪种口径（overwrite / continue / ''）。
+ *
+ * 服务端消息不存 chapterMode，刷新后从服务端回放时这条信息就丢了，
+ * 覆盖生成会被当成 append 落笔。这里按章 + 消息 id 单独记一份，
+ * 与待定稿正文分开保存——待定稿被写入/放弃后仍能查到这一轮的口径。
+ */
+const MODE_STORAGE_KEY = 'ct:draft-modes';
+
+function readModeStore() {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = JSON.parse(window.localStorage.getItem(MODE_STORAGE_KEY) || '{}');
+    return raw && typeof raw === 'object' ? raw : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function writeModeStore(store) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(MODE_STORAGE_KEY, JSON.stringify(store));
+  } catch (e) {
+    /* 同上：只影响刷新后的覆盖口径 */
+  }
+}
+
+export function rememberDraftMode(chapterId, msg, mode) {
+  const value = String(mode || '');
+  if (!chapterId || !value || !msg) return;
+  const keys = [msg.id, msg.serverMessageId].filter(Boolean).map(String);
+  if (!keys.length) return;
+  const store = readModeStore();
+  const map = store[chapterId] && typeof store[chapterId] === 'object' ? store[chapterId] : {};
+  keys.forEach((key) => {
+    map[key] = value;
+  });
+  store[chapterId] = map;
+  writeModeStore(store);
+}
+
+export function readDraftMode(chapterId, msg) {
+  if (!chapterId || !msg) return '';
+  const map = readModeStore()[chapterId] || {};
+  return map[String(msg.serverMessageId || '')] || map[String(msg.id || '')] || '';
+}
+
 export default function useChapterDraft() {
   const {
     work,
@@ -140,7 +193,8 @@ export default function useChapterDraft() {
       return;
     }
     const saved = readDraftStore()[chapter.id];
-    if (!saved) {
+    const savedStaged = saved ? normalizeStaged(saved.staged) : null;
+    if (!savedStaged) {
       // 本地没有草稿（换了浏览器 / 清过缓存）：服务端回放的整章回复
       // 仍应按待定稿进中间，而不是作为一条大卡片留在右栏。
       const list = Array.isArray(messages) ? messages : [];
@@ -158,13 +212,19 @@ export default function useChapterDraft() {
           if (item.action === 'replace' && !item.target) return true;
           return content.length >= 300;
         });
-      const rebuilt = candidate ? createDraft(candidate.content) : null;
+      // 回放时服务端消息里没有 chapterMode：从按章记下的口径表里补回来，
+      // 否则覆盖生成会被当成 append 落笔。
+      const chapterMode = candidate.chapterMode || readDraftMode(chapter.id, candidate) || '';
+      const rebuilt = candidate
+        ? createDraft(candidate.content, { chapterMode })
+        : null;
       if (rebuilt && rebuilt.paragraphs.length >= 2) {
         dispatch({
           type: 'message/update',
           id: candidate.id,
           patch: {
-            staged: rebuilt,
+            staged: normalizeStaged(rebuilt),
+            chapterMode,
             stagedAction: candidate.action || 'append',
             stagedTarget: candidate.target || '',
             stagedSnapshot: null,
@@ -185,7 +245,7 @@ export default function useChapterDraft() {
       type: 'message/update',
       id: target.id,
       patch: {
-        staged: saved.staged,
+        staged: savedStaged,
         draftApplied: !!saved.draftApplied,
         chapterMode: saved.chapterMode || '',
         stagedAction: saved.stagedAction || '',
@@ -201,11 +261,14 @@ export default function useChapterDraft() {
   useEffect(() => {
     if (!chapter?.id || hydratedRef.current !== chapter.id) return;
     if (!draftMsg || !draftMsg.staged) return;
+    // 记下这一轮的口径（overwrite / continue），刷新回放时要用。
+    rememberDraftMode(chapter.id, draftMsg, draftMsg.chapterMode || '');
+    const normalized = normalizeStaged(draftMsg.staged);
     const store = readDraftStore();
     store[chapter.id] = {
       messageId: draftMsg.id,
       serverMessageId: draftMsg.serverMessageId || '',
-      staged: draftMsg.staged,
+      staged: normalized,
       draftApplied: !!draftMsg.draftApplied,
       chapterMode: draftMsg.chapterMode || '',
       stagedAction: draftMsg.stagedAction || draftMsg.action || '',
@@ -260,7 +323,7 @@ export default function useChapterDraft() {
         msg.staged,
         msg.stagedAction || msg.action,
         msg.stagedTarget || msg.target,
-        msg.chapterMode || ''
+        msg.chapterMode || msg.staged?.chapterMode || ''
       );
       if (!result) {
         toast.warning('至少接受一段再写入');
@@ -353,6 +416,113 @@ export default function useChapterDraft() {
     [dispatch, toast, chapter, draftMsg]
   );
 
+  /** 明确接受 / 放弃某一段（不是翻转）。 */
+  const setAccepted = useCallback(
+    (paragraphId, accepted, msg = draftMsg) => {
+      if (!msg?.staged) return;
+      const normalized = normalizeStaged(msg.staged);
+      if (!normalized) return;
+      dispatch({
+        type: 'message/update',
+        id: msg.id,
+        patch: {
+          staged: {
+            ...normalized,
+            paragraphs: normalized.paragraphs.map((item) =>
+              item && item.id === paragraphId
+                ? { ...item, accepted: Boolean(accepted) }
+                : item
+            ),
+          },
+        },
+      });
+    },
+    [dispatch, draftMsg]
+  );
+
+  /** 手动编辑待定稿段落时的撤销栈（只记文本，不碰正文块）。 */
+  const paragraphUndoRef = useRef([]);
+
+  /** 记一条批注的本地处理状态（accepted / rejected / rewriting / failed…）。 */
+  const setNote = useCallback(
+    (noteId, patch, msg = draftMsg) => {
+      if (!msg?.staged || !noteId) return;
+      dispatch({
+        type: 'message/update',
+        id: msg.id,
+        patch: { staged: setStagedNote(msg.staged, noteId, patch) },
+      });
+    },
+    [dispatch, draftMsg]
+  );
+
+  /** 撤销替换后把批注恢复成未处理。 */
+  const clearNote = useCallback(
+    (noteId, msg = draftMsg) => {
+      if (!msg?.staged || !noteId) return;
+      dispatch({
+        type: 'message/update',
+        id: msg.id,
+        patch: { staged: clearStagedNote(msg.staged, noteId) },
+      });
+    },
+    [dispatch, draftMsg]
+  );
+
+  /**
+   * 改一段待定稿的文本。
+   *
+   * 这是「手动编辑」与「接受一处批注」共用的原语：记下 beforeText，
+   * 手动编辑可以逐步撤销；批注替换自带 afterText 定位的撤销栈，
+   * 传 track=false 避免两套撤销互相打架。
+   */
+  const editParagraphText = useCallback(
+    (paragraphId, nextText, options = {}, msg = draftMsg) => {
+      if (!msg?.staged) return null;
+      const beforeText = stagedParagraphText(msg.staged, paragraphId);
+      if (beforeText === null) return null;
+      if (options.track !== false) {
+        paragraphUndoRef.current.push({
+          messageId: msg.id,
+          paragraphId,
+          beforeText,
+        });
+        if (paragraphUndoRef.current.length > 50) paragraphUndoRef.current.shift();
+      }
+      dispatch({
+        type: 'message/update',
+        id: msg.id,
+        patch: {
+          staged: setStagedParagraphText(msg.staged, paragraphId, nextText),
+        },
+      });
+      return beforeText;
+    },
+    [dispatch, draftMsg]
+  );
+
+  /** 撤销最近一次手动编辑（LIFO，只撤这一步）。 */
+  const undoParagraphEdit = useCallback(
+    (msg = draftMsg) => {
+      if (!msg?.staged) return null;
+      const stack = paragraphUndoRef.current;
+      for (let i = stack.length - 1; i >= 0; i -= 1) {
+        if (stack[i].messageId !== msg.id) continue;
+        const [entry] = stack.splice(i, 1);
+        dispatch({
+          type: 'message/update',
+          id: msg.id,
+          patch: {
+            staged: setStagedParagraphText(msg.staged, entry.paragraphId, entry.beforeText),
+          },
+        });
+        return entry;
+      }
+      return null;
+    },
+    [dispatch, draftMsg]
+  );
+
   return {
     draftMsg,
     draft,
@@ -362,8 +532,13 @@ export default function useChapterDraft() {
     blockedByChapter,
     toggle,
     setAll,
+    setAccepted,
     apply,
     revert,
     discard,
+    setNote,
+    clearNote,
+    editParagraphText,
+    undoParagraphEdit,
   };
 }

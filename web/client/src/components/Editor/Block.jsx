@@ -497,6 +497,7 @@ export default function Block({
                   <button
                     key={finding.key}
                     type="button"
+                    data-note-id={finding.noteId || finding.key}
                     className={`ct-block-finding-pop-item${
                       finding.key === activeFindingKey ||
                       finding.key === highlightFindingKey
@@ -522,6 +523,7 @@ export default function Block({
           >
             <button
               type="button"
+              data-note-id={findings[0]?.noteId || findings[0]?.key || ''}
               className={`ct-block-finding-trigger${
                 findings.some(
                   (finding) =>
