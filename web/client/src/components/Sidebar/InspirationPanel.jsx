@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Input, Modal, Form, message, Empty, Tooltip, Button, Select } from 'antd';
 import {
-  PlusOutlined,
   EditOutlined,
   DeleteOutlined,
   CheckOutlined,
@@ -201,8 +200,9 @@ export default function InspirationPanel({ workId, chapterId, chapters = [] }) {
   return (
     <div className="ct-panel">
       <div className="ct-add-row">
+        {/* 不用「+」图标：窄栏里一个加号容易被看成孤零零的一横（「一」），
+            直接写清动作是什么。 */}
         <button type="button" className="ct-add-btn" onClick={() => openEditor(null)}>
-          <PlusOutlined />
           记一条灵感
         </button>
         <button
@@ -226,7 +226,12 @@ export default function InspirationPanel({ workId, chapterId, chapters = [] }) {
       ))}
 
       {items.length === 0 && (
-        <p className="ct-hint">还没有灵感。这里只放你自己记下的便签；想找方向去右侧找灵感师。</p>
+        <div className="ct-insp-empty">
+          <p className="ct-insp-empty-title">还没有灵感便签</p>
+          <p className="ct-hint">
+            这里只放你自己记下的便签；想找方向，去右侧找灵感师。
+          </p>
+        </div>
       )}
 
       <Modal
