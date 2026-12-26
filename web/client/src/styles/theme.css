@@ -2352,7 +2352,7 @@ body.ct-resizing * {
 .ct-inline-btn.is-quiet {
   color: var(--text-quaternary);
 }
-@media (max-width: 768px) {
+@media (max-width: 991px) {
   .ct-compare {
     padding: 6px 6px 6px 8px;
   }
