@@ -78,6 +78,10 @@ module.exports = defineConfig({
       RATE_LIMIT_SCALE: '50',
       // 全局前置已发过一次验证码，auth.spec 再发一次会撞「发送太频繁」的冷却。
       SMS_RESEND_SECONDS: '0',
+      // 刻意指到一个没人监听的端口：E2E 不依赖真实模型。
+      // 「接受这一处」的失败路径要求「没有可用 provider」，固定成连不上，
+      // 不随跑测试的机器上有没有本地 Ollama 而变化。
+      OLLAMA_BASE_URL: 'http://127.0.0.1:1',
     },
   },
 });
