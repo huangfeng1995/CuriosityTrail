@@ -163,11 +163,63 @@ export function findQuoteRange(content, quote) {
   };
 }
 
+/**
+ * 同 findQuoteRange，但会告诉调用方「是不是多处命中」。
+ *
+ * 接受批注前必须用这个：原文在段里出现两次时，拿第一处去改就是改错地方，
+ * 这时应当失败、把决定权交回作者。
+ */
+export function findQuoteRangeUnique(content, quote) {
+  const needle = toNeedle(quote);
+  if (!needle) return { range: null, ambiguous: false, count: 0 };
+
+  const hay = normalizeWithMap(content);
+  const ranges = [];
+  let from = 0;
+  while (from <= hay.text.length) {
+    const at = hay.text.indexOf(needle, from);
+    if (at < 0) break;
+    ranges.push({
+      start: hay.starts[at],
+      end: hay.ends[at + needle.length - 1],
+    });
+    from = at + Math.max(1, needle.length);
+  }
+  return { range: ranges[0] || null, ambiguous: ranges.length > 1, count: ranges.length };
+}
+
+/**
+ * 去掉引文开头的「说话人：」。
+ *
+ * 对话块的 content 不包含说话人（speaker 单独存），但模型给的引文常常
+ * 写成「陈默：……」。直接拿它去 content 里找必然落空，去掉前缀再试一次。
+ */
+export function stripSpeakerPrefix(quote, speaker) {
+  const raw = String(quote || '');
+  const name = String(speaker || '').trim();
+  if (!name) return raw;
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = new RegExp(`^\\s*${escaped}\\s*[：:]\\s*`).exec(raw);
+  return match ? raw.slice(match[0].length) : raw;
+}
+
+// 归一化后的块正文缓存：同一份块在多条意见上反复匹配时只算一次。
+// 用 WeakMap，块对象一换（编辑、撤销）就自然失效，不会读到旧正文。
+const normalizedBlockCache = new WeakMap();
+
+function normalizedBlockText(block) {
+  if (!block || typeof block !== 'object') return normalizeQuote(block?.content);
+  if (!normalizedBlockCache.has(block)) {
+    normalizedBlockCache.set(block, normalizeQuote(block.content));
+  }
+  return normalizedBlockCache.get(block);
+}
+
 function hitsOf(blocks, needle) {
   const hits = [];
   blocks.forEach((block, index) => {
     if (!block || !block.id) return;
-    if (normalizeQuote(block.content).includes(needle)) hits.push(index);
+    if (normalizedBlockText(block).includes(needle)) hits.push(index);
   });
   return hits;
 }
@@ -203,6 +255,8 @@ export function locateFindings(blocks, findings) {
       // 硬伤 / 建议由服务端按提示词标注；老消息没有这个字段时一律按建议，
       // 不把旧意见突然升格成「必须改」。
       severity: item.severity === 'hard' ? 'hard' : 'advice',
+      // 改法：老消息没有 suggestion，缺省为空串；界面据此显示「未给改法」。
+      suggestion: String(item.suggestion || '').trim(),
       // 忽略 / 申诉状态随消息从库里读回（finding_reviews）。
       review: item.review && typeof item.review === 'object' ? item.review : null,
     };
@@ -234,17 +288,36 @@ export function locateFindings(blocks, findings) {
 
     // ① 模型自报的 blockId 优先，但块内必须真的能对上原文。
     if (claimedIndex >= 0) {
-      const range = findQuoteRange(list[claimedIndex].content, quote);
+      const block = list[claimedIndex];
+      const range = findQuoteRange(block.content, quote);
       if (range) {
         return {
           ...base,
           status: 'located',
           precision: 'quote',
-          blockId: list[claimedIndex].id,
+          blockId: block.id,
           index: claimedIndex,
           paragraphLabel: claimedIndex + 1,
           range,
         };
+      }
+      // 对话块的 content 不含说话人，引文却常写成「陈默：……」：去掉前缀再试一次。
+      if (block.type === 'dialogue' && block.speaker) {
+        const stripped = stripSpeakerPrefix(quote, block.speaker);
+        if (stripped && stripped !== quote) {
+          const retry = findQuoteRange(block.content, stripped);
+          if (retry) {
+            return {
+              ...base,
+              status: 'located',
+              precision: 'quote',
+              blockId: block.id,
+              index: claimedIndex,
+              paragraphLabel: claimedIndex + 1,
+              range: retry,
+            };
+          }
+        }
       }
     }
 
@@ -277,7 +350,8 @@ export function locateFindings(blocks, findings) {
 /**
  * 收集当前对话里所有可处理的审稿意见，并按**正文出现顺序**编号。
  *
- * 只收 roleKey='critic' 且 action='comment' 的消息；其他角色照旧走纯文本。
+ * 收 critic 与 editor 两种角色的 comment：批注式改稿里，编辑也会给
+ * 「这一句怎么改」的具体意见，只收 critic 会让一半批注进不了正文。
  *
  * 编号规则（2026-11-18 按线上数据修正）：
  *   - 先按块在正文里的先后排序，同块内再按原文起始字符排序；
@@ -297,7 +371,8 @@ export function collectCriticFindings(messages, blocks) {
   const raw = [];
 
   (Array.isArray(messages) ? messages : []).forEach((msg, msgOrder) => {
-    if (!msg || msg.role !== 'assistant' || msg.roleKey !== 'critic') return;
+    if (!msg || msg.role !== 'assistant') return;
+    if (msg.roleKey !== 'critic' && msg.roleKey !== 'editor') return;
     if (msg.action !== 'comment') return;
     if (!Array.isArray(msg.findings) || !msg.findings.length) return;
 

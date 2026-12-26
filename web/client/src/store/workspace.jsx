@@ -436,6 +436,23 @@ export function WorkspaceProvider({ children }) {
     [pushHistory]
   );
 
+  /**
+   * 替换单个块，并独立记一个撤销点。
+   *
+   * 接受一处批注、撤销这处替换，都必须是一步一个撤销：不能像 updateBlock
+   * 那样按 700ms 合并（连点两次接受会粘成一步），也不能因为 groupKey
+   * 复用而漏记。不传 groupKey 时 pushHistory 会清 future、写入新快照，
+   * 语义与「一次接受 = 一个撤销步」一致。
+   */
+  const replaceBlockWithHistory = useCallback(
+    (id, patch) => {
+      dirtyRef.current = true;
+      pushHistory(stateRef.current.blocks);
+      dispatch({ type: 'blocks/replace', id, patch });
+    },
+    [pushHistory]
+  );
+
   const insertBlock = useCallback(
     (index, block) => {
       dirtyRef.current = true;
@@ -633,6 +650,7 @@ export function WorkspaceProvider({ children }) {
       setBlocks,
       replaceBlocks,
       updateBlock,
+      replaceBlockWithHistory,
       insertBlock,
       removeBlock,
       convertBlock,
@@ -652,6 +670,7 @@ export function WorkspaceProvider({ children }) {
       setBlocks,
       replaceBlocks,
       updateBlock,
+      replaceBlockWithHistory,
       insertBlock,
       removeBlock,
       convertBlock,

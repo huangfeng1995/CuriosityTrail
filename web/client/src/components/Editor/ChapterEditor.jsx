@@ -18,8 +18,6 @@ import api from '../../api/client';
 import { createBlock, countChars } from './blocks';
 import { assessRewrite } from './writebackGuard';
 import { diffInline, renderDiff } from './inlineDiff';
-import { collectCriticFindings } from '../Assistant/findings';
-import { buildChapterAnnotations } from '../Sidebar/chapterAnnotations';
 import { countBlockWords, formatWords } from '../../utils/wordCount';
 import { readinessBadge } from './materialsReadinessView';
 
@@ -28,9 +26,12 @@ const MIN_OUTLINE_CHARS = 40;
 import Block from './Block';
 import BlockPalette from './BlockPalette';
 import BlockToolbar, { ACTIONS as INLINE_ACTIONS } from './BlockToolbar';
-import DraftPreviewLayer from './DraftPreviewLayer';
-import useChapterDraft from '../Assistant/useChapterDraft';
-import ChapterRecap from './ChapterRecap';
+import InlineDraftBar from './InlineDraftBar';
+import InlineDraftParagraph from './InlineDraftParagraph';
+import ParagraphNotes from './ParagraphNotes';
+import useInlineNotesModel from './useInlineNotesModel';
+import useInlineNoteActions from './useInlineNoteActions';
+import useChapterDraft from '../Assistant/useChapterDraft';import ChapterRecap from './ChapterRecap';
 import ExportDialog from '../ExportDialog';
 import StoryChainPanel from './StoryChainPanel';
 import VersionHistoryPanel from './VersionHistoryPanel';
@@ -49,6 +50,15 @@ import {
   CARD_HIGHLIGHT_EVENT,
   emitCardHighlight,
 } from '../Sidebar/useCardOccurrences';
+
+/** querySelector 用的稳定转义：批注 id 里可能有冒号、引号。 */
+function cssEscape(value) {
+  const raw = String(value || '');
+  if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+    return CSS.escape(raw);
+  }
+  return raw.replace(/["\\]/g, '\\$&');
+}
 
 // 这些动作的产出是正文，必须直接落笔；找茬不在其中。
 const EDIT_ACTIONS = new Set([
@@ -113,7 +123,6 @@ export default function ChapterEditor() {
   const {
     chapter,
     blocks,
-    messages,
     selection,
     work,
     chapters,
@@ -135,22 +144,18 @@ export default function ChapterEditor() {
 
   const autoPreparedRef = useRef(new Set());
 
-  // 本章待定稿：整章草稿直接摊在正文上方，作者不点「应用」也能读完。
-  // 勾选/写入/撤销与右栏的紧凑操作条共用同一份逻辑（useChapterDraft）。
+  // 本章待定稿：段落内联在正文里（不再固定铺在最上方），
+  // 勾选/写入/撤销与右栏共用同一份逻辑（useChapterDraft）。
   const chapterDraft = useChapterDraft();
   const { draft: pendingDraft, applied: draftApplied } = chapterDraft;
-  // 待定稿里的段落级边注：质量提示与审稿意见。改动账本由左栏面板负责拉取，
-  // 这里不重复发请求——中间只需要「这一段有没有要注意的」。
-  const previewAnnotations = useMemo(() => {
-    if (!pendingDraft) return [];
-    const findings = collectCriticFindings(messages, blocks);
-    return buildChapterAnnotations({
-      draft: pendingDraft,
-      blocks,
-      findings,
-      changes: [],
-    }).annotations;
-  }, [pendingDraft, messages, blocks]);
+  // 正文批注的唯一数据源：真实块 + 待定稿合成的合并视图、状态与编号。
+  // 正文气泡、左栏索引、右栏计数读的都是这一份，不各算一份。
+  const { model: inlineModel } = useInlineNotesModel();
+  const noteActions = useInlineNoteActions({
+    model: inlineModel,
+    chapterDraft,
+  });
+  const [activeNoteId, setActiveNoteId] = useState('');
   // 左栏「本章标注」点一条后，这里负责滚到对应段落并高亮一段时间。
   const [locatedParagraphId, setLocatedParagraphId] = useState('');
   const locateTimerRef = useRef(null);
@@ -158,13 +163,24 @@ export default function ChapterEditor() {
   useEffect(() => {
     const onLocate = (event) => {
       const detail = event?.detail || {};
-      const { paragraphId, blockId } = detail;
+      const { paragraphId, blockId, noteId } = detail;
+      if (noteId) {
+        setActiveNoteId(noteId);
+        window.requestAnimationFrame(() => {
+          document
+            .querySelector(`[data-note-id="${cssEscape(noteId)}"]`)
+            ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        });
+      }
       if (paragraphId) {
         setLocatedParagraphId(paragraphId);
+        const draftId = paragraphId.startsWith('draft:')
+          ? paragraphId.slice('draft:'.length)
+          : paragraphId;
         window.requestAnimationFrame(() => {
-          const el = document.querySelector(
-            `[data-draft-paragraph="${paragraphId}"]`
-          );
+          const el =
+            document.querySelector(`[data-draft-paragraph="${draftId}"]`) ||
+            document.querySelector(`[data-block-id="${paragraphId}"]`);
           el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
         });
         clearTimeout(locateTimerRef.current);
@@ -313,9 +329,6 @@ export default function ChapterEditor() {
 
   const [activeBlockId, setActiveBlockId] = useState(null);
   const [activeFindingKey, setActiveFindingKey] = useState('');
-  // 侧栏采纳成功后，回执里带着这一批的 key。正文据此把对应序号收成已验证，
-  // 避免"已经改过"的段落还挂着待办的黄底与高亮序号。纯视图状态，不落库。
-  const [adoptedFindingKeys, setAdoptedFindingKeys] = useState(() => new Set());
   // 上一次行内改写写在哪儿。保留「再来一次」用，不靠当前选区：
   // 改完正文后选区已失效，若还拿旧偏移量重跑就会改错地方。
   const [lastInline, setLastInline] = useState(null);
@@ -361,30 +374,21 @@ export default function ChapterEditor() {
   const isNarrow = useIsNarrow();
   const { focusMode, enterFocus, exitFocus } = useFocus();
 
-  // 审稿意见的锚点每次渲染按当前正文实时算，不落库。
-  // 只把可定位的挂到块上；未定位的留在侧栏标「全章建议」。
-  const criticFindings = useMemo(
-    () => collectCriticFindings(messages, blocks),
-    [messages, blocks]
-  );
-
+  // 正文沟槽只挂「仍未处理、仍在正文里定位得到」的批注。
+  // 数据来自 inlineModel（唯一数据源），不再自己跑一遍定位。
   const findingsByBlock = useMemo(() => {
     const map = new Map();
-    criticFindings.forEach((finding) => {
-      if (finding.status !== 'located') return;
-      // 已处理的意见不再回正文：它们要么已经改完，要么原文已被改到对不上，
-      // 再挂一个号码就是「处理完了还在催办」。号码只留给待办的意见。
-      if (finding.handled) return;
-      // 忽略过的意见不再占正文编号：作者已经明确不要它了。
-      if (finding.review?.verdict === 'ignored') return;
-      // 采纳过的意见仍留在沟槽里（号码要跟侧栏对得上），
-      // 但标记成已验证，正文不再整块标黄——改完的段落不该继续像待办。
-      const item = { ...finding, adopted: adoptedFindingKeys.has(finding.key) };
-      if (!map.has(finding.blockId)) map.set(finding.blockId, []);
-      map.get(finding.blockId).push(item);
+    inlineModel.notes.forEach((note) => {
+      if (!note.blockId || note.archived) return;
+      if (note.status !== 'open' && note.status !== 'failed' && note.status !== 'rewriting') {
+        return;
+      }
+      const item = { ...note, adopted: false };
+      if (!map.has(note.blockId)) map.set(note.blockId, []);
+      map.get(note.blockId).push(item);
     });
     return map;
-  }, [criticFindings, adoptedFindingKeys]);
+  }, [inlineModel]);
 
   // 侧栏点一条意见 → 滚到正文对应句并高亮。
   // 滚动交给 Block 里的镜像层：那里才知道句子落在块内第几行。
@@ -407,23 +411,39 @@ export default function ChapterEditor() {
     };
   }, []);
 
-  // 采纳回执：侧栏对话卡片改完正文后会广播这一批的 key。
-  // 只有成功才收，失败那批保持待办模样。
+  // 右栏「本轮 N 条批注在正文」/ 左栏点一条：滚到对应批注并展开气泡。
   useEffect(() => {
-    const onAdoptResult = (e) => {
-      const detail = e.detail || {};
-      if (!detail.ok) return;
-      const keys = Array.isArray(detail.keys) ? detail.keys : [];
-      if (!keys.length) return;
-      setAdoptedFindingKeys((prev) => {
-        const next = new Set(prev);
-        keys.forEach((key) => next.add(key));
-        return next;
+    const scrollToNote = (noteId) => {
+      if (!noteId) return;
+      setActiveNoteId(noteId);
+      window.requestAnimationFrame(() => {
+        document
+          .querySelector(`[data-note-id="${cssEscape(noteId)}"]`)
+          ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
       });
     };
-    window.addEventListener('ct:adopt-result', onAdoptResult);
-    return () => window.removeEventListener('ct:adopt-result', onAdoptResult);
-  }, []);
+    const onFocusNote = (event) => {
+      scrollToNote(event?.detail?.noteId || '');
+    };
+    const onOpenNotes = () => {
+      const first =
+        inlineModel.notes.find((note) => note.marker > 0) || inlineModel.notes[0];
+      if (first) scrollToNote(first.noteId);
+    };
+    const onFocusDraft = () => {
+      document
+        .querySelector('[data-draft-paragraph]')
+        ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    };
+    window.addEventListener('ct:focus-note', onFocusNote);
+    window.addEventListener('ct:open-notes', onOpenNotes);
+    window.addEventListener('ct:focus-draft', onFocusDraft);
+    return () => {
+      window.removeEventListener('ct:focus-note', onFocusNote);
+      window.removeEventListener('ct:open-notes', onOpenNotes);
+      window.removeEventListener('ct:focus-draft', onFocusDraft);
+    };
+  }, [inlineModel.notes]);
 
   // 空章第一屏点「我先写」：把焦点放回正文，别的什么都不做。
   // 这里不新建面板也不落库，作者点完就能直接敲字。
@@ -1353,70 +1373,119 @@ export default function ChapterEditor() {
           最后一条被裁在半格中间，就成了一条时有时无、位置随内容浮动的横线。 */}
       <div ref={editorRef} className="ct-editor-scroll">
         <div className="ct-editor-body">
-          {pendingDraft ? (
-            <DraftPreviewLayer
-              draft={pendingDraft}
-              applied={draftApplied}
-              disabled={chapterDraft.disabled}
-              chapterLabel={chapter?.seq ? `第 ${chapter.seq} 章` : ''}
-              annotations={previewAnnotations}
-              locatedParagraphId={locatedParagraphId}
-              onToggle={chapterDraft.toggle}
-              onSetAll={chapterDraft.setAll}
-              onApply={chapterDraft.apply}
-              onRevert={chapterDraft.revert}
-              onDiscard={chapterDraft.discard}
-              onRewrite={(paragraph) =>
-                window.dispatchEvent(
-                  new CustomEvent('ct:rewrite-draft-paragraph', {
-                    detail: {
-                      msgId: chapterDraft.draftMsg?.id,
-                      paragraphId: paragraph?.id,
-                    },
-                  })
-                )
-              }
-              onOpenTaskSheet={() =>
-                window.dispatchEvent(new CustomEvent('ct:open-task-sheet'))
-              }
-              onOpenAnnotations={() =>
-                window.dispatchEvent(new CustomEvent('ct:open-annotations'))
-              }
-            />
-          ) : null}
+          {/* 待定稿与批注都在正文这一层：折叠条占一行 34px，段落内联，
+              气泡只在本段下方展开，不再固定铺在正文上方。 */}
+          <div className="ct-editor-blocks ct-ruled">
+            {pendingDraft ? (
+              <InlineDraftBar
+                draft={pendingDraft}
+                applied={draftApplied}
+                disabled={chapterDraft.disabled}
+                chapterLabel={chapter?.seq ? `第 ${chapter.seq} 章` : ''}
+                noteCount={inlineModel.counts.open}
+                onSetAll={chapterDraft.setAll}
+                onApply={chapterDraft.apply}
+                onRevert={chapterDraft.revert}
+                onDiscard={chapterDraft.discard}
+                onOpenTaskSheet={() =>
+                  window.dispatchEvent(new CustomEvent('ct:open-task-sheet'))
+                }
+                onOpenAnnotations={() =>
+                  window.dispatchEvent(new CustomEvent('ct:open-annotations'))
+                }
+                onOpenDraft={() =>
+                  document
+                    .querySelector('[data-draft-paragraph]')
+                    ?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+                }
+              />
+            ) : null}
 
-          {pendingDraft &&
-          blocks.every(
-            (block) => block && block.type === 'paragraph' && !String(block.content || '').trim()
-          ) ? (
-            <p className="ct-pending-placeholder">
-              应用后，正文会写在这里。
-            </p>
-          ) : (
-            <div className="ct-editor-blocks ct-ruled">
-              {blocks.map((block, index) => (
-                <Block
-                  key={block.id}
-                  block={block}
-                  index={index}
-                  total={blocks.length}
-                  isActive={activeBlockId === block.id}
-                  highlightWords={cardHighlight?.words || null}
-                  findings={findingsByBlock.get(block.id) || []}
-                  activeFindingKey={activeFindingKey}
-                  highlightFindingKey={hoverFindingKey}
-                  focusSeq={findingFocusSeq}
-                  onFindingClick={focusFinding}
-                  onFocus={() => setActiveBlockId(block.id)}
-                  onChange={(patch) => handleBlockChange(block.id, patch)}
-                  onSelect={handleSelect}
-                  onDelete={() => handleDelete(block.id)}
-                  onMove={(offset) => handleMove(block.id, offset)}
-                  onConvert={(id, type) => handleConvert(id, type)}
-                />
-              ))}
-            </div>
-          )}
+            {inlineModel.items.map((item, index) => {
+              const notes = inlineModel.notesByParagraph.get(item.paragraphId) || [];
+              if (item.origin === 'draft') {
+                return (
+                  <React.Fragment key={item.id}>
+                    <InlineDraftParagraph
+                      paragraph={item.paragraph}
+                      disabled={chapterDraft.disabled}
+                      located={locatedParagraphId === item.paragraphId}
+                      onToggle={(accepted) =>
+                        chapterDraft.setAccepted?.(item.draftParagraphId, accepted)
+                      }
+                      onRewrite={(paragraph) =>
+                        window.dispatchEvent(
+                          new CustomEvent('ct:rewrite-draft-paragraph', {
+                            detail: {
+                              msgId: chapterDraft.draftMsg?.id,
+                              paragraphId: paragraph?.id,
+                            },
+                          })
+                        )
+                      }
+                      onEditText={(next) =>
+                        chapterDraft.editParagraphText?.(item.draftParagraphId, next)
+                      }
+                      onUndoEdit={() => chapterDraft.undoParagraphEdit?.()}
+                    />
+                    <ParagraphNotes
+                      notes={notes}
+                      activeId={activeNoteId}
+                      busyBlocks={noteActions.busyBlocks}
+                      preview={noteActions.preview}
+                      disabled={chapterDraft.disabled}
+                      onOpen={setActiveNoteId}
+                      onPreview={noteActions.previewNote}
+                      onAdopt={noteActions.adopt}
+                      onClosePreview={noteActions.closePreview}
+                      onUndo={noteActions.undo}
+                      onReview={noteActions.review}
+                    />
+                  </React.Fragment>
+                );
+              }
+              return (
+                <React.Fragment key={item.id}>
+                  <div className={item.archived ? 'ct-inline-archived' : 'ct-inline-block'}>
+                    <Block
+                      block={item.block}
+                      index={index}
+                      total={inlineModel.items.length}
+                      isActive={activeBlockId === item.blockId}
+                      highlightWords={cardHighlight?.words || null}
+                      findings={findingsByBlock.get(item.blockId) || []}
+                      activeFindingKey={activeFindingKey}
+                      highlightFindingKey={hoverFindingKey}
+                      focusSeq={findingFocusSeq}
+                      onFindingClick={(finding) => {
+                        focusFinding(finding);
+                        setActiveNoteId(finding.noteId || finding.key);
+                      }}
+                      onFocus={() => setActiveBlockId(item.blockId)}
+                      onChange={(patch) => handleBlockChange(item.blockId, patch)}
+                      onSelect={handleSelect}
+                      onDelete={() => handleDelete(item.blockId)}
+                      onMove={(offset) => handleMove(item.blockId, offset)}
+                      onConvert={(id, type) => handleConvert(id, type)}
+                    />
+                  </div>
+                  <ParagraphNotes
+                    notes={notes}
+                    activeId={activeNoteId}
+                    busyBlocks={noteActions.busyBlocks}
+                    preview={noteActions.preview}
+                    disabled={chapterDraft.disabled}
+                    onOpen={setActiveNoteId}
+                    onPreview={noteActions.previewNote}
+                    onAdopt={noteActions.adopt}
+                    onClosePreview={noteActions.closePreview}
+                    onUndo={noteActions.undo}
+                    onReview={noteActions.review}
+                  />
+                </React.Fragment>
+              );
+            })}
+          </div>
 
           <BlockPalette onAdd={(type) => handleAdd(type)} />
         </div>

@@ -60,6 +60,7 @@ import {
   summarize,
 } from './pendingQueue';
 import { useIsNarrow } from '../../hooks/useMediaQuery';
+import useInlineNotesModel from '../Editor/useInlineNotesModel';
 import RoleTabs from './RoleTabs';
 import MessageList from './MessageList';
 import RecapReference from './RecapReference';
@@ -145,6 +146,18 @@ export default function AssistantSidebar() {
     historyCloseTimerRef.current = setTimeout(() => setHistoryOpen(false), 180);
   }, []);
   const isNarrow = useIsNarrow();
+  // 右栏只读这一份批注模型：一行计数与跳转，逐条处理在正文气泡里。
+  const { model: inlineModel } = useInlineNotesModel();
+  const notesByMessage = useMemo(() => {
+    const map = new Map();
+    (inlineModel.notes || []).forEach((note) => {
+      const key = String(note.messageId || '');
+      if (!key) return;
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push(note);
+    });
+    return map;
+  }, [inlineModel]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const abortRef = useRef(null);
   const listRef = useRef(null);
@@ -655,7 +668,7 @@ export default function AssistantSidebar() {
               const stagedDraft =
                 (event.action === 'append' || event.action === 'insert') &&
                 sendRoleKey === 'writer'
-                  ? createDraft(event.content)
+                  ? createDraft(event.content, { chapterMode })
                   : null;
               dispatch({
                 type: 'message/update',
@@ -667,6 +680,7 @@ export default function AssistantSidebar() {
                     ? {
                         staged: stagedDraft,
                         draftApplied: false,
+                        chapterMode,
                         stagedAction: event.action,
                         stagedTarget: event.target || '',
                       }
@@ -2057,7 +2071,8 @@ export default function AssistantSidebar() {
       });
 
       // 把 inline 改写结果落到正文块上。
-      // replace：整块替换；append：追加到块尾。
+      // 一批改写只记一个撤销点（replaceBlocks）：作者按一次撤销回到这一批之前。
+      const appliedUpdates = [];
       if (result.blockUpdates && result.blockUpdates.length) {
         // 采纳意见 = 质量修订：这也是一次 AI 改正文，同样入账。
         // 理由取这一块上被采纳的那几条意见，作者回头能看懂为什么改。
@@ -2068,8 +2083,9 @@ export default function AssistantSidebar() {
             .filter(Boolean)
             .join('；');
 
+        let nextBlocks = blocks;
         result.blockUpdates.forEach((update) => {
-          const block = blocks.find((b) => b.id === update.blockId);
+          const block = nextBlocks.find((b) => b.id === update.blockId);
           if (!block) return;
           const record = (after) =>
             recordAiChanges({
@@ -2089,6 +2105,7 @@ export default function AssistantSidebar() {
               ],
             });
 
+          let nextContent = '';
           if (update.action === 'replace') {
             // 与「应用到正文」同一条闸：模型返回的内容明显短于原段时拒绝覆盖。
             // 采纳意见走的是整块替换，没有这道闸就会把整段吞成一句。
@@ -2097,19 +2114,36 @@ export default function AssistantSidebar() {
               toast.warning(guard.reason);
               return;
             }
-            record(update.content);
-            updateBlock(update.blockId, { content: update.content });
+            nextContent = update.content;
           } else if (update.action === 'append') {
-            record(block.content + update.content);
-            updateBlock(update.blockId, { content: block.content + update.content });
+            nextContent = block.content + update.content;
+          } else {
+            return;
           }
+          record(nextContent);
+          nextBlocks = nextBlocks.map((item) =>
+            item.id === update.blockId ? { ...item, content: nextContent } : item
+          );
+          appliedUpdates.push(update);
         });
+        if (appliedUpdates.length) replaceBlocks(nextBlocks);
       }
 
-      if (result.ok) {
+      // 整批里可能只有一部分块改成功：成功块的批注也要标 handled，
+      // 否则「已经改过」的段落仍显示未处理，作者会重复发给写手。
+      const succeededBlockIds = new Set(
+        appliedUpdates.map((update) => update.blockId)
+      );
+      const handledFindings = result.ok
+        ? findings
+        : findings.filter(
+            (finding) => finding?.blockId && succeededBlockIds.has(finding.blockId)
+          );
+
+      if (handledFindings.length) {
         setAdoptedFindingKeys((prev) => {
           const next = new Set(prev);
-          result.keys.forEach((key) => next.add(key));
+          handledFindings.forEach((finding) => next.add(finding.key));
           return next;
         });
 
@@ -2119,7 +2153,7 @@ export default function AssistantSidebar() {
         // 原文又对不上，前端只能把它们重新算成「失效」并长期挂在面板上。
         // 先把 handled 写进消息（视图立即收），再按消息逐条落库。
         const handledByMessage = new Map();
-        findings.forEach((finding) => {
+        handledFindings.forEach((finding) => {
           if (!finding?.messageId || !finding?.id) return;
           if (!handledByMessage.has(finding.messageId)) {
             handledByMessage.set(finding.messageId, []);
@@ -2153,18 +2187,24 @@ export default function AssistantSidebar() {
             // 代价是刷新后可能重新出现——那也比「改完了还在催办」要轻。
           });
         });
-      } else if (result.sent) {
-        toast.warning('这次没有改成，请再试一次');
+      }
+
+      if (!result.ok && result.sent) {
+        toast.warning('这次只改成了部分，没改成的可以再试一次');
       }
 
       window.dispatchEvent(
         new CustomEvent('ct:adopt-result', {
-          detail: { ok: result.ok, sent: result.sent, keys: result.keys },
+          detail: {
+            ok: result.ok,
+            sent: result.sent,
+            keys: handledFindings.map((finding) => finding.key),
+          },
         })
       );
       return result;
     },
-    [send, sending, toast, blocks, work, chapter, updateBlock, messages, dispatch]
+    [send, sending, toast, blocks, work, chapter, replaceBlocks, messages, dispatch]
   );
 
   /** 侧栏意见 → 正文：滚到对应块并高亮。 */
@@ -2598,38 +2638,8 @@ export default function AssistantSidebar() {
         </div>
       )}
 
-      {/* 审稿筛选条固定在面板上：放在快捷问题下方、消息滚动区上方，
-          滚动只作用于下面的消息区，切换筛选不会再被内容带走。 */}
-      {findingStats.total > 0 && (
-        <div className="ct-ai-finding-bar" role="group" aria-label="筛选审稿意见">
-          <span className="ct-ai-finding-bar-title">
-            审稿意见
-            <span className="ct-ai-finding-bar-count">{findingStats.total} 条</span>
-          </span>
-          <span className="ct-ai-finding-bar-filters">
-            {[
-              ['open', '未处理', findingStats.open],
-              ['all', '全部', findingStats.total],
-              ['adopted', '已采纳', findingStats.adopted],
-              ['stale', '失效', findingStats.stale],
-              ['ignored', '已忽略', findingStats.ignored],
-            ].map(([value, label, count]) => (
-              <button
-                key={value}
-                type="button"
-                className={`ct-finding-filter-btn${
-                  findingFilter === value ? ' is-active' : ''
-                }`}
-                onClick={() => setFindingFilter(value)}
-                aria-pressed={findingFilter === value}
-              >
-                {label}
-                <span className="ct-finding-filter-count">{count}</span>
-              </button>
-            ))}
-          </span>
-        </div>
-      )}
+      {/* 审稿意见不再在右栏铺卡片与筛选条：批注已经写进正文，
+          右栏只在每条回复下留一行「本轮 N 条批注在正文」+ 跳转。 */}
 
       {/* 资料员现场查：结果固定摆在消息区上方，处理完可关。
           与审稿筛选条一样不进滚动流，避免作者往下翻消息时把它滚丢。 */}
@@ -2682,6 +2692,16 @@ export default function AssistantSidebar() {
           onRegenerate={regenerate}
           onRemember={rememberMessage}
           findingsByMessage={findingsByMessage}
+          notesByMessage={notesByMessage}
+          onOpenNote={(note) =>
+            note?.noteId &&
+            window.dispatchEvent(
+              new CustomEvent('ct:focus-note', { detail: { noteId: note.noteId } })
+            )
+          }
+          onOpenDraft={() =>
+            window.dispatchEvent(new CustomEvent('ct:focus-draft'))
+          }
           chapterSeq={chapter?.seq}
           currentChapterId={chapter?.id || ''}
           activeFindingKey={activeFindingKey}

@@ -47,10 +47,12 @@ export function isAppealed(finding) {
 
 /**
  * 校验理由：忽略和申诉都要写一句，空理由不提交。
+ * 拒绝（不采纳）与已解决不需要理由——它们不改正文，也不要求作者解释。
  * @returns {string} 错误文案；空串表示可以提交
  */
 export function validateReason(reason, verdict) {
   const text = String(reason || '').trim();
+  if (verdict === 'rejected' || verdict === 'resolved' || verdict === 'open') return '';
   if (!text) {
     return verdict === 'appealed' ? '说说你的申诉理由' : '说说为什么忽略这一条';
   }

@@ -2352,7 +2352,7 @@ body.ct-resizing * {
 .ct-inline-btn.is-quiet {
   color: var(--text-quaternary);
 }
-@media (max-width: 768px) {
+@media (max-width: 991px) {
   .ct-compare {
     padding: 6px 6px 6px 8px;
   }
@@ -2878,7 +2878,7 @@ body.ct-resizing * {
 .ct-block.has-findings .ct-block-actions {
   top: 26px;
 }
-@media (max-width: 768px) {
+@media (max-width: 991px) {
   .ct-block-finding {
     display: none;
   }
@@ -2928,7 +2928,7 @@ body.ct-resizing * {
   color: var(--cinnabar);
 }
 
-@media (max-width: 768px) {
+@media (max-width: 991px) {
   .ct-editor-head {
     padding: 12px 14px 8px;
   }
@@ -10129,5 +10129,607 @@ textarea.ant-input:-webkit-autofill {
   }
   .ct-pending-text {
     font-size: 14px;
+  }
+}
+
+/* ============================================================
+   v1.4：批注式内联改稿（待定稿段落进正文、批注气泡在段落下沿）
+   ============================================================ */
+
+/* 折叠条：固定只占一行，高度与稿纸格线同高。 */
+.ct-inline-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: var(--ruled-size, 34px);
+  min-height: var(--ruled-size, 34px);
+  max-height: var(--ruled-size, 34px);
+  padding: 0 4px 0 0;
+  border-bottom: 1px dashed var(--border-strong);
+  background: var(--bg-sunken);
+  min-width: 0;
+  overflow: hidden;
+}
+.ct-inline-bar-badge {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--accent-dim);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+}
+.ct-inline-bar-meta {
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ct-inline-bar-acts {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.ct-inline-bar-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: 11.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ct-inline-bar-link:disabled {
+  color: var(--text-quaternary);
+  cursor: default;
+}
+.ct-inline-bar-link.is-quiet {
+  color: var(--text-tertiary);
+}
+.ct-inline-bar-done {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--bamboo);
+}
+
+/* 内联待定稿段落：虚线标识，只读，可逐段接受/放弃/重写/手动编辑。 */
+.ct-inline-draft {
+  position: relative;
+  display: block;
+  padding: 0 0 0 10px;
+  border-left: 2px dashed var(--accent);
+  background: linear-gradient(90deg, var(--accent-dim) 0%, transparent 55%);
+  min-height: var(--ruled-size, 34px);
+  min-width: 0;
+  box-sizing: border-box;
+}
+.ct-inline-draft.is-rejected {
+  opacity: 0.55;
+  border-left-color: var(--border-strong);
+  background: none;
+}
+.ct-inline-draft.is-rejected .ct-inline-draft-text {
+  text-decoration: line-through;
+  text-decoration-color: var(--text-quaternary);
+}
+.ct-inline-draft.is-located {
+  box-shadow: inset 0 0 0 2px var(--accent);
+  background: var(--accent-dim);
+}
+.ct-inline-draft.is-scene-break .ct-inline-draft-text {
+  color: var(--text-tertiary);
+}
+.ct-inline-draft-tag {
+  position: absolute;
+  top: 2px;
+  right: 0;
+  padding: 0 6px;
+  border: 1px dashed var(--accent);
+  border-radius: 999px;
+  background: var(--bg-container);
+  color: var(--accent);
+  font-size: 10px;
+  line-height: 18px;
+  pointer-events: none;
+}
+.ct-inline-draft-text {
+  /* 横排是硬约束：中栏再窄也按行折，不能出现一字一行。 */
+  writing-mode: horizontal-tb;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  font-family: var(--font-serif);
+  font-size: 15px;
+  line-height: 1.92;
+  color: var(--text-primary);
+  padding-right: 64px;
+}
+.ct-inline-draft-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  border: 1px dashed var(--accent);
+  border-radius: 6px;
+  background: var(--bg-container);
+  color: var(--text-primary);
+  font-family: var(--font-serif);
+  font-size: 15px;
+  line-height: 1.92;
+  resize: vertical;
+  outline: none;
+}
+.ct-inline-draft-side {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.ct-inline-draft-acts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.ct-inline-act {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ct-inline-act:hover:not(:disabled) {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.ct-inline-act:disabled {
+  color: var(--text-quaternary);
+  cursor: default;
+}
+.ct-inline-act.is-on {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-dim);
+}
+.ct-inline-act.is-quiet {
+  border-color: transparent;
+  color: var(--text-tertiary);
+}
+
+/* 批注折叠条：一行放编号圆点；气泡只在段落下沿展开。 */
+.ct-inline-notes {
+  min-width: 0;
+}
+.ct-inline-note-strip {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: var(--ruled-size, 34px);
+  min-height: var(--ruled-size, 34px);
+  overflow: hidden;
+}
+.ct-note-strip-label {
+  font-size: 10.5px;
+  color: var(--text-quaternary);
+  white-space: nowrap;
+}
+.ct-note-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 92px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  line-height: 18px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.ct-note-chip:hover,
+.ct-note-chip.is-active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.ct-note-chip-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--gold-dim, var(--accent-dim));
+  color: var(--gold, var(--accent));
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+}
+.ct-note-chip.is-accepted {
+  border-color: var(--bamboo);
+  color: var(--bamboo);
+}
+.ct-note-chip.is-failed,
+.ct-note-chip.is-stale {
+  color: var(--text-quaternary);
+}
+.ct-note-chip-status {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ct-inline-note-bubble {
+  /* 8 × 34px：高度取格线整数倍，超出在气泡内部滚动，不遮正文。 */
+  max-height: calc(var(--ruled-size, 34px) * 8);
+  overflow-y: auto;
+  overflow-x: hidden;
+  margin: 0 0 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-container);
+  box-shadow: var(--shadow-lift);
+  min-width: 0;
+}
+.ct-note-card {
+  padding: 6px 2px;
+  border-bottom: 1px dashed var(--border-faint);
+  min-width: 0;
+}
+.ct-note-card:last-child {
+  border-bottom: 0;
+}
+.ct-note-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+}
+.ct-note-sev {
+  color: var(--amber);
+}
+.ct-note-sev.is-hard {
+  color: var(--cinnabar);
+}
+.ct-note-num {
+  color: var(--gold);
+  font-variant-numeric: tabular-nums;
+}
+.ct-note-status.is-accepted {
+  color: var(--bamboo);
+}
+.ct-note-status.is-failed {
+  color: var(--cinnabar);
+}
+.ct-note-close {
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--text-quaternary);
+  font-size: 14px;
+  cursor: pointer;
+}
+.ct-note-text {
+  margin-top: 3px;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--text-primary);
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+.ct-note-suggestion {
+  margin-top: 2px;
+  font-size: 11.5px;
+  line-height: 1.65;
+  color: var(--accent);
+  word-break: break-word;
+}
+.ct-note-suggestion.is-empty {
+  color: var(--text-quaternary);
+}
+.ct-note-quote {
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ct-note-error {
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--cinnabar);
+}
+.ct-note-review {
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+.ct-note-acts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+.ct-note-act {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ct-note-act:hover:not(:disabled) {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.ct-note-act:disabled {
+  color: var(--text-quaternary);
+  cursor: default;
+}
+.ct-note-act.is-primary {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-dim);
+}
+.ct-note-form {
+  margin-top: 5px;
+}
+.ct-note-form textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 4px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-sunken);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  line-height: 1.6;
+  resize: vertical;
+  outline: none;
+}
+.ct-note-form-error {
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--cinnabar);
+}
+.ct-note-form-acts {
+  display: flex;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+/* 按批注重写的预览：只在本条批注里展开，采用前不动正文。 */
+.ct-note-preview {
+  margin-top: 6px;
+  padding: 6px 8px;
+  border: 1px dashed var(--accent);
+  border-radius: 6px;
+  background: var(--bg-sunken);
+  min-width: 0;
+}
+.ct-note-preview.is-error {
+  border-color: var(--cinnabar);
+  background: transparent;
+}
+.ct-note-preview-head {
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+}
+.ct-note-preview-text {
+  margin-top: 3px;
+  max-height: calc(var(--ruled-size, 34px) * 4);
+  overflow-y: auto;
+  font-family: var(--font-serif);
+  font-size: 12.5px;
+  line-height: 1.8;
+  color: var(--text-primary);
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+.ct-note-preview-error {
+  margin-top: 3px;
+  font-size: 11.5px;
+  color: var(--cinnabar);
+}
+.ct-note-preview-acts {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 5px;
+}
+.ct-note-hint-tag {
+  padding: 0 5px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 999px;
+  font-size: 9.5px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+.ct-note-chip.is-rejected,
+.ct-note-chip.is-resolved,
+.ct-note-status.is-rejected,
+.ct-note-status.is-resolved {
+  color: var(--text-quaternary);
+}
+
+/* 左栏已处理归档里的「恢复」：回到未处理，不改正文。 */
+.ct-annot-restore {
+  margin-left: 4px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 10.5px;
+  line-height: 18px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ct-annot-restore:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+/* 覆盖模式下被替换的旧块：淡出但仍在正文里，批注进左栏归档。 */
+.ct-inline-archived {
+  opacity: 0.45;
+  filter: grayscale(0.4);
+}
+
+/* 右栏一行：批注计数 / 待定稿指路。 */
+.ct-notes-line,
+.ct-draft-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0;
+  padding: 4px 8px;
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  min-width: 0;
+}
+.ct-draft-line.is-applied {
+  border-style: solid;
+  color: var(--bamboo);
+}
+.ct-notes-line-text,
+.ct-draft-line-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ct-notes-line-jump,
+.ct-draft-line-link {
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: 11.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+/* 左栏归档：失效 / 已忽略 / 未定位。 */
+.ct-annot-archive {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+}
+.ct-annot-archive-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+}
+.ct-annot-group.is-archive .ct-annot-group-seq {
+  width: auto;
+  text-align: left;
+  color: var(--text-tertiary);
+}
+.ct-annot-item.is-ignored .ct-annot-item-title,
+.ct-annot-item.is-stale .ct-annot-item-title {
+  color: var(--text-tertiary);
+  text-decoration: line-through;
+  text-decoration-color: var(--text-quaternary);
+}
+
+/* 991 以下：正文变窄，批注气泡收短，仍不压正文。 */
+@media (max-width: 991px) {
+  .ct-inline-note-bubble {
+    max-height: calc(var(--ruled-size, 34px) * 6);
+  }
+  .ct-inline-draft-text {
+    padding-right: 60px;
+  }
+  .ct-inline-draft-side {
+    gap: 6px;
+  }
+}
+
+/* 760 及以下：单栏 + 底部抽屉，禁止绝对定位边注与横向溢出。 */
+@media (max-width: 760px) {
+  .ct-editor,
+  .ct-editor-scroll,
+  .ct-editor-body,
+  .ct-editor-blocks,
+  .ct-inline-draft,
+  .ct-inline-notes {
+    max-width: 100%;
+    overflow-x: hidden;
+    box-sizing: border-box;
+  }
+  .ct-inline-bar {
+    gap: 6px;
+  }
+  .ct-inline-bar-meta {
+    display: none;
+  }
+  .ct-inline-draft {
+    padding-left: 8px;
+  }
+  .ct-inline-draft-text {
+    padding-right: 0;
+    font-size: 14px;
+  }
+  .ct-inline-draft-tag {
+    position: static;
+    display: inline-block;
+    margin-bottom: 2px;
+  }
+  .ct-inline-note-bubble {
+    max-height: calc(var(--ruled-size, 34px) * 6);
+    margin-left: 0;
+    margin-right: 0;
+  }
+  .ct-inline-note-strip {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+  /* 移动端右栏（AI 助理）改为底部抽屉：单栏写作 + 抽屉不遮正文列宽。 */
+  .ct-drawer-left,
+  .ct-drawer-right {
+    top: auto;
+    bottom: 0;
+    width: 100%;
+    height: min(72vh, 560px);
+    transform: translateY(100%);
+    border-top-left-radius: 12px;
+    border-top-right-radius: 12px;
+  }
+  .ct-drawer-host[data-open='true'] .ct-drawer {
+    transform: none;
   }
 }
