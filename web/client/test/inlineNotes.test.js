@@ -344,6 +344,36 @@ test('afterText 也定位不到：不静默消失，进左栏已处理并提示 
   assert.equal(model.archives.lost[0].noteId, note.noteId);
 });
 
+test('同一条意见既命中草稿提示又对真实块 stale：只归一个分类，计数不重复', () => {
+  const messages = [
+    msg('a1', [
+      {
+        id: 'f1',
+        blockId: 'b1',
+        quote: '风从门缝里钻进来',
+        text: '这一句太静。',
+      },
+    ]),
+  ];
+  // 真实块里对不上（原本会判 stale），待定稿里有这句（判 located）。
+  const blocks = [{ id: 'b1', type: 'paragraph', content: '他把窗关上，屋里安静下来。' }];
+  const model = buildInlineNotes({
+    blocks,
+    messages,
+    staged: STAGED,
+    action: 'append',
+    target: '',
+  });
+
+  assert.equal(model.notes.length, 1);
+  assert.equal(model.notes[0].draftHint, true);
+  assert.equal(model.notes[0].status, 'open');
+  // 已作为草稿提示呈现，就不能再进「已失效」归档。
+  assert.equal(model.archives.stale.length, 0);
+  assert.equal(model.counts.total, 1);
+  assert.equal(model.counts.draftHints, 1);
+});
+
 test('失败回未处理：failed 仍占编号，可原地重试', () => {
   const key = 'a1:f1:0';
   const staged = {

@@ -62,6 +62,19 @@ function text(value) {
   return String(value === undefined || value === null ? '' : value);
 }
 
+/**
+ * 一条意见的唯一键：同一条消息里的同一个 finding 只算一条。
+ *
+ * 同一份意见会被算两遍（真实块一次、合并视图一次），合并时按这个键去重；
+ * 用 messageId + findingId 而不是带下标的 key，避免两处下标不同就当成两条。
+ */
+function findingIdentity(finding) {
+  const message = text(finding?.serverMessageId || finding?.messageId);
+  const id = text(finding?.id || finding?.key);
+  if (!message || !id) return text(finding?.key);
+  return `${message}:${id}`;
+}
+
 function blockItem(block, index, archived) {
   return {
     id: block.id,
@@ -309,8 +322,10 @@ export function buildInlineNotes({
   // 同一句话可能在待定稿里也出现一次，按合并视图算会平白变成「多处命中」。
   const realBlocks = (Array.isArray(blocks) ? blocks : []).filter((block) => block && block.id);
   const realFindings = realBlocks.length ? collectCriticFindings(messages, realBlocks) : [];
-  const locatedReal = new Map(
-    realFindings.filter((finding) => finding.status === 'located').map((f) => [f.key, f])
+  const locatedReal = new Set(
+    realFindings
+      .filter((finding) => finding.status === 'located')
+      .map((finding) => findingIdentity(finding))
   );
 
   // 只对得上待定稿的意见：显示成待定稿段落的质量提示，不当改写目标。
@@ -319,14 +334,32 @@ export function buildInlineNotes({
         (finding) =>
           finding.status === 'located' &&
           String(finding.blockId || '').startsWith('draft:') &&
-          !locatedReal.has(finding.key)
+          !locatedReal.has(findingIdentity(finding))
       )
     : [];
 
-  let notes = [
-    ...realFindings.map((finding) => reviveAcceptedFinding(finding, realBlocks, localReviews)),
+  // 一条意见只能归一个分类：已经在待定稿上作为「草稿提示」呈现的，
+  // 不再拿真实块那一次的 stale 结果重复进「已失效」归档。
+  const hintKeys = new Set(hintFindings.map((finding) => findingIdentity(finding)));
+  const realKept = realFindings.filter(
+    (finding) => !hintKeys.has(findingIdentity(finding))
+  );
+
+  // 最后再按 messageId + findingId 去重一次，防止任何来源重复。
+  const seen = new Set();
+  const uniqueFindings = [
+    ...realKept.map((finding) => reviveAcceptedFinding(finding, realBlocks, localReviews)),
     ...hintFindings,
-  ].map((finding) => toNote(finding, view, stagedNotes, localReviews));
+  ].filter((finding) => {
+    const key = findingIdentity(finding);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+
+  let notes = uniqueFindings.map((finding) =>
+    toNote(finding, view, stagedNotes, localReviews)
+  );
   notes = assignMarkers(notes);
   notes.sort(
     (a, b) =>
