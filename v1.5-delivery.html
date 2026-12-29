@@ -40,7 +40,7 @@
 
   <table class="meta">
     <tr><td>交付分支</td><td><code>release/assistant-entry-v1.5</code></td></tr>
-    <tr><td>HEAD</td><td><code>efd1b84</code>（13 个提交）</td></tr>
+    <tr><td>HEAD</td><td><code>e5eace3</code>（14 个提交）</td></tr>
     <tr><td>基线</td><td><code>1d0a5c8</code>（release/assistant-ux-v1.4）</td></tr>
     <tr><td>状态</td><td>开发与测试完成，待用户验收。团队未合并 main、未部署；上线由用户安排。</td></tr>
   </table>
@@ -54,25 +54,26 @@
     <tr><td>追加 C · 去横条</td><td>正文上方「待定稿 · 第 N 章 · 已写入 N 段」整条删除；「撤销这次写入」收进章节「⋯」菜单，写入后只留一句「已写入正文」提示。</td></tr>
     <tr><td>章节头精简</td><td>章节头只留字数、保存态、撤销/重做、「⋯」和专注模式；交付质量徽标与改动账本不再常驻正文页。</td></tr>
     <tr><td>右栏一致性</td><td>右栏收起条与左栏统一为同一套线性图标、尺寸、颜色与间距；右栏顶部固定「写作助手」，不再显示具体章名。</td></tr>
+    <tr><td>文案清理 · e5eace3</td><td>章节「⋯」标题改为「更多章节操作」；修订完成提示与 toast 不再提「原稿已存入历史版本」；忽略批注不再提示去已删除的左栏「已处理」回看；E2E 加断言锁住标题。</td></tr>
   </table>
   <details>
-    <summary>13 个提交索引</summary>
+    <summary>14 个提交索引</summary>
     <ul>
       <li>后端：238268c 意图透传测试；3bbffba 空章相关性 intent + 首章人物卡兜底</li>
-      <li>前端：aa6a87e 空章入口；23341be 直接写入；e53260d 正文层与左右栏瘦身；a79bcf2 拒绝即还原；9b3e25f 章节头精简 + 右栏一致；f75f263 测试；6222450 批注死样式；7dd3ea8 菜单/收起条断言；b8cab70 关页兜底 keepalive PUT + 撤销立即落盘；f326260 删重复「改这一拍」；efd1b84 评审未过恢复「回任务书」</li>
+      <li>前端：aa6a87e 空章入口；23341be 直接写入；e53260d 正文层与左右栏瘦身；a79bcf2 拒绝即还原；9b3e25f 章节头精简 + 右栏一致；f75f263 测试；6222450 批注死样式；7dd3ea8 菜单/收起条断言；b8cab70 关页兜底 keepalive PUT + 撤销立即落盘；f326260 删重复「改这一拍」；efd1b84 评审未过恢复「回任务书」；e5eace3 清掉引用已撤功能的界面文案</li>
     </ul>
   </details>
 
   <h2>2. 测试结果</h2>
   <table>
     <tr><th>检查</th><th>真实结果</th><th>复跑与说明</th></tr>
-    <tr><td>后端 <code>npm test</code></td><td><b>1113 tests / 1110 pass / 0 fail / 3 skipped</b></td><td>连跑两轮一致；无失败、无新增跳过。</td></tr>
-    <tr><td>客户端 <code>npm test</code></td><td><b>353 tests / 353 pass / 0 fail</b></td><td>连跑两轮一致。</td></tr>
-    <tr><td><code>npm run build</code></td><td><b>成功</b>（built in 10.15s）</td><td>仅有既有的 chunk &gt; 500kB 警告，不影响产物。</td></tr>
-    <tr><td>Playwright E2E</td><td><b>63 passed / 0 failed / 0 flaky</b></td><td>真实浏览器 + 真实服务，Chromium，4.6 分钟；模型固定指向不可用端口，不依赖真实模型。</td></tr>
+    <tr><td>后端 <code>npm test</code></td><td><b>1113 tests / 1110 pass / 0 fail / 3 skipped</b></td><td>连跑两轮一致；e5eace3 未改服务端，数字沿用 efd1b84 复跑结果。</td></tr>
+    <tr><td>客户端 <code>npm test</code></td><td><b>353 tests / 353 pass / 0 fail</b></td><td>e5eace3 连跑两轮一致。</td></tr>
+    <tr><td><code>npm run build</code></td><td><b>成功</b></td><td>交付记录 10.27s；本次在 e5eace3 复跑 9.49s，仅有既有的 chunk &gt; 500kB 警告。</td></tr>
+    <tr><td>Playwright E2E</td><td><b>63 passed / 0 failed / 0 flaky</b></td><td>e5eace3 本次复跑 63 passed（4.8 分钟）；真实浏览器 + 真实服务，Chromium，模型固定指向不可用端口。</td></tr>
     <tr><td>独立验收 21 项</td><td><b>当前 0 项未通过</b></td><td>首轮 20 通过、1 不通过（B8「撤销后 0ms 刷新复活」）；b8cab70 修复后 B8 关闭、新增项通过，复验全过。</td></tr>
   </table>
-  <p class="note">代码量：13 个提交，44 个文件，+2020 / −5127 行（净减 3107 行，主要是删除四问、待定稿卡片与重复列表）。</p>
+  <p class="note">代码量：14 个提交，44 个文件，+2030 / −5133 行（净减 3103 行，主要是删除四问、待定稿卡片与重复列表）。</p>
 
   <h2>3. 收进二级入口 / 删除清单</h2>
   <h3>3.1 还在的能力，现在在哪</h3>
@@ -84,7 +85,8 @@
     <tr><td>写后质量自检 / 交付质量徽标</td><td>写后质量自检保留在右栏写手消息下方（一行结论，展开看证据）；章节头的交付质量徽标已删除，当前没有二级入口。</td></tr>
     <tr><td>AI 改动账本</td><td class="warn">入口已从章节头删除，当前没有 UI 入口；数据仍照常记录（整章写入与行内改写都入账）。</td></tr>
     <tr><td>本章事件链</td><td>计划暂停卡「改事件链」可打开弹窗；章节「⋯」菜单当前没有这一项。</td></tr>
-    <tr><td>历史版本</td><td class="warn">原计划收进章节「⋯」，但当前菜单项缺失，面板没有入口（见第 6 节）。</td></tr>
+    <tr><td>章节「⋯」菜单</td><td>当前共 4 项：<b>撤销这次写入</b>（仅这次写入仍生效时出现）、<b>N 条批注已失效</b>（仅 &gt;0 时出现）、<b>立即保存</b>、<b>导出…</b>。本批没有删「立即保存 / 导出」。</td></tr>
+    <tr><td>历史版本</td><td>本批已从正文页撤出（VersionHistoryPanel 仍在代码里，未暴露入口）；相关提示文案已在 e5eace3 清掉，不再出现「历史版本」字样。</td></tr>
   </table>
 
   <h3>3.2 被删掉的东西</h3>
@@ -112,7 +114,7 @@
 
   <h2>5. 上线清单</h2>
   <table>
-    <tr><td>分支 / sha</td><td><code>release/assistant-entry-v1.5</code> @ <code>efd1b84</code>；已推送远端；从 <code>1d0a5c8</code> 新建，13 个提交。</td></tr>
+    <tr><td>分支 / sha</td><td><code>release/assistant-entry-v1.5</code> @ <code>e5eace3</code>；已推送远端；从 <code>1d0a5c8</code> 新建，14 个提交。</td></tr>
     <tr><td>数据库</td><td><b>无 schema 变更</b>：没有迁移文件改动，v1.4 / v1.5 共用同一套表，回滚不需要回库。</td></tr>
     <tr><td>配置</td><td><b>无新增环境变量</b>；<code>package-lock.json</code>、Dockerfile、docker-compose 均未改。</td></tr>
     <tr><td>数据目录</td><td><b>未改 data/</b>；复现与测试都用独立临时 DATA_DIR，未写作者真实稿件。</td></tr>
@@ -122,16 +124,17 @@
   <p><b>发布后冒烟（5 步）：</b>①登录进写作页；②空章输入一句要求，确认直接开写；③生成完成后正文出现、顶部无横条；④「⋯」→ 撤销这次写入，逐字回到生成前，刷新不复现；⑤批注接受一处后再拒绝，原句逐字还原。</p>
 
   <h2>6. 未完成 / 未验证清单（与已完项分开）</h2>
+  <p class="note"><b>文案残留已修复（e5eace3）：</b>章节「⋯」标题改为「更多章节操作」；修订完成提示与 toast 不再提「原稿已存入历史版本」；忽略批注不再指向已删除的左栏「已处理」；E2E 已加断言锁住标题。</p>
   <div class="cols">
     <div class="box">
       <h3>6.1 本批没做（代码/入口缺口）</h3>
       <ul>
-        <li><b>历史版本没有入口</b>：章节「⋯」按钮 title 仍写「历史版本 / 保存 / 导出」，但菜单里没有「历史版本」项；VersionHistoryPanel 仍挂载、无打开入口。<span class="tag">建议下一批补 P2</span></li>
         <li><b>本章事件链没有章节菜单入口</b>：代码注释说「侧栏与章节 ⋯ 都能打开」，实际只有计划暂停卡的「改事件链」。</li>
         <li><b>AI 改动账本撤掉后没有二级入口</b>：抽屉与数据都在，作者当前看不到。</li>
         <li><b>交付质量徽标撤掉后没有二级入口</b>：若产品仍需要查看交付质量，需要指定去处。</li>
+        <li><b>下一批取舍</b>：章节「⋯」当前仍有「立即保存 / 导出…」（外加「撤销这次写入」与失效批注提示），本批没删；是否降级到二级入口，由下一批决定。</li>
         <li><b>另有 4 项按范围不做</b>：跨设备撤销、行内 replace 自动写入、规划阶段 intent、批注「已拒绝」视觉，见第 4 节第 2–5 条。</li>
-        <li class="note">以上入口缺口不影响本批主路径；是否本批一并补，由你决定。</li>
+        <li class="note">以上不影响本批主路径；是否本批一并补，由你决定。</li>
       </ul>
     </div>
     <div class="box">
@@ -146,7 +149,7 @@
     </div>
   </div>
 
-  <p class="note" style="margin-top:14px">核对方式：在 <code>efd1b84</code> 的独立工作树复跑后端与前端测试、构建与 Playwright；逐项核对 13 个提交、44 个文件差异，确认无 schema/迁移、无新增环境变量、未改 data/ 与 Docker/依赖锁文件。</p>
+  <p class="note" style="margin-top:14px">核对方式：在 <code>e5eace3</code> 的独立工作树复跑客户端两轮测试、构建与 Playwright；后端在 <code>efd1b84</code> 复跑两轮（e5eace3 未改服务端）。逐项核对 14 个提交、44 个文件差异（+2030 / −5133），确认无 schema/迁移、无新增环境变量、未改 data/ 与 Docker/依赖锁文件。</p>
 </div>
 </body>
 </html>
