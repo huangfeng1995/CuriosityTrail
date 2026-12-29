@@ -1,14 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Space, message, Input, Tooltip, Dropdown, Spin, Popover } from 'antd';
+import { Button, Space, message, Input, Tooltip, Dropdown, Spin } from 'antd';
 import {
   SaveOutlined,
   UndoOutlined,
   RedoOutlined,
-  HistoryOutlined,
   DownloadOutlined,
   MoreOutlined,
   FileTextOutlined,
-  NodeIndexOutlined,
   DownOutlined,
   RollbackOutlined,
 } from '@ant-design/icons';
@@ -82,36 +80,6 @@ const SAVE_LABEL = {
 };
 
 // 导出格式在「导出前检查」弹窗里选，章节头只留一个入口。
-
-/**
- * 交付质量徽标的原因弹层。
- *
- * 状态来自服务端最近一次交付门禁记录；没有记录时不显示徽标，
- * 不用「可交付」假装已经检查过。
- */
-function QualityReasons({ quality }) {
-  const reasons = Array.isArray(quality?.reasons) ? quality.reasons : [];
-  return (
-    <div className="ct-quality-reasons">
-      {reasons.length ? (
-        <ul>
-          {reasons.map((reason, index) => (
-            <li key={`${reason.checkId || 'reason'}-${index}`}>
-              <b>{reason.name || reason.checkId}</b>：{reason.detail}
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p>最近一次交付检查没有硬伤。</p>
-      )}
-      {quality?.checkedAt ? (
-        <p className="ct-quality-time">
-          检查时间：{new Date(quality.checkedAt).toLocaleString()}
-        </p>
-      ) : null}
-    </div>
-  );
-}
 
 /**
  * 章节块编辑器。
@@ -1029,49 +997,9 @@ export default function ChapterEditor() {
             }}
           />
 
-          {/* 交付质量徽标：只有跑过门禁的章节才显示，点开看具体硬伤。
-              pass 内再分档：合格不额外标，良好/优秀写成「可交付·良好」。 */}
-          {chapter.quality && chapter.quality.status !== 'unchecked' ? (
-            (() => {
-              const grade = String(chapter.quality.grade || '');
-              const label =
-                chapter.quality.status === 'pass'
-                  ? grade && grade !== '合格'
-                    ? `可交付·${grade}`
-                    : '可交付'
-                  : '草稿';
-              return (
-                <Popover
-                  trigger="click"
-                  placement="bottomLeft"
-                  title={label}
-                  content={<QualityReasons quality={chapter.quality} />}
-                >
-                  <button
-                    type="button"
-                    className={`ct-quality is-${chapter.quality.status}`}
-                    title="点击查看质量检查原因"
-                  >
-                    {label}
-                  </button>
-                </Popover>
-              );
-            })()
-          ) : null}
-
-          {/* AI 改动账本入口：这一章被 AI 改过几处。没改过就不摆这个入口，
-              空账本不该占章节头。 */}
-          {aiChanges.length ? (
-            <Tooltip title="看 AI 改过这一章哪些地方，可单条还原或整章退回">
-              <button
-                type="button"
-                className="ct-ledger-chip"
-                onClick={() => setLedgerOpen(true)}
-              >
-                改动 {aiChanges.length} 处
-              </button>
-            </Tooltip>
-          ) : null}
+          {/* 章节头只留高频：字数、保存态、撤销/重做、⋯。
+              交付质量徽标与 AI 改动账本入口都已从这里撤掉，
+              功能和数据都还在，只是不再常驻正文页。 */}
 
           <Space size={6} wrap className="ct-editor-tools">
             <span className="ct-wordcount">
@@ -1130,18 +1058,6 @@ export default function ChapterEditor() {
                         },
                       ]
                     : []),
-                  {
-                    key: 'story-chain',
-                    icon: <NodeIndexOutlined />,
-                    label: '本章事件链',
-                    onClick: () => setChainOpen(true),
-                  },
-                  {
-                    key: 'history',
-                    icon: <HistoryOutlined />,
-                    label: '历史版本',
-                    onClick: () => setHistoryOpen(true),
-                  },
                   {
                     key: 'save',
                     icon: <SaveOutlined />,

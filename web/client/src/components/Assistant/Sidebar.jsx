@@ -2344,8 +2344,10 @@ export default function AssistantSidebar() {
       {/* 右栏顶部：新对话是常用动作，常驻可见，不再埋进「⋯」或历史浮层。
           新建后自动沿用当前作品/章节/角色，旧对话留在历史里可切回。 */}
       <div className="ct-ai-topbar">
+        {/* 固定标题，不再显示具体章名：正文区已经在标题里写着是哪一章，
+            右栏重复一遍只会挤掉「新对话」。章名数据本身不动。 */}
         <span className="ct-ai-topbar-title">
-          {chapter?.title || '写作助手'}
+          写作助手
           {messages.length > 0 && (
             <span className="ct-ai-topbar-count">{messages.length} 条</span>
           )}

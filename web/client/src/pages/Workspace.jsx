@@ -482,27 +482,23 @@ export default function Workspace() {
         <AssistantSidebar />
       </aside>
 
-      {/* 右栏展开条：右栏收起时露出来，贴在编辑区右缘。
-          与左栏同一套形态：专属图标 + Tooltip，位置固定在栏顶，
-          跟收起按钮同一水平线——收起后不用到处找那个 14px 的细条。
-          竖排「AI 助手」已去掉：32px 宽的条里竖排三行字既挤又碎，
-          识别靠图标与悬停提示（快捷键写在提示里）。
-
-          专注模式里藏掉：专注模式有顶栏和章节头两个「退出专注」入口，
-          不需要再挂一个展开侧栏的条。 */}
-      <button
-        type="button"
-        className="ct-col-toggle is-right"
-        data-hidden={!collapsed.right || focusMode ? 'true' : undefined}
-        onClick={toggleRight}
-        aria-label="展开右栏（AI 助手）"
-      >
-        <Tooltip title="展开 AI 助手（⌘/Ctrl+\）" placement="left">
-          <span className="ct-col-toggle-glyph">
-            <AssistantMark size={15} />
-          </span>
-        </Tooltip>
-      </button>
+      {/* 右栏收起后的竖向功能条：与左栏同一套结构（44px 栏宽、32×32 按钮、
+          15×15 单色图标、padding-top 10、gap 4），只是边框在左侧。
+          专注模式里藏掉：专注模式已有顶栏的「退出专注」入口。 */}
+      {collapsed.right && !focusMode ? (
+        <nav className="ct-left-rail is-right" aria-label="右栏图标导航">
+          <Tooltip title="展开 AI 助手（⌘/Ctrl+\）" placement="left">
+            <button
+              type="button"
+              className="ct-left-rail-btn is-toggle"
+              onClick={toggleRight}
+              aria-label="展开右栏（AI 助手）"
+            >
+              <AssistantMark size={15} aria-hidden="true" />
+            </button>
+          </Tooltip>
+        </nav>
+      ) : null}
     </div>
   );
 }

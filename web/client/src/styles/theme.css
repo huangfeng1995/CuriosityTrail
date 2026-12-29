@@ -721,55 +721,10 @@ body.ct-resizing * {
   color: var(--accent);
 }
 
-/* ---------- 栏收起后的展开按钮 ----------
-   栏收起后留在编辑区两侧的竖条：一个图标 + Tooltip。
-   之前是 14px 宽、只放一个 › 字形，在 1440 宽屏上贴着屏幕最右侧，
-   作者收起后就再也找不到它了。现在加到 32px，图标始终可见。
-
-   不再放竖排文案：32px 宽的条里「AI 助手」「目录与资料」竖排下来
-   既碎又占视线，而这两件事都已有图标与悬停提示（含快捷键）。
-   可发现性靠三件事兜底：常驻图标、整条可点、Tooltip + aria-label。 */
-.ct-col-toggle {
-  flex: 0 0 auto;
-  width: 32px;
-  border: none;
-  background: var(--bg-sunken);
-  color: var(--text-secondary);
-  cursor: pointer;
-  /* 顶部对齐：图标的中心与把手上的收起按钮（top 8 + 高 28）同一水平线，
-     收起 / 展开不用上下找。 */
-  padding: 14px 0 0;
-  display: flex;
-  justify-content: center;
-  align-items: flex-start;
-  transition: background-color 0.16s ease, color 0.16s ease;
-}
-/* 图标的悬停触发区比 15px 图形略大，鼠标不用压着像素点等提示 */
-.ct-col-toggle-glyph {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 3px;
-  margin: -3px;
-}
-.ct-col-toggle:hover {
-  background: var(--accent-dim);
-  color: var(--accent);
-}
-.ct-col-toggle:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-.ct-col-toggle.is-left {
-  border-right: 1px solid var(--border);
-}
-.ct-col-toggle.is-right {
-  border-left: 1px solid var(--border);
-}
-
-/* ---------- 左栏收起后的图标栏 ----------
-   左栏宽度固定、不能拖；收起后保留一排面板图标，
-   点哪个就展开并切到那个面板，而不是只剩一条细线。 */
+/* ---------- 左右栏收起后的图标栏 ----------
+   两栏收起后是同一套结构：44px 宽、32×32 按钮、15×15 单色线性图标、
+   padding-top 10、gap 4；右栏只把边框换到左侧（见 .is-right）。
+   左栏收起后保留一排面板图标，点哪个就展开并切到那个面板。 */
 .ct-left-rail {
   flex: 0 0 44px;
   display: flex;
@@ -809,6 +764,11 @@ body.ct-resizing * {
 .ct-left-rail-btn:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
+}
+/* 右栏的收起条与左栏同一套结构，只把边框换到左侧。 */
+.ct-left-rail.is-right {
+  border-right: none;
+  border-left: 1px solid var(--border);
 }
 
 /* ---------- 右栏窄态：卡片上下堆叠、按钮不换行溢出 ----------
@@ -8653,73 +8613,7 @@ textarea.ant-input:-webkit-autofill {
   color: var(--cinnabar);
 }
 
-/* 交付质量徽标：贴在章节标题右侧，点开看硬伤原因。
-   只表示「最近一次交付检查」的结论，不替代作者自己的判断。 */
-.ct-quality {
-  display: inline-flex;
-  align-items: center;
-  flex: none;
-  height: 22px;
-  padding: 0 8px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--ct-r-pill);
-  background: transparent;
-  font-family: inherit;
-  font-size: var(--fs-micro);
-  line-height: 1;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.ct-quality.is-pass {
-  border-color: var(--bamboo);
-  color: var(--bamboo);
-}
-.ct-quality.is-draft {
-  border-color: var(--cinnabar-soft);
-  color: var(--cinnabar);
-}
-.ct-quality-reasons {
-  max-width: 420px;
-  font-size: var(--fs-mini);
-  line-height: 1.6;
-}
-.ct-quality-reasons ul {
-  margin: 0;
-  padding-left: 18px;
-}
-.ct-quality-reasons li + li {
-  margin-top: 6px;
-}
-.ct-quality-reasons p {
-  margin: 0;
-}
-.ct-quality-time {
-  margin-top: 8px;
-  color: var(--text-quaternary);
-  font-size: var(--fs-micro);
-}
-
-/* ---- AI 改动账本：章节头的「改动 N 处」与明细抽屉 ---- */
-.ct-ledger-chip {
-  display: inline-flex;
-  align-items: center;
-  flex: none;
-  height: 22px;
-  padding: 0 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--ct-r-pill);
-  background: transparent;
-  font-family: inherit;
-  font-size: var(--fs-micro);
-  line-height: 1;
-  color: var(--text-secondary);
-  cursor: pointer;
-  white-space: nowrap;
-}
-.ct-ledger-chip:hover {
-  border-color: var(--accent);
-  color: var(--accent);
-}
+/* AI 改动账本：明细抽屉。章节头不再挂入口，功能代码保留。 */
 .ct-ledger-title {
   display: flex;
   align-items: baseline;
