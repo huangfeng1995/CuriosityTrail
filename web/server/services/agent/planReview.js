@@ -197,6 +197,7 @@ function formatBriefForReview(brief) {
     mustReveal: '必须交代',
     evidence: '物证',
     opponent: '外部对手',
+    onstage: '当面戏',
   };
   const lines = items.map((item) => {
     const kind = KINDS[item.kind] || item.kind || '条目';
@@ -511,7 +512,8 @@ const PLAN_REVIEW_PROMPT = `你是长篇小说「动笔前」的章节计划评�
 
 九个维度（前八项决定能不能开写，第九项只提醒）：
 1. conflict「这一章有没有真正的冲突」：每一拍是否都有具体的阻碍（谁/什么在拦）；
-   只有环境描写、心情描写、议论而没有对抗的，判 fail。
+   只有环境描写、心情描写、议论而没有对抗的，判 fail。全章至少一拍必须是有在场对手的当面戏，
+   且这一拍的 delta.from→to 要写出局面变化；只有内心独白或转述的判 fail。
 2. cost「选择有没有代价」：人物每做一次选择，尤其是「决定」拍，是否付出可指认的代价
    （失去物、失去关系、失去退路）；两头都占、没有损失的，判 fail。
 3. motivation「人物动机成不成立」：人物的行动能否从人物卡的身份、关系与当前处境推出来；

@@ -4,7 +4,7 @@
  * 规划器读作品写法配置的单测。
  *
  * 盯三件事：
- *   1. 大纲模式的规划提示词与接入前的原文逐字符相等（sha256 钉死）。
+ *   1. 大纲模式的规划提示词用 sha256 钉死，防止无心改写悄悄漂移。
  *      无大纲模式的提示词在第 3 项里有意重写：去掉范文六类功能与固定
  *      配比，改成「AI 起草事件链、作者可改」，所以不再钉旧哈希。
  *      哈希取自改动前 HEAD:web/server/services/agent/beatPlan.js
@@ -36,8 +36,11 @@ function sha256(text) {
   return crypto.createHash('sha256').update(text).digest('hex');
 }
 
-/** 改动前 HEAD 原文的哈希：OUTLINE_PLAN_PROMPT 1664 字。 */
-const LEGACY_OUTLINE_HASH = '7a284b91c433398e72a534bdc1a1916c73a1ff9f7e093468f441c8a9a2c97acd';
+/**
+ * 改动前 HEAD 原文的哈希；质量专项第一批补入「当面戏」硬规则后同步更新：
+ * OUTLINE_PLAN_PROMPT 从 1664 字变为 1774 字。仍钉死，防止无心改写悄悄漂移。
+ */
+const LEGACY_OUTLINE_HASH = '0df18a648b51f122f2447aefbaf8b0712e3e986a2e156576cc961f2d2b4d95cf';
 
 function makePlan(paragraphs = 10) {
   return {
@@ -66,8 +69,8 @@ function makePlan(paragraphs = 10) {
   };
 }
 
-test('大纲规划提示词与改动前原文逐字符一致；无大纲提示词不再含范文模板', () => {
-  assert.strictEqual(OUTLINE_PLAN_PROMPT.length, 1664);
+test('大纲规划提示词哈希钉死（含本轮当面戏规则）；无大纲提示词不再含范文模板', () => {
+  assert.strictEqual(OUTLINE_PLAN_PROMPT.length, 1774);
   assert.strictEqual(sha256(OUTLINE_PLAN_PROMPT), LEGACY_OUTLINE_HASH);
 
   // 显式传默认 profile、空配置解析出的 profile，结果也必须完全相同。

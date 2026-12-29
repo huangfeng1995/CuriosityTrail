@@ -152,8 +152,20 @@ const OPENING_CONTRACT = [
   '- 第一场戏结束时留一个具体的新问题或新压力，不要用总结、抒情或「他不知道……」收尾。',
 ].join('\n');
 
-/** 整段去重时只处理够长的段落，避免把「陈默没动。」这种有意重复也删掉。 */
-const MIN_DEDUPE_PARAGRAPH_CHARS = 12;
+/**
+ * 全章当面戏契约。
+ *
+ * 开头契约只管「前 5 段」的一次选择；实测整章仍可能写成内心独白，
+ * 场上没有活着的对手。这条覆盖全章：至少一场当面戏，且戏结束时局面要变。
+ */
+const ONSTAGE_CONTRACT = [
+  '## 全章当面戏（硬约束）',
+  '- 全章至少一场戏是主角与在场对手同处一地、当面交锋：对手要说话、要拦、要逼，不能只活在主角的回忆或心里。',
+  '- 这场戏结束时局面必须变化：谁占了上风、主角失去了什么、或两人的关系与信息格局变了；只把话说开、局面没变的，不算一场戏。',
+  '- 如果本组包含这场戏，变化要落到具体动作或物件上（拿走一样东西、交出半页底稿、被记下名字），不要只用一句「他知道自己输了」。',
+].join('\n');
+
+/** 整段去重时只处理够长的段落，避免把「陈默没动。」这种有意重复也删掉。 */const MIN_DEDUPE_PARAGRAPH_CHARS = 12;
 
 /**
  * 续写第一段与已有段落的重合阈值。
@@ -1426,6 +1438,8 @@ function buildSegmentInstruction({
     '',
     group.index === 0 ? OPENING_CONTRACT : null,
     group.index === 0 ? '' : null,
+    ONSTAGE_CONTRACT,
+    '',
     buildBoundaryBlock({ group, groups }),
     '',
     completed.length ? buildHandoffRules({ from: '上一组' }) : '',
@@ -1780,6 +1794,8 @@ function buildBeatRewriteInstruction({
     '',
     group.index === 0 ? OPENING_CONTRACT : null,
     group.index === 0 ? '' : null,
+    ONSTAGE_CONTRACT,
+    '',
     expand.size ? '## 扩写（只补不推进）' : null,
     expand.size
       ? Array.from(expand.entries())

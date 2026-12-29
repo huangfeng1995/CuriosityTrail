@@ -13,7 +13,7 @@
 
 const { parseModelJson } = require('./parse');
 
-const KINDS = ['loss', 'mustPresent', 'mustWithhold', 'mustReveal', 'evidence', 'opponent'];
+const KINDS = ['loss', 'mustPresent', 'mustWithhold', 'mustReveal', 'evidence', 'opponent', 'onstage'];
 
 /**
  * 每类用自己的 id 前缀。不能用 kind 首字母：mustPresent / mustWithhold / mustReveal
@@ -26,6 +26,7 @@ const KIND_ID_PREFIX = {
   mustReveal: 'MR',
   evidence: 'E',
   opponent: 'OP',
+  onstage: 'OS',
 };
 
 /**
@@ -117,7 +118,7 @@ const HANDOVER_OBJECT_RE = /赠|送给|交给|留给|塞给|递|带上|收着/;
  * 硬约束类别：规划器必须把它们落到某一拍。
  * mustReveal 不在这里——它由首次出场章另行校验，不参与节拍硬覆盖。
  */
-const HARD_KINDS = ['loss', 'mustPresent', 'mustWithhold'];
+const HARD_KINDS = ['loss', 'mustPresent', 'mustWithhold', 'onstage'];
 
 /** 悬念条目可归属的场景（与节拍 function 枚举一致），也接受具体拍号 B3。 */
 const MW_SLOT_FUNCTIONS = ['opening', 'discussion', 'identity', 'father', 'farewell', 'departure'];
@@ -127,7 +128,7 @@ const MAX_KEYWORDS = 6;
 
 const BRIEF_PROMPT = `你是章节分场 brief 规划器。只输出一个 JSON 对象，不要解释、不要 markdown、不要正文。
 任务：根据本章大纲、作品大纲、人物卡、设定、素材与上一章结尾，回答「这一章必须发生哪些动作」。
-输出格式：{"items":[{"kind":"loss|mustPresent|mustWithhold|mustReveal|evidence|opponent","text":"具体动作，写到物、写到人","keywords":["能在正文或节拍表里被逐字命中的词"],"slot":"opening|discussion|identity|father|farewell|departure","revealAt":"B3","source":"本章大纲|作品大纲|人物卡|设定|素材|上一章","inferred":false,"handover":false}],
+输出格式：{"items":[{"kind":"loss|mustPresent|mustWithhold|mustReveal|evidence|opponent|onstage","text":"具体动作，写到物、写到人","keywords":["能在正文或节拍表里被逐字命中的词"],"slot":"opening|discussion|identity|father|farewell|departure","revealAt":"B3","source":"本章大纲|作品大纲|人物卡|设定|素材|上一章","inferred":false,"handover":false}],
 "invariants":[{"key":"age|hometown|fosterStartAge|fosterYears|keyItemOwner","value":"正文里该怎么说，如十八岁/河内获嘉/十一年","numeric":18,"unit":"岁|年","keywords":["正文里能逐字命中的定位词"],"source":"人物卡|设定|素材|背景事实","inferred":false}]}
 六类含义：
 - loss：不可逆损失/交出物/说出口的话/做出的决定。必须具体到物，如「交出犀角弓」。
@@ -149,6 +150,9 @@ const BRIEF_PROMPT = `你是章节分场 brief 规划器。只输出一个 JSON 
   不接受「心软」「犹豫」「内心挣扎」「恐惧」这类主角内部状态。
   如果输入里确实没有外部对手，输出 {"kind":"opponent","none":true,"reason":"为什么没有","source":"本章大纲"}，
   不要硬编一个。
+- onstage：本章至少一场当面戏。写清「谁与主角同处一地、当面争什么、戏结束时局面从什么变成什么」；
+  必须是在场对手能说话、能拦、能逼的戏，不能写成主角独白、回忆或转述。
+  关键词给在场对手的名字、当面争的那件东西或那句话，供节拍表逐字命中。
 invariants 的五类含义：age（年龄）、hometown（籍贯）、fosterStartAge（寄养起始年龄）、
 fosterYears（寄养年数）、keyItemOwner（关键物归属）。值必须逐字来自人物卡/设定/素材/背景事实；
 由两个已知值算出来的（如寄养年数=年龄-起始年龄）要标 inferred:true。numeric 只填阿拉伯数字，
@@ -291,7 +295,9 @@ function normalizeItem(raw, index, dropped) {
     id: `${kind[0].toUpperCase()}${index + 1}`,
     kind,
     text: itemText,
-    keywords: kind === 'opponent' ? opponentKeywords(raw, itemText) : normalizeKeywords(raw.keywords),
+    keywords: kind === 'opponent' || kind === 'onstage'
+      ? opponentKeywords(raw, itemText)
+      : normalizeKeywords(raw.keywords),
     source: inferred && !source ? 'inferred' : source,
     inferred,
     handover,
@@ -494,6 +500,7 @@ function formatPlanBrief(brief) {
   const reveal = groupByKind(brief, ['mustReveal']);
   const evidence = groupByKind(brief, ['evidence']);
   const opponent = concreteOpponents(brief);
+  const onstage = groupByKind(brief, ['onstage']);
   const opponentNone = brief.items.filter((item) => item.kind === 'opponent' && item.none === true);
   const handover = groupByKind(brief, ['mustPresent']).filter((item) => item.handover === true);
   const inferred = brief.items.filter((item) => item.inferred === true);
@@ -506,6 +513,7 @@ function formatPlanBrief(brief) {
   const sections = [
     ['不可逆损失/交出物/决定', hard],
     ['外部对手（开场拍必须由它施加阻碍，不能写成主角自我克服）', opponent],
+    ['当面戏（全章至少一场；拍表里必须有在场对手，并用 delta.from→to 写出局面变化）', onstage],
     ['必须到场的人物', present],
     ['托付（全章只允许一次完整交付，告别/离场拍由托付人本人把主角交给登记对象并交付话或物；交付对象必须在场）', handover],
     ['必须 withhold、不得解释的信息', withhold],
@@ -968,6 +976,7 @@ const MISSING_KIND_LABELS = Object.freeze({
   mustWithhold: '必须瞒住的信息',
   mustReveal: '必须揭示的信息',
   evidence: '证据',
+  onstage: '当面戏',
 });
 const MISSING_KIND_IMPACTS = Object.freeze({
   opponent: '本章可能缺少明确的施压方，主角容易被事件推着走',
@@ -976,6 +985,7 @@ const MISSING_KIND_IMPACTS = Object.freeze({
   mustWithhold: '该瞒住的信息没有安排隐瞒，悬念可能提前泄掉',
   mustReveal: '该揭示的信息没有落位，读者会停在旧信息上',
   evidence: '证据没有落到具体物件或文书，推理会悬空',
+  onstage: '本章可能没有一场当面戏，主角只能独自内耗或被事件推着走',
 });
 
 /**
@@ -1018,6 +1028,7 @@ function briefWriterBlock(brief) {
   const reveal = groupByKind(brief, ['mustReveal']);
   const evidence = groupByKind(brief, ['evidence']);
   const opponent = concreteOpponents(brief);
+  const onstage = groupByKind(brief, ['onstage']);
   const handover = groupByKind(brief, ['mustPresent']).filter((item) => item.handover === true);
   const opponentNone = brief.items.filter(
     (item) => item.kind === 'opponent' && item.none === true && item.inferred !== true
@@ -1026,6 +1037,13 @@ function briefWriterBlock(brief) {
   if (loss.length) lines.push(`- 本章不可逆损失/交出物：${loss.map((x) => x.text).join('；')}`);
   if (opponent.length) {
     lines.push(`- 开场的外部对手（阻碍必须由它造成，不能写主角自我克服）：${opponent.map((x) => x.text).join('；')}`);
+  }
+  if (onstage.length) {
+    lines.push(
+      `- 全章至少一场当面戏（对手在场、当面交锋，戏结束时局面必须变化）：${onstage
+        .map((x) => x.text)
+        .join('；')}`
+    );
   }
   if (present.length) lines.push(`- 必须到场：${present.map((x) => x.text).join('；')}`);
   if (handover.length) {
