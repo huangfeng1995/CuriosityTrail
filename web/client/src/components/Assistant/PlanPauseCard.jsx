@@ -34,7 +34,6 @@ export default function PlanPauseCard({
   onChoose,
   onAbandon,
   onEditChain,
-  onBackToKickoff,
 }) {
   if (!pause) {
     if (!chosenLabel && !abandoned) return null;
@@ -156,9 +155,9 @@ export default function PlanPauseCard({
             type="button"
             className="ct-plan-pause-back"
             disabled={disabled}
-            onClick={() => onBackToKickoff?.()}
+            onClick={() => onEditChain?.(pause)}
           >
-            回开工卡
+            改这一拍
           </button>
         )}
         <button

@@ -16,10 +16,8 @@ import {
   applyDraftToBlocks,
 } from './draftParagraphs';
 import ChapterTaskSheet from './ChapterTaskSheet';
-import ChapterKickoff from './ChapterKickoff';
 import InspirationSuggestions from '../Sidebar/InspirationSuggestions';
 import { mapError } from '../Sidebar/memoryList';
-import { emptyKickoffState } from './kickoffQuestions';
 import DraftFullScreen from './DraftFullScreen';
 import GenerationResumeCard from './GenerationResumeCard';
 import ResearchPanel from './ResearchPanel';
@@ -34,6 +32,7 @@ import {
   emptyChapterTask,
   autofillChapterTask,
   isTaskReady,
+  taskFromPrompt,
   taskToMessage,
   taskPayload,
 } from './chapterTaskForm';
@@ -114,18 +113,8 @@ export default function AssistantSidebar() {
   // 任务书的展开状态。平时由作者自己点开收起；建章卡点「建章并开写」时
   // 由 ct:open-task-sheet 事件摊开，作者接着填「这一章要发生什么」。
   const [taskSheetOpen, setTaskSheetOpen] = useState(false);
-  // 空章第一屏（我先写 / 三问）用的人物卡。
-  const [characters, setCharacters] = useState([]);
-  // 三问的答案与进度由侧栏持有：从「回开工卡」「回任务书」退回来时答案不丢，
-  // 切章也会按章恢复（存 localStorage，与任务书同一套口径）。
-  const [kickoff, setKickoff] = useState(() => emptyKickoffState(null));
-  // 从后续环节退回开工卡时用弹窗展示，不把已经生成的对话清掉。
-  const [kickoffModalOpen, setKickoffModalOpen] = useState(false);
   // 这一章已有正文时，第二次整章生成先问覆盖还是续写。
   const [modePrompt, setModePrompt] = useState(null);
-  // 作者选了「我先写」的章节 id：这一章上不再摆开写入口，
-  // 换章或正文有内容后自然也不再出现。
-  const [kickoffOffFor, setKickoffOffFor] = useState('');
   // 待定稿全屏预览：只记打开的是哪条消息（id），不复制一份待定稿进 state，
   // 否则全屏和右栏卡片会各存一份勾选，写进正文时对不上。
   const [draftFullFor, setDraftFullFor] = useState('');
@@ -373,6 +362,26 @@ export default function AssistantSidebar() {
   }, [scrollToPending]);
 
   const activeRole = roles.find((r) => r.key === roleKey);
+
+  // 空章首屏：正文一个字都没有，这一轮的对话也还没开始。
+  // 入口就是下面那个输入框：作者写一句要求（不必是正文）就能开写，
+  // 不再先答四个问题、也不再要求他先填一整张任务书。
+  const chapterEmpty = !(blocks || []).some((block) =>
+    String(block && block.content ? block.content : '').trim()
+  );
+  const emptyChapterEntry =
+    Boolean(chapter?.id) &&
+    chapterEmpty &&
+    !messages.length &&
+    !streaming &&
+    roleKey === 'writer';
+
+  // 空章示例：点一下只填进输入框，不发送；作者可以删改。
+  const entryChips = useMemo(() => {
+    const chips = ['按现有人设写开篇', '先来一段雪夜场景'];
+    if (String(chapter?.outline || '').trim()) chips.push('按本章大纲展开');
+    return chips;
+  }, [chapter?.outline]);
 
   // 审稿意见的锚点按当前正文实时算：作者改稿后位置会变，不落库快照。
   const criticFindings = useMemo(
@@ -1136,30 +1145,6 @@ export default function AssistantSidebar() {
    * 那样作者打了字按回车会毫无反应。这里把「排队」显式做出来，
    * 并记住入队时的章节与角色，切章后不会发错地方。
    */
-  const submit = useCallback(
-    (text) => {
-      const content = (text ?? input).trim();
-      if (!content) return;
-      // 正在生成，或上一轮中断后队列还没清空：一律排到队尾，保持先后顺序。
-      if (sending || pendingRef.current.length) {
-        setPendingQueue((q) =>
-          enqueue(q, {
-            text: content,
-            roleKey,
-            chapterId: chapter?.id || '',
-            chapterTitle: chapter?.title || '',
-            createdAt: Date.now(),
-          })
-        );
-        if (text === undefined) setInput('');
-        return;
-      }
-      setFlushPaused(false);
-      send(content);
-    },
-    [input, sending, roleKey, chapter?.id, chapter?.title, send]
-  );
-
   /**
    * 本章任务书：切章时带出草稿。
    *
@@ -1189,46 +1174,6 @@ export default function AssistantSidebar() {
     }
   }, [chapter?.id, task]);
 
-  /** 上一章：后续章的三问要从上一章的未解线索起笔。 */
-  const previousChapter = useMemo(() => {
-    const list = Array.isArray(work?.chapters) ? work.chapters : [];
-    const seq = Number(chapter?.seq);
-    if (!Number.isFinite(seq)) return null;
-    return list.find((item) => item && Number(item.seq) === seq - 1) || null;
-  }, [work?.chapters, chapter?.seq]);
-
-  /** 三问按章恢复：答案与进度一起存，退回上一步不会丢。 */
-  useEffect(() => {
-    if (!chapter?.id) return;
-    let saved = null;
-    try {
-      saved = JSON.parse(localStorage.getItem(`ct:chapter-kickoff:${chapter.id}`) || 'null');
-    } catch (e) {
-      saved = null;
-    }
-    const base = emptyKickoffState(chapter);
-    setKickoff(
-      saved && typeof saved === 'object'
-        ? {
-            ...base,
-            ...saved,
-            answers: { ...base.answers, ...(saved.answers || {}) },
-          }
-        : base
-    );
-    // 只跟章节 id：写作过程中 work 频繁变化，不能把作者正在答的题冲掉。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chapter?.id]);
-
-  useEffect(() => {
-    if (!chapter?.id) return;
-    try {
-      localStorage.setItem(`ct:chapter-kickoff:${chapter.id}`, JSON.stringify(kickoff));
-    } catch (e) {
-      // 存不下不影响这一次开写。
-    }
-  }, [chapter?.id, kickoff]);
-
   // 建章卡「建章并开写」：把任务书摊开。监听挂在这里而不是任务书自身，
   // 因为第一册书建第一章时侧栏此前没有章节、任务书还没挂载，
   // 事件必须由一直在的侧栏接住，等章节到位后再带着展开状态渲染。
@@ -1239,31 +1184,6 @@ export default function AssistantSidebar() {
   }, []);
 
   // 人物卡：三问的第二题从这里出选项（谁最想要、谁最怕）。
-  // 卡片一有增删改就重拉一次，作者刚建完人物卡回来问问题时选项才是新的。
-  useEffect(() => {
-    let alive = true;
-    const load = () => {
-      if (!work?.id) {
-        setCharacters([]);
-        return;
-      }
-      api
-        .get('/characters', { params: { workId: work.id } })
-        .then((res) => {
-          if (alive) setCharacters(Array.isArray(res.data) ? res.data : []);
-        })
-        .catch(() => {
-          if (alive) setCharacters([]);
-        });
-    };
-    load();
-    window.addEventListener('ct:cards-changed', load);
-    return () => {
-      alive = false;
-      window.removeEventListener('ct:cards-changed', load);
-    };
-  }, [work?.id]);
-
   /**
    * 按任务书开写。
    *
@@ -1273,7 +1193,7 @@ export default function AssistantSidebar() {
    * 这一章已经有正文时先问「覆盖 / 续写」：第二次整章生成不能默认把
    * 作者写过的内容冲掉，也不能默默接在最后一段后面。
    *
-   * @param {Object} [nextTask] 开写前刚补好的任务书（开工卡用）。
+   * @param {Object} [nextTask] 开写前刚补好的任务书（空章入口用）。
    *   此时 state 里的 task 还是旧值，必须直接用它，否则会按旧任务书发请求。
    */
   const commitStart = useCallback(
@@ -1314,6 +1234,60 @@ export default function AssistantSidebar() {
       commitStart(current, '');
     },
     [chapter?.id, task, sending, blocks, toast, commitStart]
+  );
+
+  /**
+   * 输入区的统一入口：能发就发，正在生成或队列里还压着消息就入队。
+   *
+   * 不直接调用 send 的理由是 send 在 sending 时直接 return，
+   * 那样作者打了字按回车会毫无反应。这里把「排队」显式做出来，
+   * 并记住入队时的章节与角色，切章后不会发错地方。
+   *
+   * 空章写手第一次提交走开写链路：这段文字是「这一章要什么」，
+   * 拿它覆盖任务书的 what（先补齐字数/在场人），再按同一份任务书开写。
+   * 生成协议不变，只是省掉作者先填一整张表。
+   */
+  const submit = useCallback(
+    (text) => {
+      const content = (text ?? input).trim();
+      if (!content) return;
+      if (emptyChapterEntry) {
+        const nextTask = taskFromPrompt({ task, prompt: content, chapter, work });
+        setTask(nextTask);
+        if (text === undefined) setInput('');
+        startFromTask(nextTask);
+        return;
+      }
+      // 正在生成，或上一轮中断后队列还没清空：一律排到队尾，保持先后顺序。
+      if (sending || pendingRef.current.length) {
+        setPendingQueue((q) =>
+          enqueue(q, {
+            text: content,
+            roleKey,
+            chapterId: chapter?.id || '',
+            chapterTitle: chapter?.title || '',
+            createdAt: Date.now(),
+          })
+        );
+        if (text === undefined) setInput('');
+        return;
+      }
+      setFlushPaused(false);
+      send(content);
+    },
+    [
+      input,
+      sending,
+      roleKey,
+      chapter?.id,
+      chapter?.title,
+      send,
+      emptyChapterEntry,
+      task,
+      chapter,
+      work,
+      startFromTask,
+    ]
   );
 
   /** 发出队首一条（同章才发）。队列的顺序就是作者说话的先后顺序。 */
@@ -2605,38 +2579,11 @@ export default function AssistantSidebar() {
   // 排队提示条的文案与按钮：跨章时只提示归属，同章时给「发送」出口。
   const queueInfo = summarize(pendingQueue, chapter?.id);
 
-  // 空章第一屏：正文一个字都没有，这一轮的对话也还没开始。
-  // 作者点过「我先写」之后就不再摆出来，免得挡着正文。
-  // 入口跟当前角色走：只有写手才给「开写」，审稿人点开是审稿入口（见输入区）。
-  const chapterEmpty = !(blocks || []).some((block) =>
-    String(block && block.content ? block.content : '').trim()
-  );
-  const showKickoff =
-    Boolean(chapter?.id) &&
-    chapterEmpty &&
-    !messages.length &&
-    !streaming &&
-    kickoffOffFor !== chapter.id &&
-    roleKey === 'writer';
-
   // 全屏预览取的是「当前这条消息」的最新状态：写入、撤销之后
   // 全屏里的页脚也跟着变，不需要关掉重开。
   const draftFullMsg = draftFullFor
     ? messages.find((item) => item.id === draftFullFor && item.staged) || null
     : null;
-
-  /**
-   * 退回开工卡。
-   *
-   * 计划评审没过、或作者想换个说法重来时，不必重走三问：
-   * 直接摊开开工卡，答案还是刚才那一份；改完点「就按这个写」，
-   * 走的是同一个生成流程，对话不会丢。
-   */
-  const openKickoffCard = useCallback(() => {
-    if (!chapter?.id) return;
-    setKickoff((prev) => ({ ...prev, phase: 'card' }));
-    setKickoffModalOpen(true);
-  }, [chapter?.id]);
 
   if (!chapter) {
     return (
@@ -2714,7 +2661,8 @@ export default function AssistantSidebar() {
         onChange={(key) => dispatch({ type: 'role/set', roleKey: key })}
       />
 
-      {activeRole?.suggestions?.length > 0 && (
+      {/* 空章不摆写手的默认建议：「接着上一段往下写」在空章不成立。 */}
+      {activeRole?.suggestions?.length > 0 && !emptyChapterEntry && (
         <div className="ct-ai-suggestions">
           {activeRole.suggestions.map((s) => (
             <button
@@ -2757,25 +2705,18 @@ export default function AssistantSidebar() {
       />
 
       <div ref={listRef} className="ct-ai-scroll">
-        {showKickoff ? (
-          <ChapterKickoff
-            key={chapter.id}
-            chapter={chapter}
-            previous={previousChapter}
-            characters={characters}
-            task={task}
-            state={kickoff}
-            onStateChange={setKickoff}
-            onWriteMyself={() => {
-              setKickoffOffFor(chapter.id);
-              window.dispatchEvent(new CustomEvent('ct:focus-editor'));
-            }}
-            onStart={(nextTask) => {
-              setKickoffOffFor(chapter.id);
-              setTask(nextTask);
-              startFromTask(nextTask);
-            }}
-          />
+        {emptyChapterEntry ? (
+          // 空章只留一句引导 + 一个文字入口：写手不替作者决定这一章写什么。
+          <div className="ct-ai-empty-entry">
+            <p className="ct-ai-empty-text">写下这一章的要求，写手照它开写。</p>
+            <button
+              type="button"
+              className="ct-ai-empty-link"
+              onClick={() => window.dispatchEvent(new CustomEvent('ct:focus-editor'))}
+            >
+              我先写
+            </button>
+          </div>
         ) : (
           <MessageList
           messages={messages}
@@ -2803,9 +2744,6 @@ export default function AssistantSidebar() {
               new CustomEvent('ct:focus-note', { detail: { noteId: note.noteId } })
             )
           }
-          onOpenDraft={() =>
-            window.dispatchEvent(new CustomEvent('ct:focus-draft'))
-          }
           chapterSeq={chapter?.seq}
           currentChapterId={chapter?.id || ''}
           activeFindingKey={activeFindingKey}
@@ -2820,7 +2758,6 @@ export default function AssistantSidebar() {
           onChoosePlan={decidePlan}
           onAbandonPlan={abandonPlan}
           onEditChain={editPlanChain}
-          onBackToKickoff={openKickoffCard}
           onDismissSystem={(msg) => dispatch({ type: 'message/remove', id: msg.id })}
           onApplyRepair={applyShapeRepair}
           onKeepRepair={keepShapeRepair}
@@ -2844,22 +2781,19 @@ export default function AssistantSidebar() {
           onResume={resumeGeneration}
           onDiscard={discardGeneration}
         />
-        {/* 开写入口跟当前角色走：写手才摊开任务书；审稿人只有一个「审」，
-            正文为空时按钮禁用，不发空审请求。
-            空章第一屏已经有三问，同一屏不再摆任务书——两张表并排只会让人不知道从哪开始。 */}
-        {roleKey === 'writer' && !showKickoff ? (
-          // 右栏只留一个紧凑入口：整张任务书放进弹层，平时不占一屏。
+        {/* 开写入口跟当前角色走：写手只留一条「更多要求」文字链，
+            点开就是原来那张任务书弹层；审稿人只有一个「审」，
+            正文为空时按钮禁用，不发空审请求。 */}
+        {roleKey === 'writer' ? (
           <>
             <button
               type="button"
-              className="ct-task-entry"
+              className="ct-task-link"
               disabled={!chapter?.id}
               onClick={() => setTaskSheetOpen(true)}
+              title="时间地点、必须保留、禁止、调性等低频约束都在这里"
             >
-              本章任务书
-              <span className="ct-task-entry-hint">
-                {isTaskReady(task) ? '已填写，点开修改' : '点开填这一章要发生什么'}
-              </span>
+              更多要求
             </button>
             <Modal
               open={taskSheetOpen}
@@ -2938,6 +2872,24 @@ export default function AssistantSidebar() {
             </span>
           </div>
         )}
+        {/* 空章示例：点一下只填进输入框，不发送，作者可以删改。 */}
+        {emptyChapterEntry && (
+          <div className="ct-entry-chips">
+            {entryChips.map((chip) => (
+              <button
+                key={chip}
+                type="button"
+                className="ct-chip"
+                onClick={() => {
+                  setInput(chip);
+                  inputRef.current?.focus?.();
+                }}
+              >
+                {chip}
+              </button>
+            ))}
+          </div>
+        )}
         <Input.TextArea
           ref={inputRef}
           value={input}
@@ -2949,11 +2901,13 @@ export default function AssistantSidebar() {
             }
           }}
           placeholder={
-            sending
-              ? '继续说，本轮结束后自动发送…'
-              // 「以写手的身份提问」读起来像是作者要扮演写手；
-              // 提问的人是作者，回答的是当前角色。
-              : `向${activeRole?.name || 'AI'}提问…`
+            emptyChapterEntry
+              ? '写下这一章的要求或想法，不必是正文…'
+              : sending
+                ? '继续说，本轮结束后自动发送…'
+                // 「以写手的身份提问」读起来像是作者要扮演写手；
+                // 提问的人是作者，回答的是当前角色。
+                : `向${activeRole?.name || 'AI'}提问…`
           }
           autoSize={{ minRows: 2, maxRows: 6 }}
           className="ct-ai-textarea"
@@ -3021,9 +2975,9 @@ export default function AssistantSidebar() {
             icon={<SendOutlined />}
             onClick={() => submit()}
             disabled={!input.trim()}
-            title={sending ? '排队，本轮结束后发送' : '发送'}
+            title={emptyChapterEntry ? '开写' : sending ? '排队，本轮结束后发送' : '发送'}
           >
-            {sending ? '排队' : '发送'}
+            {emptyChapterEntry ? '开写' : sending ? '排队' : '发送'}
           </Button>
         </div>
       </div>
@@ -3073,30 +3027,6 @@ export default function AssistantSidebar() {
             接着往下写
           </Button>
         </div>
-      </Modal>
-
-      {/* 退回开工卡：答案沿用刚才那一份，改完直接按同一份任务书重写。 */}
-      <Modal
-        open={kickoffModalOpen}
-        title="开工卡"
-        footer={null}
-        onCancel={() => setKickoffModalOpen(false)}
-        destroyOnClose
-      >
-        <ChapterKickoff
-          chapter={chapter}
-          previous={previousChapter}
-          characters={characters}
-          task={task}
-          state={{ ...kickoff, phase: 'card' }}
-          onStateChange={setKickoff}
-          onWriteMyself={() => setKickoffModalOpen(false)}
-          onStart={(nextTask) => {
-            setKickoffModalOpen(false);
-            setTask(nextTask);
-            startFromTask(nextTask);
-          }}
-        />
       </Modal>
 
       {/* 待定稿全屏预览：勾选、写入、撤销都复用右栏卡片那一套回调，

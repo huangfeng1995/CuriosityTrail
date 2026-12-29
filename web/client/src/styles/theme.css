@@ -10227,32 +10227,58 @@ textarea.ant-input:-webkit-autofill {
   color: var(--text-quaternary);
   cursor: default;
 }
-.ct-task-entry {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 7px 10px;
-  border: 1px dashed var(--border);
-  border-radius: 8px;
+/* 写手的低频约束入口：一条文字链，点开才是整张任务书弹层。
+   写作页常驻的只有输入框和发送，任务书本身不占一屏。 */
+.ct-task-link {
+  align-self: flex-start;
+  padding: 0;
+  border: none;
   background: transparent;
-  color: var(--text-secondary);
-  font-size: 12px;
+  color: var(--text-tertiary);
+  font-size: 11.5px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
   cursor: pointer;
-  text-align: left;
 }
-.ct-task-entry:hover:not(:disabled) {
-  border-color: var(--accent);
+.ct-task-link:hover:not(:disabled) {
   color: var(--accent);
 }
-.ct-task-entry:disabled {
+.ct-task-link:disabled {
   color: var(--text-quaternary);
   cursor: default;
 }
-.ct-task-entry-hint {
-  margin-left: auto;
-  font-size: 10.5px;
-  color: var(--text-tertiary);
+
+/* 空章首屏：一句引导 + 一个文字入口，不再摆四问与开工卡。 */
+.ct-ai-empty-entry {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 18px var(--ct-ai-pad);
+}
+.ct-ai-empty-text {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+}
+.ct-ai-empty-link {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--accent);
+  font-size: 12px;
+  cursor: pointer;
+}
+.ct-ai-empty-link:hover {
+  text-decoration: underline;
+}
+
+/* 空章示例 chips：只填进输入框，不发送。 */
+.ct-entry-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-bottom: 8px;
 }
 
 /* 左栏灵感空态：有明确标题和一句说明，不靠一个孤立的符号占位。 */

@@ -143,6 +143,25 @@ export function autofillChapterTask({ current, chapter, work } = {}) {
   return base;
 }
 
+/**
+ * 空章入口：作者在输入框写的那句话就是「这一章要什么」。
+ *
+ * 先按本章大纲 / 上一章人物 / 作品字数口径补齐其余字段（cast、targetWords），
+ * 再用输入覆盖 what——作者刚写的这句优先于大纲，不再让提纲替他决定。
+ * 纯函数：输入 → 任务书的映射只有这一份，单测直接覆盖。
+ *
+ * @param {Object} params
+ * @param {Object} [params.task] 当前任务书（作者在任务书里填过的其它字段保留）
+ * @param {string} params.prompt 输入框里的要求 / 想法 / 提示词
+ * @param {Object} [params.chapter] 当前章节
+ * @param {Object} [params.work] 作品行
+ * @returns {Object} 可直接交给 startFromTask 的任务书
+ */
+export function taskFromPrompt({ task, prompt, chapter, work } = {}) {
+  const filled = autofillChapterTask({ current: task, chapter, work });
+  return { ...filled, what: text(prompt) };
+}
+
 /** 必填项是否填了。 */
 export function isTaskReady(task) {
   return Boolean(task && text(task.what));
