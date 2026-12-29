@@ -648,28 +648,107 @@ async function invalidateBySource({ userId, sourceType, sourceId, reason = '来�
   return result.changes || 0;
 }
 
+/** 只用于「内容是否出现在块里」的比较：忽略所有空白差异。 */
+function compactText(text) {
+  return String(text == null ? '' : text).replace(/\s+/g, '');
+}
+
 /**
- * 删除若干条：先落墓碑，再删来源记录与记忆行。
+ * 删除台账条目时，把它在对话召回块里的同一份内容一并挡掉。
+ *
+ * 为什么需要这一步：台账和召回块是两套账。通用偏好 / 来源记忆同时被写进
+ * conv_raw、conv_fact、conv_manual 三层的块里；只删台账行、只落墓碑，
+ * 召回侧照样能把这些块翻出来，写手的「记忆参考」就会带上刚删掉的内容。
+ *
+ * 边界（不误删）：
+ *   - 只沿着 memory_provenance 的消息来源找块，不做全库文本搜索——
+ *     章节正文里恰好有同一句话，那是作者仍在写的内容，不能连带清掉；
+ *   - 块内容里必须**真的包含**这条记忆的文本才挡，挡的是同一个声音；
+ *   - 只写排除行，不删块、不删向量：作者仍能在「AI 自动记忆」里看到并撤销。
+ *
+ * @param {object} params
+ * @param {string} params.userId
+ * @param {Array<{id: string, text: string}>} params.rows 即将删除的记忆行
+ * @returns {Promise<number>} 新写入的排除行数
+ */
+async function excludeDerivedChunks({ userId, rows }) {
+  const list = Array.isArray(rows) ? rows : [];
+  if (!userId || !list.length) return 0;
+
+  let blocked = 0;
+  for (const row of list) {
+    const text = compactText(row && row.text);
+    if (!text) continue;
+
+    // 只有「这一轮对话抽取/手动记入」的记忆才有对应的召回块。
+    // 面板手填的记忆没有消息来源，删行即可。
+    const provs = await all(
+      `SELECT DISTINCT source_id FROM memory_provenance
+       WHERE user_id = ? AND memory_id = ? AND source_kind = 'message'`,
+      [userId, row.id]
+    );
+    for (const prov of provs) {
+      const messageId = String((prov && prov.source_id) || '');
+      if (!messageId) continue;
+
+      const chunks = await all(
+        `SELECT work_id, source_type, source_id, chunk_no, content, content_hash
+         FROM memory_chunks
+         WHERE user_id = ? AND source_id = ?
+           AND source_type IN ('conv_raw', 'conv_fact', 'conv_manual')`,
+        [userId, messageId]
+      );
+      for (const chunk of chunks) {
+        if (!compactText(chunk.content).includes(text)) continue;
+        const result = await run(
+          `INSERT OR IGNORE INTO memory_exclusions
+             (id, user_id, work_id, scope, source_type, source_id, chunk_no, content_hash,
+              reason, origin, created_at)
+           VALUES (?, ?, ?, 'chunk', ?, ?, ?, ?, ?, 'cascade', ?)`,
+          [
+            crypto.randomUUID(),
+            userId,
+            chunk.work_id,
+            chunk.source_type,
+            chunk.source_id,
+            chunk.chunk_no,
+            String(chunk.content_hash || ''),
+            '来源记忆已删除',
+            new Date().toISOString(),
+          ]
+        );
+        if (result.changes) blocked += 1;
+      }
+    }
+  }
+  return blocked;
+}
+
+/**
+ * 删除若干条：先落墓碑，再挡掉召回块里的同一份内容，最后删来源记录与记忆行。
  *
  * 整批一个 SAVEPOINT：中途任何一条失败就整体回滚。
  * 不回滚的话会留下「墓碑已写、行还在」的半状态——作者看到删不掉，
  * 下次抽取又被墓碑挡住，那条内容就永远卡在那里。
+ *
+ * 召回块的排除也在同一个事务里：排除写失败时整批回滚并报错，
+ * 不能出现「行删了、写手还在引用」这种静默漏网。
  *
  * 删不存在的 id 不算失败，计入 missing。
  *
  * @param {object} params
  * @param {string} params.userId
  * @param {string[]} params.ids
- * @returns {Promise<{removed: number, missing: number}>}
+ * @returns {Promise<{removed: number, missing: number, blocked: number}>}
  */
 async function remove({ userId, ids }) {
   const list = (Array.isArray(ids) ? ids : []).filter(Boolean);
-  if (!userId || !list.length) return { removed: 0, missing: 0 };
+  if (!userId || !list.length) return { removed: 0, missing: 0, blocked: 0 };
 
   const placeholders = list.map(() => '?').join(',');
   return tx.inTransaction(async () => {
     const rows = await all(
-      `SELECT id, content_hash FROM memories
+      `SELECT id, content_hash, text FROM memories
        WHERE user_id = ? AND id IN (${placeholders})`,
       [userId, ...list]
     );
@@ -677,6 +756,8 @@ async function remove({ userId, ids }) {
     for (const row of rows) {
       await addTombstone(userId, row.content_hash);
     }
+    // 召回块里的同一份内容也要挡住，否则写手生成时还会把删掉的记忆当参考。
+    const blocked = await excludeDerivedChunks({ userId, rows });
     // 来源记录跟着删：记忆行都没了，来源只会成为孤儿行
     await run(
       `DELETE FROM memory_provenance WHERE user_id = ? AND memory_id IN (${placeholders})`,
@@ -688,7 +769,7 @@ async function remove({ userId, ids }) {
     );
 
     const removed = result.changes || 0;
-    return { removed, missing: Math.max(0, list.length - removed) };
+    return { removed, missing: Math.max(0, list.length - removed), blocked };
   });
 }
 
@@ -711,12 +792,14 @@ async function cleanupInvalid({ userId, workId = '' }) {
   }
 
   return tx.inTransaction(async () => {
-    const rows = await all(`SELECT id, content_hash FROM memories WHERE ${where}`, params);
+    const rows = await all(`SELECT id, content_hash, text FROM memories WHERE ${where}`, params);
     if (!rows.length) return 0;
 
     for (const row of rows) {
       await addTombstone(userId, row.content_hash);
     }
+    // 失效记忆同样是「已删除内容」，召回侧一并挡掉。
+    await excludeDerivedChunks({ userId, rows });
     const ids = rows.map((row) => row.id);
     await run(
       `DELETE FROM memory_provenance
