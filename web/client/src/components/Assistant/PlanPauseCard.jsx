@@ -34,6 +34,7 @@ export default function PlanPauseCard({
   onChoose,
   onAbandon,
   onEditChain,
+  onBackToTask,
 }) {
   if (!pause) {
     if (!chosenLabel && !abandoned) return null;
@@ -150,6 +151,18 @@ export default function PlanPauseCard({
         >
           {reviewFailed ? '改这一拍' : '改事件链'}
         </button>
+        {/* 计划没过时，作者最自然的下一步是回去改要求（任务书），
+            而不是被逼着去输入区找「更多要求」。只在未过时出现。 */}
+        {reviewFailed && (
+          <button
+            type="button"
+            className="ct-plan-pause-task"
+            disabled={disabled}
+            onClick={() => onBackToTask?.(pause)}
+          >
+            回任务书
+          </button>
+        )}
         <button
           type="button"
           className="ct-plan-pause-pass"

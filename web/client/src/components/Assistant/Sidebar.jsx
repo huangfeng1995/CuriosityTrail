@@ -2450,6 +2450,9 @@ export default function AssistantSidebar() {
           onChoosePlan={decidePlan}
           onAbandonPlan={abandonPlan}
           onEditChain={editPlanChain}
+          // 计划评审没过时「回任务书」：打开输入区那张任务书弹层，
+          // 让作者先补要求，而不是被推回去找「更多要求」。
+          onBackToTask={() => setTaskSheetOpen(true)}
           onDismissSystem={(msg) => dispatch({ type: 'message/remove', id: msg.id })}
           onApplyRepair={applyShapeRepair}
           onKeepRepair={keepShapeRepair}
@@ -2477,37 +2480,15 @@ export default function AssistantSidebar() {
             点开就是原来那张任务书弹层；审稿人只有一个「审」，
             正文为空时按钮禁用，不发空审请求。 */}
         {roleKey === 'writer' ? (
-          <>
-            <button
-              type="button"
-              className="ct-task-link"
-              disabled={!chapter?.id}
-              onClick={() => setTaskSheetOpen(true)}
-              title="时间地点、必须保留、禁止、调性等低频约束都在这里"
-            >
-              更多要求
-            </button>
-            <Modal
-              open={taskSheetOpen}
-              title="本章任务书"
-              footer={null}
-              width={520}
-              destroyOnClose
-              onCancel={() => setTaskSheetOpen(false)}
-            >
-              <ChapterTaskSheet
-                embedded
-                task={task}
-                onChange={setTask}
-                sending={sending}
-                disabled={!chapter?.id}
-                onStart={(nextTask) => {
-                  setTaskSheetOpen(false);
-                  startFromTask(nextTask || task);
-                }}
-              />
-            </Modal>
-          </>
+          <button
+            type="button"
+            className="ct-task-link"
+            disabled={!chapter?.id}
+            onClick={() => setTaskSheetOpen(true)}
+            title="时间地点、必须保留、禁止、调性等低频约束都在这里"
+          >
+            更多要求
+          </button>
         ) : roleKey === 'critic' ? (
           <div className="ct-review-entry">
             <span className="ct-review-entry-text">
@@ -2525,6 +2506,28 @@ export default function AssistantSidebar() {
             </Button>
           </div>
         ) : null}
+        {/* 任务书弹层：写手的「更多要求」和计划暂停卡的「回任务书」共用这一张，
+            放在角色分支外面，避免「回任务书」在别的角色下点了没反应。 */}
+        <Modal
+          open={taskSheetOpen}
+          title="本章任务书"
+          footer={null}
+          width={520}
+          destroyOnClose
+          onCancel={() => setTaskSheetOpen(false)}
+        >
+          <ChapterTaskSheet
+            embedded
+            task={task}
+            onChange={setTask}
+            sending={sending}
+            disabled={!chapter?.id}
+            onStart={(nextTask) => {
+              setTaskSheetOpen(false);
+              startFromTask(nextTask || task);
+            }}
+          />
+        </Modal>
         {/* 灵感师是灵感方向唯一的 AI 入口：只有切到它才出现生成/换一批/忽略。
             左栏的「灵感」只放作者自己存下的便签。 */}
         {roleKey === 'inspiler' ? (

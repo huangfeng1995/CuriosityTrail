@@ -4093,17 +4093,20 @@ body.ct-resizing * {
 }
 .ct-plan-pause-pass,
 .ct-plan-pause-abandon,
-.ct-plan-pause-edit {
+.ct-plan-pause-edit,
+.ct-plan-pause-task {
   color: var(--accent);
 }
 .ct-plan-pause-pass:hover:not(:disabled),
 .ct-plan-pause-edit:hover:not(:disabled),
+.ct-plan-pause-task:hover:not(:disabled),
 .ct-plan-pause-abandon:hover:not(:disabled) {
   color: var(--text-secondary);
 }
 .ct-plan-pause-pass:disabled,
 .ct-plan-pause-abandon:disabled,
-.ct-plan-pause-edit:disabled {
+.ct-plan-pause-edit:disabled,
+.ct-plan-pause-task:disabled {
   cursor: default;
   opacity: 0.5;
 }

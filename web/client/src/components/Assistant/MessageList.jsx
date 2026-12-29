@@ -91,6 +91,7 @@ export default function MessageList({
   onChoosePlan,
   onAbandonPlan,
   onEditChain,
+  onBackToTask,
   onApplyRepair,
   onKeepRepair,
   onCancelRepair,
@@ -222,6 +223,7 @@ export default function MessageList({
                   onChoose={(optionId) => onChoosePlan?.(msg, optionId)}
                   onAbandon={() => onAbandonPlan?.(msg)}
                   onEditChain={() => onEditChain?.(msg)}
+                  onBackToTask={() => onBackToTask?.(msg)}
                 />
               )}
 

@@ -53,6 +53,57 @@ async function mockChat(page, events) {
   });
 }
 
+/** 计划评审没过、停在抉择面板：用来验「回任务书」。 */
+const PLAN_BLOCKED_EVENTS = [
+  {
+    type: 'plan_review',
+    pass: false,
+    summary: '这一拍冲突没起来，先回去改要求',
+    stats: { model: 'ok' },
+    replans: 0,
+    findings: [
+      {
+        dimension: 'conflict',
+        severity: 'block',
+        beatId: 'B2',
+        detail: '反派为什么非要今晚动手，没有交代',
+        suggestion: '补一句他要找的东西今晚就会转手',
+      },
+    ],
+  },
+  {
+    type: 'plan_ready',
+    planId: 'e2e-plan-blocked',
+    beatId: 'B2',
+    goal: '让追捕真正发生',
+    options: [{ id: 'o1', label: '正面撞上', consequence: '冲突立刻升级' }],
+    beats: [
+      { id: 'B1', type: '铺垫', goal: '雪夜巡街' },
+      { id: 'B2', type: '冲突', goal: '追捕开始' },
+    ],
+    review: {
+      pass: false,
+      summary: '这一拍冲突没起来，先回去改要求',
+      stats: { model: 'ok' },
+      findings: [
+        {
+          dimension: 'conflict',
+          severity: 'block',
+          beatId: 'B2',
+          detail: '反派为什么非要今晚动手，没有交代',
+          suggestion: '补一句他要找的东西今晚就会转手',
+        },
+      ],
+    },
+  },
+  {
+    type: 'done',
+    conversationId: 'e2e-plan-conv',
+    messageId: 'e2e-plan-msg',
+    userMessageId: 'e2e-plan-user',
+  },
+];
+
 /** 走查截图只留在任务工作区 / 共享目录，不进仓库。 */
 async function shot(page, name) {
   const dir = process.env.E2E_SHOT_DIR || os.tmpdir();
@@ -328,6 +379,37 @@ for (const vp of VIEWPORTS) {
       await expect(page.locator('textarea[placeholder="正文…"]').first()).toHaveValue(
         '雪停了，他把门闩上。'
       );
+    });
+
+    // 计划评审没过时，作者要能回到任务书改要求：
+    // 「回任务书」必须可见、只此一颗，点开就是输入区「更多要求」那张弹层。
+    test('计划评审没过：回任务书可见且能打开任务书弹层', async ({ page }) => {
+      await mockChat(page, PLAN_BLOCKED_EVENTS);
+      await page.locator('textarea.ct-ai-textarea').fill('写一场雪夜追捕，冲突要足。');
+      await page.getByRole('button', { name: '开写' }).click();
+
+      const card = page.locator('.ct-plan-pause');
+      await expect(card).toBeVisible();
+      await expect(card).toContainText('计划评审未过');
+
+      const taskBtn = card.locator('.ct-plan-pause-task');
+      await expect(taskBtn).toHaveCount(1);
+      await expect(taskBtn).toHaveText('回任务书');
+      // 旧的「回开工卡」按钮与重复按钮都不该再出现。
+      await expect(card.locator('.ct-plan-pause-back')).toHaveCount(0);
+      await expect(card.locator('.ct-plan-pause-actions button')).toHaveText([
+        '改这一拍',
+        '回任务书',
+        '已知风险，仍按这版写',
+        '放弃这次规划',
+      ]);
+
+      await expect(taskBtn).toBeEnabled();
+      await taskBtn.click();
+      const modal = page.locator('.ant-modal-content').last();
+      await expect(modal.locator('.ant-modal-title')).toHaveText('本章任务书');
+      await expect(modal.locator('.ct-task.is-embedded')).toBeVisible();
+      await shot(page, `plan-pause-task-sheet-${vp.name}.png`);
     });
   });
 }
