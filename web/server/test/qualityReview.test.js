@@ -20,8 +20,8 @@ const {
 } = require('../services/agent/qualityReview');
 const { splitParagraphs } = require('../services/agent/segmentWriter');
 
-test('规则元数据：十九条、顺序固定、mode 只取 model/hybrid', () => {
-  assert.equal(RULE_DEFS.length, 19);
+test('规则元数据：二十四条、顺序固定、mode 只取 model/hybrid', () => {
+  assert.equal(RULE_DEFS.length, 24);
   assert.deepEqual(
     RULE_DEFS.map((rule) => rule.id),
     [
@@ -44,6 +44,11 @@ test('规则元数据：十九条、顺序固定、mode 只取 model/hybrid', ()
       'readability',
       'showNotTell',
       'dialogueSubtext',
+      'repetitionMeaning',
+      'causalChain',
+      'characterIntro',
+      'onstageOpponent',
+      'sceneDelta',
     ]
   );
   for (const rule of RULE_DEFS) {

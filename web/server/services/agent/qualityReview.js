@@ -151,6 +151,47 @@ const RULE_DEFS = [
     description:
       '对白是否表面说一件事、底下说另一件事；人物只是把心里话说出口、或对白只用来交代信息的判 fail。',
   },
+  {
+    id: 'repetitionMeaning',
+    name: '重复有新的含义',
+    mode: 'model',
+    description:
+      '同一动作、同一句话或同一信息反复出现时，逐次问「这次重复和上一次的含义一样吗」：' +
+      '一样才判 fail；不一样（第一次锁扣不严是掩饰，第三次不严是他知道自己在掩饰）必须保留，' +
+      '不得因为次数多就判重复。判断对象是含义，不是次数。',
+  },
+  {
+    id: 'causalChain',
+    name: '关键动作有触发与前置',
+    mode: 'hybrid',
+    description:
+      '每个关键动作是否有触发或前置：他为什么此刻动手、手上这样东西怎么来的、火是什么时候点的。' +
+      '动作凭空发生、后文才补一句解释、或只用「突然/于是」跳过的判 fail。',
+  },
+  {
+    id: 'characterIntro',
+    name: '人物首现有可感知形象',
+    mode: 'hybrid',
+    description:
+      '人物第一次出场是否给了一个可感知的具体形象或习惯（外貌细节、随身物件、重复的小动作）；' +
+      '只有姓名、年龄、身份或数字、读者无法在脑子里看见这个人的判 fail。',
+  },
+  {
+    id: 'onstageOpponent',
+    name: '场上有活着的对手',
+    mode: 'model',
+    description:
+      '全章是否至少有一场主角与在场对手同处一地、当面交锋的戏：对手要说话、要拦、要逼。' +
+      '整章只有内心独白、回忆、转述，或对手只存在于主角心里的判 fail。',
+  },
+  {
+    id: 'sceneDelta',
+    name: '当面戏结束时局面改变',
+    mode: 'model',
+    description:
+      '当面戏收尾时局面是否发生变化：谁占了上风、主角失去了什么、关系或信息格局怎么变了。' +
+      '只是把话说开、双方立场和处境都没变的判 fail。',
+  },
 ];
 
 /**
@@ -319,6 +360,116 @@ function countConcreteness(text) {
 }
 
 /**
+ * 动作类候选词：这些动作一旦发生，读者会追问「为什么是此刻」。
+ * 只用来找候选，不直接判 fail——真正的因果判断交给模型。
+ */
+const CAUSAL_ACTION_RE =
+  /(点[着燃]|点火|烧纸|烧着|烧了|焚|点香|上香|划着|点燃|拔刀|出手|动手|砸|掀开|扯开|推开门|跪下|夺过)/;
+
+/** 触发/前置信号：句子本身或上一句出现这些词，就认为动作有来处。 */
+const CAUSAL_TRIGGER_RE =
+  /因为|由于|看见|见|听见|听|闻|察觉|发现|想起|等到|之后|以后|便|才|于是|被|让|叫|吩咐|逼|怕|担心|为了|忍不住|只好/;
+
+/** 可感知形象/习惯的落地信号：外貌、衣着、身体、动作细节。 */
+const CHARACTER_DETAIL_RE =
+  /穿|戴|披|袖|袍|衫|靴|鞋|帽|巾|须|鬓|眉|眼|手|指|背|肩|脸|额|皱|疤|瘢|瘸|跛|瘦|胖|高|矮|嘶|嗓|咳|笑|点头|摇头|摸|捏|搓|敲|抖/;
+
+const MAX_CANDIDATES = 6;
+
+/** 从人物卡里取本名与别名；没有人物卡时不猜人名。 */
+function characterNamesOf(context) {
+  const list = Array.isArray(context && context.characters) ? context.characters : [];
+  const names = [];
+  for (const character of list) {
+    if (!character) continue;
+    const raw = [character.name, ...String(character.aliases || '').split(/[,，、;；|/\s]+/)];
+    for (const name of raw) {
+      const value = String(name || '').trim();
+      if (value.length >= 2 && !names.includes(value)) names.push(value);
+    }
+  }
+  return names.sort((a, b) => b.length - a.length);
+}
+
+/**
+ * 确定性候选：只提示「这里值得核对」，不是结论、不计 fail。
+ *
+ * - causalChain：动作句在它自己和上一句里都找不到触发/前置；
+ * - characterIntro：人物第一次出现的段落没有可感知细节，或短到只剩身份数字。
+ *
+ * @param {{text?: string, context?: Object, rules?: string[]}} params
+ * @returns {Array<Object>}
+ */
+function detectCandidates({ text = '', context = {}, rules } = {}) {
+  const source = String(text || '');
+  if (!source.trim()) return [];
+  const allowed = Array.isArray(rules) ? new Set(rules) : null;
+  const spans = paragraphSpans(source);
+  const candidates = [];
+
+  if (!allowed || allowed.has('causalChain')) {
+    let previousSentence = '';
+    for (const span of spans) {
+      for (const sentence of splitSentences(span.text)) {
+        const hit = CAUSAL_ACTION_RE.exec(sentence.text);
+        const window = `${previousSentence}\n${sentence.text}`;
+        if (hit && !CAUSAL_TRIGGER_RE.test(window)) {
+          candidates.push({
+            ruleId: 'causalChain',
+            paragraphIndex: span.index,
+            evidence: sentenceEvidence(sentence.text, hit[1]),
+            detail: `动作「${hit[1]}」在这一句和上一句里都找不到触发或前置。`,
+            suggestion: '补一句他为什么此刻动手、手上这样东西怎么来的，或在动作前给一个可见的触发。',
+            severity: 'warn',
+            candidate: true,
+          });
+        }
+        previousSentence = sentence.text;
+        if (candidates.filter((item) => item.ruleId === 'causalChain').length >= 3) break;
+      }
+      if (candidates.filter((item) => item.ruleId === 'causalChain').length >= 3) break;
+    }
+  }
+
+  if (!allowed || allowed.has('characterIntro')) {
+    const seenParagraphs = new Set();
+    for (const name of characterNamesOf(context)) {
+      const span = spans.find((item) => item.text.includes(name));
+      if (!span || seenParagraphs.has(span.index)) continue;
+      seenParagraphs.add(span.index);
+      const intro = splitSentences(span.text).find((item) => item.text.includes(name));
+      const hasDetail = CHARACTER_DETAIL_RE.test(span.text);
+      if (hasDetail && countWords(span.text) >= 40) continue;
+      candidates.push({
+        ruleId: 'characterIntro',
+        paragraphIndex: span.index,
+        evidence: intro ? sentenceEvidence(intro.text, name) : clampText(span.text),
+        detail: `人物「${name}」首次出场只有姓名/身份，缺少可感知的形象或习惯。`,
+        suggestion: '给一个外貌细节、随身物件或反复的小动作，让读者先看见这个人。',
+        severity: 'warn',
+        candidate: true,
+      });
+      if (candidates.filter((item) => item.ruleId === 'characterIntro').length >= 3) break;
+    }
+  }
+
+  return candidates.slice(0, MAX_CANDIDATES);
+}
+
+/** 候选 → 判定提示词里的一段清单。 */
+function candidatesToText(candidates) {
+  const list = Array.isArray(candidates) ? candidates : [];
+  if (!list.length) return '（本地没有发现需要额外核对的候选）';
+  return list
+    .map(
+      (item) =>
+        `- [${item.ruleId}] 第 ${item.paragraphIndex} 段：「${clampText(item.evidence, 40)}」` +
+        ` —— ${item.detail}`
+    )
+    .join('\n');
+}
+
+/**
  * 本地确定性判定。
  *
  * @param {{text?: string, context?: Object}} params
@@ -328,6 +479,8 @@ function evaluateDeterministic({ text = '', context = {} } = {}) {
   const source = String(text || '');
   const paragraphs = splitParagraphs(source);
   const findings = [];
+  // 候选提示与 findings 分开：它只帮模型核对，不参与 pass/fail。
+  const candidates = detectCandidates({ text: source, context });
 
   // 1. emotionAction：只扫叙述段；对白段的情绪表达不算违规。
   paragraphs.forEach((paragraph, paragraphIndex) => {
@@ -435,6 +588,7 @@ function evaluateDeterministic({ text = '', context = {} } = {}) {
 
   return {
     findings,
+    candidates,
     stats: {
       paragraphs: paragraphs.length,
       chars,
@@ -442,6 +596,7 @@ function evaluateDeterministic({ text = '', context = {} } = {}) {
       concretenessPerKilo,
       dialogueTurns,
       pureDialogueRuns: pureRuns.length,
+      candidateCount: candidates.length,
     },
   };
 }
@@ -605,6 +760,9 @@ function buildJudgePrompt({ text = '', rules, context = {} } = {}) {
     '人物卡（判定 OOC 用，只列正文里出现的角色）：',
     charactersToText(context.characters, text),
     '',
+    '确定性候选（本地规则只负责指出可疑位置，不代表结论；核对后该保留就保留）：',
+    candidatesToText(detectCandidates({ text, context, rules: ids })),
+    '',
     '需要判定的规则：',
     ruleLines,
     '',
@@ -614,6 +772,10 @@ function buildJudgePrompt({ text = '', rules, context = {} } = {}) {
     '- 找不到能支撑 fail 的原文连续片段时，verdict 填 uncertain，不要编造证据。',
     '- factAnchor 只在正文与上面列出的史实设定直接冲突时判 fail；拿不准就填 uncertain，不要凭记忆补充史实。',
     '- factContinuity / quantityDate 只判同一对象、同一件事；不同的人、不同的东西数字不一样不算违规。',
+    '- repetitionMeaning 不按次数判：逐次比较「这次和上一次的含义一样吗」，只有含义一样才判 fail；' +
+      '含义变了（掩饰→自知掩饰）的重复必须判 pass。',
+    '- causalChain / characterIntro 的候选只是提示：核对后动作确有触发、人物确有形象就判 pass，不要照抄候选。',
+    '- onstageOpponent 看场上有没有活着的对手当面交锋；sceneDelta 看这场戏结束时局面有没有变。',
     '- ooc 只看「正当」：行为能由人物卡的三组变量（生理/社会/心理）解释就判 pass；' +
       '出场比重、戏份分配这类「相关/比例」问题属编辑建议，不要判 fail。',
     '- paragraphIndex 从 0 开始，按空行分段。',
@@ -968,6 +1130,7 @@ module.exports = {
   RULE_DEFS,
   RULE_SEVERITY_CAP,
   evaluateDeterministic,
+  detectCandidates,
   evaluateAnchors,
   buildJudgePrompt,
   charactersToText,

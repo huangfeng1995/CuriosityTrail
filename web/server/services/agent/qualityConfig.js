@@ -39,6 +39,13 @@ const DEFAULT_CONFIG = Object.freeze({
     readability: true,
     showNotTell: true,
     dialogueSubtext: true,
+    // 质量专项第一批：重复只看含义、因果缺口、人物首现无脸、缺当面戏、戏不改变局面。
+    // 全部进建议，不改变「硬伤仅设定/OOC/时间线/主线」的口径。
+    repetitionMeaning: true,
+    causalChain: true,
+    characterIntro: true,
+    onstageOpponent: true,
+    sceneDelta: true,
   }),
   allowEditUserText: false,
   deliverOnFail: true,
@@ -66,6 +73,11 @@ const RULE_LABELS = Object.freeze({
   readability: '读起来不卡',
   showNotTell: '没有把展示写成讲述',
   dialogueSubtext: '对白有潜台词',
+  repetitionMeaning: '重复有新的含义',
+  causalChain: '关键动作有触发与前置',
+  characterIntro: '人物首现有可感知形象',
+  onstageOpponent: '场上有活着的对手',
+  sceneDelta: '当面戏结束时局面改变',
 });
 
 const RULE_IDS = Object.keys(RULE_LABELS);
