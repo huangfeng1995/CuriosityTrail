@@ -15,6 +15,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { evaluate, checkNumbers, parseNumber } = require('../services/quality/gate');
+const { measureText } = require('../services/baseline/profile');
 const { parseFrontmatter } = require('../scripts/quality-gate');
 
 const FIXTURE_PATH = path.join(__dirname, 'fixtures/baseline/sample.md');
@@ -92,12 +93,19 @@ test('节拍覆盖：关键词都在时该项通过', () => {
   assert.strictEqual(check.coverage.covered, 2);
 });
 
-test('重复交付：整段重复判草稿', () => {
+test('重复候选：整段重复只提示不拦交付，并逐对追问含义是否相同', () => {
   const paragraph = '他把茶碗推到对方面前，说再等一刻，谁也没有动。';
-  const result = evaluate({ text: `${paragraph}\n\n${paragraph}`, chapterWords: 40 });
-  assert.strictEqual(statusOf(result, 'duplicate').status, 'fail');
-  assert.match(statusOf(result, 'duplicate').detail, /整段重复/);
-  assert.strictEqual(result.status, 'draft');
+  const result = evaluate({
+    text: `${paragraph}\n\n${paragraph}`,
+    chapterWords: measureText(`${paragraph}\n\n${paragraph}`).words,
+  });
+  const duplicate = statusOf(result, 'duplicate');
+  assert.strictEqual(duplicate.status, 'fail');
+  assert.strictEqual(duplicate.blocking, false, '重复不能拦交付');
+  assert.ok(duplicate.candidates.length >= 1, '应给出疑似重复对');
+  assert.match(duplicate.detail, /含义一样吗/);
+  assert.strictEqual(result.status, 'pass', '只有重复时仍然可交付');
+  assert.ok(result.reasons.every((reason) => reason.severity === 'warn'));
 });
 
 test('数字冲突：年龄差、没见年数、这N年三处互斥全部报出', () => {

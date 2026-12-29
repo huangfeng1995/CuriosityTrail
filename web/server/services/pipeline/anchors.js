@@ -13,11 +13,12 @@
 /** 与 work_anchors.kind 的 CHECK 保持一致 */
 const KINDS = new Set(['event', 'person', 'time', 'place', 'office', 'custom']);
 
-/** P.5.4 允许的六种断言类型 */
+/** P.5.4 允许的断言类型（质量专项第一批新增 term_outside_card：卡面外用词） */
 const RULE_TYPES = new Set([
   'presence_forbidden',
   'event_forbidden',
   'term_forbidden',
+  'term_outside_card',
   'chronology',
   'blank_guard',
   'manual_only',
@@ -64,6 +65,17 @@ function normalizeRules(value) {
       item.params && typeof item.params === 'object' && !Array.isArray(item.params)
         ? item.params
         : {};
+    // 卡面外用词必须有词表：没有词表的规则执行不了，按坏规则丢弃，不拖垮整条锚点。
+    if (type === 'term_outside_card') {
+      const terms = Array.isArray(params.terms)
+        ? params.terms.map((term) => String(term == null ? '' : term).trim()).filter(Boolean)
+        : [];
+      if (!terms.length) {
+        dropped.push(`${type}:缺词表`);
+        continue;
+      }
+      params.terms = terms;
+    }
     out.push({ rule_type: type, params });
   }
 

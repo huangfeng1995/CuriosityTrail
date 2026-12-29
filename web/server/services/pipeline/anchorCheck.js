@@ -17,11 +17,12 @@
 
 const { splitSentences } = require('../style/metrics');
 
-/** 与 P.5.4 / anchors.js 一致的六种规则类型 */
+/** 与 P.5.4 / anchors.js 一致的规则类型（含质量专项的 term_outside_card） */
 const RULE_TYPES = new Set([
   'presence_forbidden',
   'event_forbidden',
   'term_forbidden',
+  'term_outside_card',
   'chronology',
   'blank_guard',
   'manual_only',
@@ -164,6 +165,21 @@ function compileRule(rule, chapterSeq) {
     }
 
     case 'term_forbidden': {
+      const terms = strList(params.terms);
+      if (!terms.length) return null;
+      const allowNear = strList(params.allow_near);
+      return (sentence) => {
+        if (hasAnyWord(sentence, allowNear)) return false;
+        return hasAnyWord(sentence, terms);
+      };
+    }
+
+    /**
+     * 卡面外用词：命中的是设定卡/史实卡之外的说法（监生、官家、号舍、会试…）。
+     * allow_near 放卡面内的正确称谓（国子生、陛下、郎主），同句出现即不报，
+     * 避免「监生改国子生」这种改写句被二次误伤。
+     */
+    case 'term_outside_card': {
       const terms = strList(params.terms);
       if (!terms.length) return null;
       const allowNear = strList(params.allow_near);

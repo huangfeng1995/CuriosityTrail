@@ -8,7 +8,8 @@
  *   2. 字数区间：按作品目标字数 ±20% 推导（与写作链路同一口径）；
  *   3. 黑名单：写手提示词里的绝对黑名单，命中即不过；
  *   4. 节拍覆盖：按选题简报的关键词逐项核对必发事件是否落地；
- *   5. 重复交付：整段/整句重复，以及同一「把某物交给某人」动作重复出现；
+ *   5. 重复候选：整段/整句重复，以及同一「把某物交给某人」动作重复出现；
+ *      只列出「疑似重复对」并追问含义是否相同，不按次数拦交付；
  *   6. 数字类事实冲突：年龄差、年号年份差、同一对象的数量、持有物状态。
  *
  * 返回结构固定（版本号 + 检查项 + 原因列表），同一份正文连跑多次结果逐项一致。
@@ -296,6 +297,14 @@ function normalizeForCompare(text) {
     .trim();
 }
 
+/**
+ * 重复候选。
+ *
+ * 产品约定（质量专项第一批）：重复不设次数阈值，只输出「疑似重复对」，
+ * 由作者/评审逐对回答「这次重复和上一次的含义一样吗」。
+ * 因此这里永远只提示、不拦交付：含义变了的重复（锁扣第一次不严是掩饰、
+ * 第三次不严是他知道自己在掩饰）必须能原样保留。
+ */
 function checkDuplicate(text) {
   const source = String(text || '');
   const paragraphs = splitParagraphs(source);
@@ -314,18 +323,26 @@ function checkDuplicate(text) {
 
   const sentenceHits = [];
   const seenSentences = new Map();
+  let sentenceOffset = 0;
   const sentences = source.split(/(?<=[。！？\n])/);
   for (const sentence of sentences) {
     const key = normalizeForCompare(sentence);
+    const offset = sentenceOffset;
+    sentenceOffset += sentence.length;
     if (key.length < 16) continue;
     if (seenSentences.has(key)) {
-      sentenceHits.push({ quote: sentence.trim().slice(0, 60) });
+      sentenceHits.push({
+        first: seenSentences.get(key).offset,
+        second: offset,
+        quote: sentence.trim().slice(0, 60),
+      });
     } else {
-      seenSentences.set(key, sentence.trim());
+      seenSentences.set(key, { text: sentence.trim(), offset });
     }
   }
 
-  // 「把某物交给某人」：同一动作（动词 + 物件）在不同段重复出现，视为重复交付。
+  // 「把某物交给某人」：同一动作（动词 + 物件）在不同段重复出现。
+  // 不按次数判违规，只给出前一次与这一次组成的疑似对。
   const transfers = collect(
     source,
     /(?:把|将)([^，。！？：；\s]{1,8}?)(递给|交给|塞给|送给|递到)/,
@@ -341,25 +358,56 @@ function checkDuplicate(text) {
   }
   const transferHits = [];
   for (const list of byKey.values()) {
-    const distinctParagraphs = new Set(list.map((item) => item.paragraphIndex));
-    if (distinctParagraphs.size >= 2) {
+    if (list.length < 2) continue;
+    const first = list[0];
+    for (const next of list.slice(1)) {
       transferHits.push({
-        object: list[0].object,
-        verb: list[0].verb,
-        count: distinctParagraphs.size,
-        evidence: list.slice(0, 3).map((item) => ({ paragraphIndex: item.paragraphIndex, quote: item.quote })),
+        object: first.object,
+        verb: first.verb,
+        first: first.paragraphIndex,
+        second: next.paragraphIndex,
+        firstQuote: first.quote,
+        secondQuote: next.quote,
+        question: '这次交付和上一次的含义一样吗？一样才算重复。',
       });
     }
   }
 
-  const failed = paragraphHits.length || sentenceHits.length || transferHits.length;
+  const candidates = [
+    ...paragraphHits.map((hit) => ({
+      kind: 'paragraph',
+      first: hit.first,
+      second: hit.second,
+      firstQuote: hit.quote,
+      secondQuote: hit.quote,
+      question: '这次整段重复和上一次的含义一样吗？一样才算重复。',
+    })),
+    ...sentenceHits.map((hit) => ({
+      kind: 'sentence',
+      first: hit.first,
+      second: hit.second,
+      firstQuote: hit.quote,
+      secondQuote: hit.quote,
+      question: '这次整句重复和上一次的含义一样吗？一样才算重复。',
+    })),
+    ...transferHits.map((hit) => ({
+      kind: 'transfer',
+      first: hit.first,
+      second: hit.second,
+      firstQuote: hit.firstQuote,
+      secondQuote: hit.secondQuote,
+      question: hit.question,
+    })),
+  ];
+
+  const failed = candidates.length > 0;
   const details = [];
-  if (paragraphHits.length) details.push(`整段重复 ${paragraphHits.length} 处`);
-  if (sentenceHits.length) details.push(`整句重复 ${sentenceHits.length} 处`);
+  if (paragraphHits.length) details.push(`疑似整段重复 ${paragraphHits.length} 对`);
+  if (sentenceHits.length) details.push(`疑似整句重复 ${sentenceHits.length} 对`);
   if (transferHits.length) {
     details.push(
-      `交付动作重复 ${transferHits.length} 处：${transferHits
-        .map((hit) => `${hit.verb}「${hit.object}」出现在 ${hit.count} 段`)
+      `疑似交付动作重复 ${transferHits.length} 对：${transferHits
+        .map((hit) => `${hit.verb}「${hit.object}」`)
         .join('、')}`
     );
   }
@@ -368,17 +416,18 @@ function checkDuplicate(text) {
     id: 'duplicate',
     name: '重复交付',
     status: failed ? 'fail' : 'pass',
-    severity: failed ? 'block' : 'info',
-    detail: failed ? details.join('；') : '未发现整段/整句重复或重复交付动作',
-    evidence: [
-      ...paragraphHits.map((hit) => ({
-        paragraphIndex: hit.second,
-        quote: hit.quote,
-      })),
-      ...sentenceHits.map((hit) => ({ paragraphIndex: 0, quote: hit.quote })),
-      ...transferHits.flatMap((hit) => hit.evidence),
-    ],
+    // 只提示、不拦交付：含义是否相同必须人来判断，脚本不设次数阈值。
+    severity: failed ? 'warn' : 'info',
+    blocking: false,
+    detail: failed
+      ? `逐对核对「这次重复和上一次的含义一样吗」：${details.join('；')}`
+      : '未发现疑似重复对',
+    evidence: candidates.slice(0, 6).flatMap((hit) => [
+      { paragraphIndex: hit.first, quote: hit.firstQuote },
+      { paragraphIndex: hit.second, quote: hit.secondQuote },
+    ]),
     repeats: { paragraphs: paragraphHits, sentences: sentenceHits, transfers: transferHits },
+    candidates,
   };
 }
 
@@ -596,6 +645,10 @@ function applyRulePolicy(check, rules) {
   const ruleOff = Boolean(ruleId && rules && rules[ruleId] === false);
   if (check.status !== 'fail') {
     return { ...check, ruleId: ruleId || '', blocking: false };
+  }
+  // 检查项自己声明不拦（重复候选）：规则开关与严重度都不能把它升回 block。
+  if (check.blocking === false) {
+    return { ...check, ruleId: ruleId || '', severity: 'warn', blocking: false };
   }
   return {
     ...check,
