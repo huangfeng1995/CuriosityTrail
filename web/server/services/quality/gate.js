@@ -331,9 +331,12 @@ function checkDuplicate(text) {
     sentenceOffset += sentence.length;
     if (key.length < 16) continue;
     if (seenSentences.has(key)) {
+      const first = seenSentences.get(key);
       sentenceHits.push({
-        first: seenSentences.get(key).offset,
-        second: offset,
+        first: locate(source, first.offset, first.text.length).paragraphIndex,
+        second: locate(source, offset, sentence.length).paragraphIndex,
+        firstOffset: first.offset,
+        secondOffset: offset,
         quote: sentence.trim().slice(0, 60),
       });
     } else {
