@@ -363,10 +363,15 @@ export default function useInlineNoteActions({ model }) {
 
   const closePreview = useCallback(() => setPreview(null), []);
 
-  /** 撤销一处替换：用 afterText 在当前文本里重新定位，LIFO。 */
+  /**
+   * 撤销一处替换：用 afterText 在当前文本里重新定位，LIFO。
+   *
+   * 返回是否真的还原了：拒绝一条已改写的批注时要以它成功为前提，
+   * 后面又被改过的句子不能假装还原。
+   */
   const undo = useCallback(
-    (note) => {
-      if (!note || !note.noteId) return;
+    (note, options = {}) => {
+      if (!note || !note.noteId) return false;
       const stack = undoStackRef.current;
       let index = -1;
       for (let i = stack.length - 1; i >= 0; i -= 1) {
@@ -381,7 +386,7 @@ export default function useInlineNoteActions({ model }) {
       const item = itemOf(note);
       if (!beforeText || !afterText || !item) {
         toast.warning('找不到这一步替换，先手动改');
-        return;
+        return false;
       }
 
       const text = currentTextOf(item);
@@ -391,7 +396,7 @@ export default function useInlineNoteActions({ model }) {
       });
       if (!located.ok) {
         toast.warning('这处替换后面又被改过，不能直接撤销');
-        return;
+        return false;
       }
       const range = located.range;
       const nextText =
@@ -399,7 +404,8 @@ export default function useInlineNoteActions({ model }) {
       replaceBlockWithHistory(item.blockId, { content: nextText });
       if (index >= 0) stack.splice(index, 1);
       restoreChapterReview(chapter?.id, note.reviewKey);
-      toast.info('已还原这一处');
+      if (!options.silent) toast.info('已还原这一处');
+      return true;
     },
     [chapter?.id, currentTextOf, itemOf, replaceBlockWithHistory, toast]
   );
@@ -409,6 +415,10 @@ export default function useInlineNoteActions({ model }) {
    *
    * 拒绝与已解决不改正文、不需要理由，可以直接恢复为未处理；
    * 忽略仍必须写一句理由（与既有口径一致）。
+   *
+   * 拒绝一条「已改写」的批注时先把那一句逐字还原，再标记不改：
+   * 作者点拒绝的意思是不采纳，正文里不能留着 AI 改过的句子。
+   * 句子后来又被改过、定位不到时宁可报错，也不把「已拒绝」写在改过的正文上。
    */
   const review = useCallback(
     async (note, verdict, reason) => {
@@ -416,6 +426,16 @@ export default function useInlineNoteActions({ model }) {
       if (error) return { ok: false, error };
       const key = note?.reviewKey;
       if (!key) return { ok: false, error: '这条批注缺少标识' };
+
+      if (verdict === 'rejected' && note?.status === 'accepted') {
+        const restored = undo(note, { silent: true });
+        if (!restored) {
+          return {
+            ok: false,
+            error: '这处替换后面又被改过，不能自动还原原句，请手动改回',
+          };
+        }
+      }
 
       const messageId = note?.messageId;
       const serverMessageId = note?.serverMessageId || messageId;
@@ -482,7 +502,7 @@ export default function useInlineNoteActions({ model }) {
         return { ok: false, error: friendlyErrorMessage(e.code, e.message) };
       }
     },
-    [chapter?.id, dispatch, messages, toast]
+    [chapter?.id, dispatch, messages, toast, undo]
   );
 
   /** 恢复为未处理：清掉页面上的本地处理记录，正文不受影响。 */
