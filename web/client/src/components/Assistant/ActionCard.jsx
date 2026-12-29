@@ -176,6 +176,69 @@ function AnchorViolationList({ violations, chapterSeq }) {
 }
 
 /**
+ * 写后质量自检：默认一行结论，展开才看逐条证据与改法。
+ *
+ * 整章回复（右栏一行结果）与普通回复共用这一份，不新增计数。
+ */
+function QualitySelfCheck({ view, open, onToggle, qualityReview, workId }) {
+  if (!view || !view.visible) return null;
+  return (
+    <div className={`ct-quality is-${view.tone}`}>
+      <button
+        type="button"
+        className="ct-quality-head"
+        onClick={() => onToggle?.()}
+        aria-expanded={open}
+      >
+        <span className="ct-quality-dot" aria-hidden="true" />
+        <span className="ct-quality-headline">{view.headline}</span>
+        <span style={{ flex: 1 }} />
+        <DownOutlined className={`ct-quality-arrow${open ? ' is-open' : ''}`} />
+      </button>
+      {view.note && <div className="ct-quality-decision">{view.note}</div>}
+      {open && (
+        <div className="ct-quality-body">
+          {view.appliedLabel && (
+            <div className="ct-quality-applied">{view.appliedLabel}</div>
+          )}
+          {view.detail && <div className="ct-quality-detail">{view.detail}</div>}
+          {view.items.length > 0 && (
+            <ul className="ct-quality-items">
+              {view.items.map((item, index) => (
+                <li
+                  className={`ct-quality-item is-${item.severity}`}
+                  key={`${item.ruleName || 'rule'}-${item.paragraphLabel || ''}-${index}`}
+                >
+                  <div className="ct-quality-item-head">
+                    <span className="ct-quality-rule">{item.ruleName}</span>
+                    {item.paragraphLabel && (
+                      <span className="ct-quality-para">· {item.paragraphLabel}</span>
+                    )}
+                  </div>
+                  {item.evidence && (
+                    <div className="ct-quality-evidence">
+                      “{truncateEvidence(item.evidence)}”
+                    </div>
+                  )}
+                  {item.suggestion && (
+                    <div className="ct-quality-suggestion">{item.suggestion}</div>
+                  )}
+                  <QualityFindingFeedback
+                    item={item}
+                    runId={qualityReview?.runId || ''}
+                    workId={workId}
+                  />
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
  * 结构化输出卡片。
  *
  * AI 的输出分两种：
@@ -193,10 +256,9 @@ export default function ActionCard({
   applied,
   onApply,
   onRevert,
-  // 已进入「整章待定稿」的回复：落笔入口交给 DraftReviewCard，
-  // 这里不再提供「应用到正文」，避免同一份正文被写两次。
-  staged = false,
-  findings = [],
+  // 整章回复：正文已经直接写进中间编辑器，右栏只留一行结果（reason），
+  // 不重复正文、不带计数、不带按钮。
+  chapterReply = false,
   qualityReview = null,
   beatCheck = null,
   planDegraded = '',
@@ -211,12 +273,6 @@ export default function ActionCard({
   onClearFinding,
   onAdoptFindings,
   onJumpToFinding,
-  // 单条意见的处理入口：去改（打开行内改写并预填指令）、忽略、申诉。
-  onFixFinding,
-  onReviewFinding,
-  // 右栏只留一行「本轮 N 条批注在正文」+ 跳转；逐条处理在正文气泡里。
-  noteSummary = null,
-  onOpenNotes,
   shapeRepair = null,
   shapeShortfall = [],
   onApplyRepair,
@@ -282,34 +338,27 @@ export default function ActionCard({
   const qualityView = useMemo(() => buildQualityView(qualityReview), [qualityReview]);
   const [qualityOpen, setQualityOpen] = useState(false);
 
-  // 右栏不再铺意见卡列表：批注已经写进正文，这里只留一行计数与跳转。
-  const summarySource = Array.isArray(noteSummary) ? noteSummary : findings;
-  const openNotes = summarySource.filter(
-    (note) =>
-      note &&
-      !note.draftHint &&
-      (note.status === 'open' ||
-        note.status === 'failed' ||
-        note.status === 'rewriting' ||
-        (!note.status && !note.handled && note.review?.verdict !== 'ignored'))
+  // 写后自检：整章回复与普通回复共用这一块，默认一行结论。
+  const qualityBlock = (
+    <QualitySelfCheck
+      view={qualityView}
+      open={qualityOpen}
+      onToggle={() => setQualityOpen((open) => !open)}
+      qualityReview={qualityReview}
+      workId={workId}
+    />
   );
-  const findingList =
-    summarySource.length > 0 ? (
-      <div className="ct-notes-line">
-        <span className="ct-notes-line-text">
-          本轮 {openNotes.length} 条批注在正文
-        </span>
-        {openNotes.length > 0 && (
-          <button
-            type="button"
-            className="ct-notes-line-jump"
-            onClick={() => onOpenNotes?.(openNotes[0])}
-          >
-            去看
-          </button>
-        )}
+
+  // 整章回复：正文已经落在中间，右栏只留一行结果（reason），
+  // 不重复正文、不带计数、不带按钮；写后自检仍可展开。
+  if (chapterReply) {
+    return (
+      <div className="ct-chapter-result">
+        {reason ? <div className="ct-chapter-result-text">{reason}</div> : null}
+        {qualityBlock}
       </div>
-    ) : null;
+    );
+  }
 
   return (
     <div className={`ct-action-card${applied ? ' is-applied' : ''}`}>
@@ -317,7 +366,7 @@ export default function ActionCard({
         <span className="ct-action-label">{ACTION_LABEL[action] || '回复'}</span>
         {reason && <span className="ct-action-reason">{reason}</span>}
         <span style={{ flex: 1 }} />
-        {isTextAction && !applied && !staged && (
+        {isTextAction && !applied && !chapterReply && (
           <Button size="small" type="primary" icon={<CheckOutlined />} onClick={onApply}>
             应用到正文
           </Button>
@@ -381,72 +430,11 @@ export default function ActionCard({
         </div>
       )}
 
-      {qualityView.visible && (
-        <div className={`ct-quality is-${qualityView.tone}`}>
-          <button
-            type="button"
-            className="ct-quality-head"
-            onClick={() => setQualityOpen((open) => !open)}
-            aria-expanded={qualityOpen}
-          >
-            <span className="ct-quality-dot" aria-hidden="true" />
-            <span className="ct-quality-headline">{qualityView.headline}</span>
-            <span style={{ flex: 1 }} />
-            <DownOutlined
-              className={`ct-quality-arrow${qualityOpen ? ' is-open' : ''}`}
-            />
-          </button>
-          {qualityView.note && (
-            <div className="ct-quality-decision">{qualityView.note}</div>
-          )}
-          {qualityOpen && (
-            <div className="ct-quality-body">
-              {qualityView.appliedLabel && (
-                <div className="ct-quality-applied">{qualityView.appliedLabel}</div>
-              )}
-              {qualityView.detail && (
-                <div className="ct-quality-detail">{qualityView.detail}</div>
-              )}
-              {qualityView.items.length > 0 && (
-                <ul className="ct-quality-items">
-                  {qualityView.items.map((item, index) => (
-                    <li
-                      className={`ct-quality-item is-${item.severity}`}
-                      key={`${item.ruleName || 'rule'}-${item.paragraphLabel || ''}-${index}`}
-                    >
-                      <div className="ct-quality-item-head">
-                        <span className="ct-quality-rule">{item.ruleName}</span>
-                        {item.paragraphLabel && (
-                          <span className="ct-quality-para">· {item.paragraphLabel}</span>
-                        )}
-                      </div>
-                      {item.evidence && (
-                        <div className="ct-quality-evidence">
-                          “{truncateEvidence(item.evidence)}”
-                        </div>
-                      )}
-                      {item.suggestion && (
-                        <div className="ct-quality-suggestion">{item.suggestion}</div>
-                      )}
-                      <QualityFindingFeedback
-                        item={item}
-                        runId={qualityReview?.runId || ''}
-                        workId={workId}
-                      />
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          )}
-        </div>
-      )}
+      {qualityBlock}
 
-      {findingList}
-
-      {/* 整章草稿已经在中间编辑器的待定稿预览层：右栏不再重复整章正文，
+      {/* 整章回复的正文在中间编辑器里：右栏不再重复整章正文，
           否则同一段文字在右栏被挤成一条窄列，作者还得来回比对。 */}
-      {body && !staged && <div className="ct-action-body">{body}</div>}
+      {body && !chapterReply && <div className="ct-action-body">{body}</div>}
 
       {/* 形态自检 / 后台修订：正文已经交付，这里只给缺口与可选修订版。
           修订版不自动替换，作者点「用修订版」才写回正文。 */}

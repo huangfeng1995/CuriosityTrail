@@ -5,7 +5,6 @@ import {
   PartitionOutlined,
   BulbOutlined,
   DatabaseOutlined,
-  HighlightOutlined,
 } from '@ant-design/icons';
 
 /**
@@ -23,10 +22,10 @@ import {
  *
  * 「检查」面板已移除：它和右栏审稿人重复，规则检查改为后台静默跑，
  * 只有高优先级问题时才在章节行点一个圆点。
+ *
+ * 「标注」面板同样移除：批注已经在正文句下就地处理，左栏不再重复一份列表。
  */
 export const PANELS = [
-  // 「标注」排第一：本章有什么要确认的，比人物卡更常用。
-  { key: 'annotations', label: '标注', icon: <HighlightOutlined /> },
   { key: 'characters', label: '人物', icon: <UserOutlined /> },
   { key: 'settings', label: '设定', icon: <BookOutlined /> },
   { key: 'plot', label: '情节', icon: <PartitionOutlined /> },

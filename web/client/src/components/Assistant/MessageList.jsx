@@ -78,9 +78,6 @@ export default function MessageList({
   onRegenerate,
   onRemember,
   findingsByMessage,
-  // inlineNotes 的按消息批注（右栏只显示一行计数与跳转）。
-  notesByMessage,
-  onOpenNote,
   chapterSeq,
   currentChapterId,
   activeFindingKey,
@@ -90,8 +87,6 @@ export default function MessageList({
   onClearFinding,
   onAdoptFindings,
   onJumpToFinding,
-  onFixFinding,
-  onReviewFinding,
   onDismissSystem,
   onChoosePlan,
   onAbandonPlan,
@@ -253,12 +248,9 @@ export default function MessageList({
                     reason={msg.reason}
                     applied={msg.applied}
                     // 整章回复不再走卡片的「应用到正文」：生成完已经直接写进正文。
-                    staged={Boolean(msg.staged) || isChapterScaleReply(msg)}
+                    chapterReply={isChapterScaleReply(msg)}
                     onApply={() => onApply?.(msg)}
                     onRevert={() => onRevert?.(msg)}
-                    findings={findingsByMessage?.get(msg.id) || []}
-                    noteSummary={notesByMessage?.get(msg.id) || null}
-                    onOpenNotes={(note) => onOpenNote?.(note, msg)}
                     qualityReview={msg.qualityReview}
                     beatCheck={msg.beatCheck}
                     planDegraded={msg.planDegraded}
@@ -271,8 +263,6 @@ export default function MessageList({
                     onClearFinding={onClearFinding}
                     onAdoptFindings={onAdoptFindings}
                     onJumpToFinding={onJumpToFinding}
-                    onFixFinding={onFixFinding}
-                    onReviewFinding={onReviewFinding}
                     shapeRepair={msg.shapeRepair || null}
                     shapeShortfall={msg.shapeShortfall || []}
                     onApplyRepair={() => onApplyRepair?.(msg)}

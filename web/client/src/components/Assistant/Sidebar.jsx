@@ -36,7 +36,7 @@ import {
   dropBlockScan,
 } from './proposalScan';
 import { collectCriticFindings, sendAdoptionBatch } from './findings';
-import { isIgnored, submitFindingReview } from './findingReview';
+import { isIgnored } from './findingReview';
 import {
   clearChapterConversation,
   mapConversationMessages,
@@ -53,7 +53,6 @@ import {
   summarize,
 } from './pendingQueue';
 import { useIsNarrow } from '../../hooks/useMediaQuery';
-import useInlineNotesModel from '../Editor/useInlineNotesModel';
 import RoleTabs from './RoleTabs';
 import MessageList from './MessageList';
 import RecapReference from './RecapReference';
@@ -126,18 +125,6 @@ export default function AssistantSidebar() {
     historyCloseTimerRef.current = setTimeout(() => setHistoryOpen(false), 180);
   }, []);
   const isNarrow = useIsNarrow();
-  // 右栏只读这一份批注模型：一行计数与跳转，逐条处理在正文气泡里。
-  const { model: inlineModel } = useInlineNotesModel();
-  const notesByMessage = useMemo(() => {
-    const map = new Map();
-    (inlineModel.notes || []).forEach((note) => {
-      const key = String(note.messageId || '');
-      if (!key) return;
-      if (!map.has(key)) map.set(key, []);
-      map.get(key).push(note);
-    });
-    return map;
-  }, [inlineModel]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const abortRef = useRef(null);
   const listRef = useRef(null);
@@ -2108,89 +2095,6 @@ export default function AssistantSidebar() {
     );
   }, []);
 
-  /**
-   * 「去改」：打开正文的行内改写，并把这条意见预填成指令。
-   *
-   * 不直接发请求：预填的指令作者还能改，确认之后才动稿。
-   * 句级锚点用 range；只定位到整段的意见选整段。
-   */
-  const fixFinding = useCallback(
-    (finding) => {
-      if (!finding?.blockId) return;
-      const block = blocks.find((b) => b.id === finding.blockId);
-      if (!block) return;
-      const start = Number.isFinite(finding.range?.start) ? finding.range.start : 0;
-      const end = Number.isFinite(finding.range?.end)
-        ? finding.range.end
-        : String(block.content || '').length;
-      jumpToFinding(finding);
-      window.dispatchEvent(
-        new CustomEvent('ct:rewrite-finding', {
-          detail: {
-            blockId: finding.blockId,
-            start,
-            end,
-            instruction: `按审稿意见改：${String(finding.text || '').trim()}`,
-          },
-        })
-      );
-    },
-    [blocks, jumpToFinding]
-  );
-
-  /**
-   * 忽略 / 申诉：先落库，再把结果贴回这条消息。
-   *
-   * 只改本地状态是不够的——刷新后意见会原样回来，等于没忽略。
-   */
-  const reviewFinding = useCallback(
-    async (finding, verdict, reason) => {
-      const messageId = finding?.messageId;
-      // 刚生成的消息本地是临时 id，落库要用服务端消息 id。
-      const serverMessageId = finding?.serverMessageId || messageId;
-      const findingId = finding?.id;
-      if (!messageId || !findingId) return { ok: false, error: '这条意见缺少标识' };
-      if (!serverMessageId || String(serverMessageId).startsWith('a-')) {
-        return { ok: false, error: '这条回复还没有存好，稍后再试' };
-      }
-      try {
-        const data = await submitFindingReview({
-          messageId: serverMessageId,
-          findingId,
-          verdict,
-          reason,
-          chapterId: chapter?.id || '',
-        });
-        const review = data.review || { verdict, reason, reply: '' };
-        const msg = messages.find((m) => m.id === messageId);
-        if (msg && Array.isArray(msg.findings)) {
-          dispatch({
-            type: 'message/update',
-            id: messageId,
-            patch: {
-              findings: msg.findings.map((item) =>
-                item && String(item.id) === String(findingId)
-                  ? { ...item, review }
-                  : item
-              ),
-            },
-          });
-        }
-        if (verdict === 'ignored') {
-          toast.success('已忽略，可在「已忽略」里回看');
-        } else if (data.replyError) {
-          toast.warning(`申诉已记下：${data.replyError}`);
-        } else {
-          toast.success('申诉已提交，审稿人已回应');
-        }
-        return { ok: true };
-      } catch (e) {
-        return { ok: false, error: e.message || '没记下来，稍后再试' };
-      }
-    },
-    [messages, chapter?.id, dispatch, toast]
-  );
-
   // 正文沟槽 → 侧栏：滚到那条意见并选中。
   //
   // 不调用 scrollIntoView：它会把外层页面一起滚，而且消息卡片很高时
@@ -2532,13 +2436,6 @@ export default function AssistantSidebar() {
           onRegenerate={regenerate}
           onRemember={rememberMessage}
           findingsByMessage={findingsByMessage}
-          notesByMessage={notesByMessage}
-          onOpenNote={(note) =>
-            note?.noteId &&
-            window.dispatchEvent(
-              new CustomEvent('ct:focus-note', { detail: { noteId: note.noteId } })
-            )
-          }
           chapterSeq={chapter?.seq}
           currentChapterId={chapter?.id || ''}
           activeFindingKey={activeFindingKey}
@@ -2548,8 +2445,6 @@ export default function AssistantSidebar() {
           onClearFinding={clearFinding}
           onAdoptFindings={adoptFindings}
           onJumpToFinding={jumpToFinding}
-          onFixFinding={fixFinding}
-          onReviewFinding={reviewFinding}
           onChoosePlan={decidePlan}
           onAbandonPlan={abandonPlan}
           onEditChain={editPlanChain}

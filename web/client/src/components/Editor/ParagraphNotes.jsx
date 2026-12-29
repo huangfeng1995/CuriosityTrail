@@ -1,42 +1,35 @@
 import React, { useState } from 'react';
+import { Dropdown } from 'antd';
 import {
   Check,
-  CircleCheck,
-  MessageSquareText,
+  ChevronDown,
+  MoreHorizontal,
   RotateCcw,
-  ShieldAlert,
-  X,
   XCircle,
 } from 'lucide-react';
 import { validateReason } from '../Assistant/findingReview';
-
-const STATUS_LABEL = {
-  open: '待处理',
-  accepted: '已改',
-  rejected: '不改',
-  resolved: '已解决',
-  ignored: '已忽略',
-  handled: '已处理',
-  rewriting: '改写中…',
-  failed: '没改成',
-  stale: '已失效',
-  unlocated: '未定位',
-};
 
 const SEVERITY_LABEL = { hard: '硬伤', advice: '建议' };
 
 /** 这些状态已经归档到左栏「已处理」，正文气泡里不再显示。 */
 const HIDDEN_STATUS = new Set(['rejected', 'resolved', 'ignored', 'handled', 'stale', 'unlocated']);
 
+const TEXT_LIMIT = 40;
+
+/** 折叠行只放得下一句意见：超出用省略号收掉，展开看全文。 */
+function brief(text) {
+  const body = String(text || '').replace(/\s+/g, ' ').trim();
+  return body.length > TEXT_LIMIT ? `${body.slice(0, TEXT_LIMIT)}…` : body;
+}
+
 /**
  * 段落下沿的批注气泡。
  *
- * 折叠时只占一行（34px 网格）：几个编号圆点 + 「批注 N」。
- * 展开后气泡只在本段下方，高度取 34px 整数倍、内部滚动，不盖住正文。
+ * 折叠时每条只占一行：严重度 + 一句意见（≤40 字）+ 展开箭头。
+ * 展开后是本段的完整意见与改法，常用动作只有两个——「接受这一处」和「拒绝」；
+ * 重写这一句、已解决、忽略、申诉都收进「更多」，不占正文的视线。
  *
- * 改写只出预览，不自动落笔：预览里「采用这版」才替换正文（一次一个撤销步），
- * 「再改一次」重新生成，「关闭」丢掉这一版。
- * 拒绝 / 已解决不改正文、不需要理由；忽略仍必须写一句理由。
+ * 改写只出预览，不自动落笔：预览里「采用这版」才替换正文（一次一个撤销步）。
  */
 export default function ParagraphNotes({
   notes,
@@ -82,27 +75,31 @@ export default function ParagraphNotes({
   return (
     <div className="ct-inline-notes">
       <div className="ct-inline-note-strip">
-        {visible.map((note) => (
-          <button
-            key={note.noteId}
-            type="button"
-            data-note-id={note.noteId}
-            className={`ct-note-chip is-${note.status}${note.noteId === activeId ? ' is-active' : ''}`}
-            onClick={() => onOpen?.(note.noteId === activeId ? '' : note.noteId)}
-            title={
-              note.status === 'accepted'
-                ? '已按这处改过 · 点开可撤销替换'
-                : note.text || '正文批注'
-            }
-          >
-            <span className="ct-note-chip-mark">
-              {note.marker || <MessageSquareText size={10} />}
-            </span>
-            <span className="ct-note-chip-status">
-              {note.draftHint ? '提示' : STATUS_LABEL[note.status] || '批注'}
-            </span>
-          </button>
-        ))}
+        {visible.map((note) => {
+          const open = note.noteId === activeId;
+          return (
+            <button
+              key={note.noteId}
+              type="button"
+              data-note-id={note.noteId}
+              className={`ct-note-chip is-${note.severity || 'advice'} is-${note.status}${
+                open ? ' is-active' : ''
+              }`}
+              onClick={() => onOpen?.(open ? '' : note.noteId)}
+              title={open ? '收起批注' : note.text || '正文批注'}
+              aria-expanded={open}
+            >
+              <span className={`ct-note-sev is-${note.severity || 'advice'}`}>
+                {SEVERITY_LABEL[note.severity] || '建议'}
+              </span>
+              <span className="ct-note-chip-text">{brief(note.text)}</span>
+              <ChevronDown
+                size={11}
+                className={`ct-note-chip-arrow${open ? ' is-open' : ''}`}
+              />
+            </button>
+          );
+        })}
         <span className="ct-note-strip-label">批注 {visible.length}</span>
       </div>
 
@@ -114,14 +111,12 @@ export default function ParagraphNotes({
             // 同段串行：这一块在途时，本条所有按钮都禁用；别的批注不受影响。
             const busy = accepting || busyBlocks?.has?.(note.blockId) || status === 'rewriting';
             const canAccept =
-              !note.draftHint &&
               !note.archived &&
               note.precision !== 'block' &&
               status !== 'accepted' &&
               status !== 'ignored' &&
               status !== 'handled';
             const canRewrite =
-              !note.draftHint &&
               !note.archived &&
               status !== 'accepted' &&
               status !== 'ignored' &&
@@ -129,6 +124,43 @@ export default function ParagraphNotes({
             const canUndo = status === 'accepted' && note.afterText;
             const formOpen = form.noteId === note.noteId;
             const ownPreview = preview && preview.noteId === note.noteId ? preview : null;
+            const moreItems = [
+              ...(canRewrite
+                ? [
+                    {
+                      key: 'rewrite',
+                      label:
+                        note.precision === 'block' ? '按批注重写这一段' : '重写这一句',
+                      onClick: () => onPreview?.(note),
+                    },
+                  ]
+                : []),
+              { key: 'resolved', label: '已解决', onClick: () => onReview?.(note, 'resolved', '') },
+              {
+                key: 'ignored',
+                label: '忽略',
+                onClick: () =>
+                  setForm({
+                    noteId: note.noteId,
+                    verdict: 'ignored',
+                    reason: '',
+                    error: '',
+                    busy: false,
+                  }),
+              },
+              {
+                key: 'appealed',
+                label: '申诉',
+                onClick: () =>
+                  setForm({
+                    noteId: note.noteId,
+                    verdict: 'appealed',
+                    reason: '',
+                    error: '',
+                    busy: false,
+                  }),
+              },
+            ];
             return (
               <div
                 key={note.noteId}
@@ -140,10 +172,6 @@ export default function ParagraphNotes({
                     {SEVERITY_LABEL[note.severity] || '建议'}
                   </span>
                   {note.marker ? <span className="ct-note-num">#{note.marker}</span> : null}
-                  <span className={`ct-note-status is-${status}`}>
-                    {STATUS_LABEL[status] || status}
-                  </span>
-                  {note.draftHint ? <span className="ct-note-hint-tag">草稿提示</span> : null}
                   <span style={{ flex: 1 }} />
                   {onOpen && (
                     <button
@@ -161,19 +189,9 @@ export default function ParagraphNotes({
                 <div className={`ct-note-suggestion${note.suggestion ? '' : ' is-empty'}`}>
                   {note.suggestion || '未给改法，可手动编辑'}
                 </div>
-                {note.quote ? (
-                  <div className="ct-note-quote" title={note.quote}>
-                    原文：{note.quote}
-                  </div>
-                ) : null}
                 {status === 'failed' && (note.localNote?.error || note.localReview?.error) ? (
                   <div className="ct-note-error">
                     {note.localNote?.error || note.localReview?.error}
-                  </div>
-                ) : null}
-                {note.draftHint ? (
-                  <div className="ct-note-review">
-                    这一条只对得上待定稿段落：先接受这一段再看正文，不能直接改写。
                   </div>
                 ) : null}
                 {note.review?.verdict === 'ignored' && note.review?.reason ? (
@@ -198,32 +216,13 @@ export default function ParagraphNotes({
                       <Check size={11} /> {accepting ? '正在改这一句…' : '接受这一处'}
                     </button>
                   )}
-                  {canRewrite && (
-                    <button
-                      type="button"
-                      className="ct-note-act"
-                      disabled={disabled || busy}
-                      onClick={() => onPreview?.(note)}
-                      title={
-                        note.precision === 'block'
-                          ? '先看一版整段改写预览，不落笔'
-                          : '先看一版改写预览，不落笔'
-                      }
-                    >
-                      {busy
-                        ? '生成中…'
-                        : note.precision === 'block'
-                          ? '按批注重写这一段'
-                          : '重写这一句'}
-                    </button>
-                  )}
                   {canUndo && (
                     <button
                       type="button"
                       className="ct-note-act"
                       disabled={disabled || busy}
                       onClick={() => onUndo?.(note)}
-                      title="还原这一处替换"
+                      title="还原这一处替换，这条批注回到未处理"
                     >
                       <RotateCcw size={11} /> 撤销替换
                     </button>
@@ -235,41 +234,25 @@ export default function ParagraphNotes({
                         className="ct-note-act"
                         disabled={disabled || busy}
                         onClick={() => onReview?.(note, 'rejected', '')}
-                        title="不采纳这条意见，正文不变"
+                        title={
+                          status === 'accepted'
+                            ? '还原原句，并把这条批注标为不改'
+                            : '不采纳这条意见，正文不变'
+                        }
                       >
                         <XCircle size={11} /> 拒绝
                       </button>
-                      <button
-                        type="button"
-                        className="ct-note-act"
-                        disabled={disabled || busy}
-                        onClick={() => onReview?.(note, 'resolved', '')}
-                        title="这条已经处理好了（正文可能已手动改过）"
-                      >
-                        <CircleCheck size={11} /> 已解决
-                      </button>
-                      <button
-                        type="button"
-                        className="ct-note-act"
-                        disabled={disabled || busy}
-                        onClick={() =>
-                          setForm({ noteId: note.noteId, verdict: 'ignored', reason: '', error: '', busy: false })
-                        }
-                        title="忽略这一条（需写理由）"
-                      >
-                        <X size={11} /> 忽略
-                      </button>
-                      <button
-                        type="button"
-                        className="ct-note-act"
-                        disabled={disabled || busy}
-                        onClick={() =>
-                          setForm({ noteId: note.noteId, verdict: 'appealed', reason: '', error: '', busy: false })
-                        }
-                        title="向审稿人申诉这一条"
-                      >
-                        <ShieldAlert size={11} /> 申诉
-                      </button>
+                      <Dropdown trigger={['click']} menu={{ items: moreItems }}>
+                        <button
+                          type="button"
+                          className="ct-note-act is-quiet"
+                          disabled={disabled || busy}
+                          title="更多处理方式"
+                          aria-label="更多处理方式"
+                        >
+                          <MoreHorizontal size={11} /> 更多
+                        </button>
+                      </Dropdown>
                     </>
                   )}
                 </div>
