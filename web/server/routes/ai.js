@@ -1047,6 +1047,9 @@ router.post('/chat', async (req, res) => {
       userId: req.userId,
       // 同一份卡片既进上下文，也进实体接地语料，避免两处口径分叉。
       plotCards: plotCardRows,
+      // 作者本轮原话：空章没有正文可匹配时，靠它把点名的人物卡/设定挑进来。
+      // 协议没变——用的仍是已有的 message 字段，只是多传一层给上下文装配。
+      intent: String(message),
     };
     const { messages, meta } = await assembleContext(contextParams);
 

@@ -824,6 +824,125 @@ test('人物卡四列进入写手上下文，空值不输出空标题', async ()
   }
 });
 
+/**
+ * 造一份「空的第一章 + 大纲里没有的人物卡」。
+ *
+ * 作者原话里点名的人物，在标题、大纲、正文里都找不到——这正是 v1.5 要修的场景：
+ * 「根据我设定的人物写第一章」时，人物卡必须能靠这句话被挑进来。
+ */
+async function seedEmptyFirstChapter({ workId, chapterId, userId, title }) {
+  const now = new Date().toISOString();
+  await db.run(
+    `INSERT INTO works (id, user_id, title, genre, synopsis, outline, target_words, created_at, modified_at)
+     VALUES (?, ?, ?, '', '', ?, 0, ?, ?)`,
+    [workId, userId, title, '雨夜，主角在城外驿亭等一封迟到的信。', now, now]
+  );
+  await db.run(
+    `INSERT INTO chapters (id, work_id, title, seq, volume, status, content, blocks, outline, word_count, created_at, modified_at)
+     VALUES (?, ?, '第一章', 1, '', 'draft', '', '[]', '主角在驿亭等到天亮，信没有来。', 0, ?, ?)`,
+    [chapterId, workId, now, now]
+  );
+  await db.run(
+    `INSERT INTO characters (id, work_id, name, role, psych_want, created_at, modified_at)
+     VALUES (?, ?, '沈砚', '巡捕房探长，正在查一桩旧案', '把妹妹接出城', ?, ?)`,
+    [`${workId}-shen`, workId, now, now]
+  );
+  await db.run(
+    `INSERT INTO characters (id, work_id, name, role, created_at, modified_at)
+     VALUES (?, ?, '顾棠', '报馆编辑', ?, ?)`,
+    [`${workId}-gu`, workId, now, now]
+  );
+}
+
+test('空章：作者原话点名的人物，即使大纲里没写也进写手上下文', async () => {
+  await db.ready;
+
+  const userId = (await createUser()).id;
+  const workId = 'work-intent-match';
+  const chapterId = 'chapter-intent-match';
+  await seedEmptyFirstChapter({ workId, chapterId, userId, title: '意图匹配' });
+
+  const intent = '根据我现在设定的人物以及人物小传，帮我写第一章，主角是沈砚';
+  const { messages, meta } = await assembleContext({
+    workId,
+    chapterId,
+    roleKey: 'writer',
+    scope: 'chapter',
+    userId,
+    // 只走 assembleContext 的内部参数：/api/ai/chat 的请求字段没有新增。
+    intent,
+  });
+
+  const system = messages[0].content;
+  assert.strictEqual(meta.emptyChapter, true);
+  assert.ok(system.includes('【沈砚】'), '原话里点名的人物卡必须进写手 system');
+  assert.ok(system.includes('巡捕房探长'), '人物小传要跟着人物卡一起进来');
+  assert.ok(!system.includes('【顾棠】'), '没被点名、大纲里也没有的人物不该被带进来');
+  assert.ok(!system.includes(intent), '原话只参与匹配，不新增提示词段落');
+});
+
+test('空章不传 intent：人物卡选取与 1d0a5c8 完全一致', async () => {
+  await db.ready;
+
+  const userId = (await createUser()).id;
+  const workId = 'work-intent-absent';
+  const chapterId = 'chapter-intent-absent';
+  await seedEmptyFirstChapter({ workId, chapterId, userId, title: '无意图形' });
+
+  const base = { workId, chapterId, roleKey: 'writer', scope: 'chapter', userId };
+  const withoutIntent = await assembleContext(base);
+  const withEmptyIntent = await assembleContext({ ...base, intent: '' });
+
+  assert.strictEqual(
+    withoutIntent.messages[0].content,
+    withEmptyIntent.messages[0].content,
+    '不传 intent 与传空串必须逐字相同'
+  );
+  assert.deepStrictEqual(withoutIntent.meta.characters, [], '不传 intent 时不该凭空带入人物卡');
+  assert.ok(
+    !withoutIntent.messages[0].content.includes('【沈砚】'),
+    '不传 intent 时空章仍按旧规则：匹配不到就不带人物卡'
+  );
+
+  // 非空章：正文已经足够判断「写了谁」，intent 不应改变任何输出。
+  const bodyWorkId = 'work-intent-nonempty';
+  const bodyChapterId = 'chapter-intent-nonempty';
+  const now = new Date().toISOString();
+  await db.run(
+    `INSERT INTO works (id, user_id, title, genre, synopsis, outline, target_words, created_at, modified_at)
+     VALUES (?, ?, '有正文', '', '', '', 0, ?, ?)`,
+    [bodyWorkId, userId, now, now]
+  );
+  await db.run(
+    `INSERT INTO chapters (id, work_id, title, seq, volume, status, content, blocks, outline, word_count, created_at, modified_at)
+     VALUES (?, ?, '第一章', 1, '', 'draft', ?, ?, '', 0, ?, ?)`,
+    [
+      bodyChapterId,
+      bodyWorkId,
+      '沈砚推门进来，雨从檐上落下来。',
+      JSON.stringify([{ id: 'n1', type: 'paragraph', content: '沈砚推门进来，雨从檐上落下来。' }]),
+      now,
+      now,
+    ]
+  );
+
+  const nonEmptyBase = {
+    workId: bodyWorkId,
+    chapterId: bodyChapterId,
+    roleKey: 'writer',
+    scope: 'chapter',
+    userId,
+  };
+  const nonEmptyWithout = await assembleContext(nonEmptyBase);
+  const nonEmptyWith = await assembleContext({ ...nonEmptyBase, intent: '主角换成顾棠' });
+
+  assert.strictEqual(
+    nonEmptyWith.messages[0].content,
+    nonEmptyWithout.messages[0].content,
+    '非空章的上下文不能因为多了 intent 而改变'
+  );
+});
+
 test.after(async () => {
   env.cleanup();
 });

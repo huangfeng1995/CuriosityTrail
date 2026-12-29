@@ -639,6 +639,8 @@ async function buildPreviousHandoffLines(previousChapter, workId) {
  * @param {Object} [params.beatPlan] 本章节拍表（validateBeatPlan 的返回或 plan 本身）。
  *   只有传了它，「本章允许揭示」才有内容；不传就是空——这是刻意的保守设定：
  *   没有节拍表时，模型只能写已知范围内的事。
+ * @param {string} [params.intent] 作者本轮的原话。只用作空章的「相关性信号」：
+ *   空章没有正文可匹配时，靠它把作者点名的人物卡/设定挑进来。不单独成段。
  * @returns {Promise<{messages: Array, meta: Object}>}
  */
 async function assembleContext(params = {}) {
@@ -657,6 +659,7 @@ async function assembleContext(params = {}) {
     includeChapterBody = true,
     beatPlan,
     plotCards: providedPlotCards,
+    intent = '',
   } = params;
 
   const role = await getRole(roleKey, userId);
@@ -880,6 +883,15 @@ async function assembleContext(params = {}) {
     }
   }
 
+  // 空章时正文一个字都没有，作者这一轮的原话是唯一还新鲜的相关性信号：
+  // 「根据我现在设定的人物写第一章」里的人名，只能从这句话里读出来。
+  // 只并进匹配用的 relevanceText，不单独成段、不改提示词结构；
+  // 非空章不并——那里正文已经足够判断本章写了谁，多并一句会改动既有选取结果。
+  const intentText = meta.emptyChapter ? String(intent || '').trim() : '';
+  if (intentText) {
+    relevanceText = [relevanceText, intentText].filter(Boolean).join('\n');
+  }
+
   // ---- 4. 人物层 ----
   // 提到外层：记忆台账要按「本章出场的人物」决定注入哪些人物记忆。
   let selectedCharacters = [];
@@ -889,12 +901,26 @@ async function assembleContext(params = {}) {
       [workId]
     );
     const includeAll = scope === 'work';
-    const selected = selectCharacters(
+    let selected = selectCharacters(
       characters,
       relevanceText,
       includeAll,
       chapter ? chapter.id : ''
     );
+
+    // 全书第一章没有任何前文可参照，作者一点名就匹配不上时，
+    // 全量带入人物卡也好过让模型凭空造人——仍走 applyBudget 按预算裁剪。
+    // 只在「空章 + 本轮带了作者原话」时兜底：没有原话时保持 1d0a5c8 的选取结果。
+    if (
+      !selected.length &&
+      intentText &&
+      meta.emptyChapter &&
+      chapter &&
+      Number(chapter.seq) === 1
+    ) {
+      selected = characters;
+    }
+
     selectedCharacters = selected;
     meta.characters = selected.map((c) => c.name);
 
