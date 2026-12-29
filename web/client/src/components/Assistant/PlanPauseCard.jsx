@@ -150,16 +150,6 @@ export default function PlanPauseCard({
         >
           {reviewFailed ? '改这一拍' : '改事件链'}
         </button>
-        {reviewFailed && (
-          <button
-            type="button"
-            className="ct-plan-pause-back"
-            disabled={disabled}
-            onClick={() => onEditChain?.(pause)}
-          >
-            改这一拍
-          </button>
-        )}
         <button
           type="button"
           className="ct-plan-pause-pass"
