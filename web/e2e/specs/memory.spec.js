@@ -330,6 +330,8 @@ test('批量删除失败：中文提示、列表不变、选中保留', async ({
   await page.getByTestId('memory-delete-selected').click();
   await button(page.locator('.ant-modal-confirm').last(), '删除').click();
 
+  // 走的是面板的 catch 分支：必须命中 showError 的稳定定位点，而不是静默失败。
+  await expect(page.getByTestId('memory-error')).toContainText('删除失败');
   await expect(page.locator('.ant-message')).toContainText('删除失败');
   await expect(notes.locator('.ct-card-item')).toHaveCount(2);
   await expect(first).toBeChecked();

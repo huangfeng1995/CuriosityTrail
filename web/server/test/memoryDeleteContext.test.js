@@ -528,3 +528,68 @@ test('派生记忆失效：删除章节后，章节级专用记忆不再注入',
     '派生记忆应当被标成失效，而不是悄悄留着'
   );
 });
+
+test('删除失败：级联写入抛错时整批回滚，接口报错且没有半删除', async () => {
+  const { messageId, texts } = await seedWork();
+  const deletedId = await memoryIdOf(texts.deleted);
+  const specialId = await memoryIdOf(texts.special);
+  const ids = [deletedId, specialId];
+
+  const countMemories = async () =>
+    (await all('SELECT id FROM memories WHERE user_id = ? AND id IN (?, ?)', [userId, ...ids]))
+      .length;
+  const countProvenance = async () =>
+    (
+      await get(
+        'SELECT COUNT(*) AS n FROM memory_provenance WHERE user_id = ? AND memory_id IN (?, ?)',
+        [userId, ...ids]
+      )
+    ).n;
+  const countTombstones = async () =>
+    (await get('SELECT COUNT(*) AS n FROM memory_tombstones WHERE user_id = ?', [userId])).n;
+  const countExclusions = async () =>
+    (
+      await get('SELECT COUNT(*) AS n FROM memory_exclusions WHERE user_id = ? AND source_id = ?', [
+        userId,
+        messageId,
+      ])
+    ).n;
+
+  assert.strictEqual(await countMemories(), 2, '删除前应当有两条记忆');
+  const beforeProv = await countProvenance();
+  const beforeTomb = await countTombstones();
+  assert.strictEqual(await countExclusions(), 0, '删除前不应有级联排除行');
+
+  // 让级联写排除行时真的抛错：把表临时改名，命中 addTombstone 之后的写块步骤。
+  await run('ALTER TABLE memory_exclusions RENAME TO memory_exclusions_fail_inject');
+  try {
+    const res = await server.request('/api/memories/delete', {
+      method: 'POST',
+      body: { ids },
+    });
+    const body = await res.json();
+    assert.strictEqual(res.status, 500, '级联失败必须返回 500，不能假装成功');
+    assert.strictEqual(body.code, 'MEMORY_DELETE_FAILED');
+    assert.match(String(body.error || ''), /删除失败/, '错误体要能直接展示给作者');
+  } finally {
+    await run('ALTER TABLE memory_exclusions_fail_inject RENAME TO memory_exclusions');
+  }
+
+  // 整批回滚：不能出现「墓碑写了、行删了、排除没写」的半状态。
+  assert.strictEqual(await countMemories(), 2, '失败后不能有任何一条被删掉');
+  assert.strictEqual(await countProvenance(), beforeProv, '来源记录必须一起回滚');
+  assert.strictEqual(await countTombstones(), beforeTomb, '墓碑必须一起回滚');
+  assert.strictEqual(await countExclusions(), 0, '排除行也不能留下半截');
+
+  // 故障排除后重试应当一次成功，证明失败没有把连接或事务搞坏。
+  const retry = await server.request('/api/memories/delete', {
+    method: 'POST',
+    body: { ids },
+  });
+  assert.strictEqual(retry.status, 200, '恢复后重试应当成功');
+  const retryBody = await retry.json();
+  assert.strictEqual(retryBody.removed, 2, '重试应当删掉两条');
+  assert.ok(retryBody.blocked >= 1, '重试时级联排除要真正写进去');
+  assert.strictEqual(await countMemories(), 0, '重试后两条都应删除');
+  assert.ok((await countExclusions()) >= 1, '重试后应当有级联排除行');
+});
