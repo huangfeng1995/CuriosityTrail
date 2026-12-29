@@ -2,6 +2,9 @@
 
 // HP8 徽标展示：节拍覆盖 / 规划降级 / 史实冲突。
 //
+// 动作统一用 comment：整章 append 现在生成完直接写进正文，右栏只留一行 reason，
+// 卡片头与「详情」徽标不会渲染；徽标本身与动作类型无关，用 comment 即可。
+//
 // 用真实前端 + 真实历史对话接口渲染：把一份带结构化结果的 payload
 // 写进临时库，再从「历史对话」里打开，截图落在 test-results/hp8-badges/。
 
@@ -27,7 +30,7 @@ const CASES = [
     title: '徽标演示：节拍覆盖',
     content: '庙门半掩，主角在门槛外停了停。',
     payload: {
-      action: 'append',
+      action: 'comment',
       target: '',
       reason: '按节拍表写第二组',
       citations: [],
@@ -47,7 +50,7 @@ const CASES = [
     title: '徽标演示：规划降级',
     content: '县衙后门当晚抬出一口箱子。',
     payload: {
-      action: 'append',
+      action: 'comment',
       target: '',
       reason: '规划格式不合格，已降级直写',
       citations: [],
@@ -61,7 +64,7 @@ const CASES = [
     title: '徽标演示：史实冲突',
     content: '曹操端坐堂上，众客屏息。县衙后门当晚抬出一口箱子。',
     payload: {
-      action: 'append',
+      action: 'comment',
       target: '',
       reason: '按节拍表写第一组',
       citations: [],
@@ -95,7 +98,7 @@ async function seedConversation(item) {
   );
   await db.run(
     `INSERT INTO messages (id, conversation_id, role, content, role_key, action, payload, citations, created_at)
-     VALUES (?, ?, 'assistant', ?, 'writer', 'append', ?, '[]', '2026-11-05T09:00:00.000Z')`,
+     VALUES (?, ?, 'assistant', ?, 'writer', 'comment', ?, '[]', '2026-11-05T09:00:00.000Z')`,
     [`${item.id}-msg`, item.id, item.content, JSON.stringify(item.payload)]
   );
 }

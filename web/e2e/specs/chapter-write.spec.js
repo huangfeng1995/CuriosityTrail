@@ -1,0 +1,198 @@
+'use strict';
+
+// v1.5 空章入口 + 生成完直接写入 + ⋯ 撤销：mock SSE 用例。
+//
+// 覆盖四件事（1440 与 1080 两档都跑）：
+//   ① 空章只摆一个输入框：一句引导 + 「我先写」，示例 chips 只填入不发送；
+//   ② 写手整章回复生成完直接进正文，不需要作者再点任何按钮，正文里没有待定稿横条；
+//   ③ 「⋯」里有「撤销这次写入」，撤销后正文逐字回到生成前；
+//   ④ 刷新后不会把已撤销的那一次重写回来。
+//
+// 不走真实模型：拦截 /api/ai/chat 回一份 SSE。
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { test, expect } = require('@playwright/test');
+const { fixture } = require('../helpers');
+
+const sse = (events) => events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('');
+
+const GENERATED = ['风从门缝里钻进来，灯芯爆了一下。', '他把抄本按进袖中，退到门后。'].join('\n\n');
+
+const CHAPTER_EVENTS = [
+  { type: 'token', content: '风从门缝里' },
+  {
+    type: 'action',
+    content: GENERATED,
+    action: 'append',
+    target: '',
+    reason: '按这一章的要求写开篇',
+    citations: [],
+    findings: [],
+    skills: [],
+  },
+  {
+    type: 'done',
+    conversationId: 'e2e-write-conv',
+    messageId: 'e2e-write-msg',
+    userMessageId: 'e2e-write-user',
+  },
+];
+
+async function mockChat(page, events) {
+  await page.route('**/api/ai/chat', async (route) => {
+    await route.fulfill({
+      status: 200,
+      headers: {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache',
+      },
+      body: sse(events),
+    });
+  });
+}
+
+/** 走查截图只留在任务工作区 / 共享目录，不进仓库。 */
+async function shot(page, name) {
+  const dir = process.env.E2E_SHOT_DIR || os.tmpdir();
+  fs.mkdirSync(dir, { recursive: true });
+  await page.screenshot({ path: path.join(dir, name) });
+}
+
+/** 这一段用例自己建的空章：跑完删掉，别把左栏目录撑长影响别的用例。 */
+const createdChapters = [];
+
+/**
+ * 每个用例开一章新的空章。
+ *
+ * 不复用 fixture 章节：别的用例会在那一章上跑过对话，恢复出来的旧消息会让
+ * 「空章首屏」不再是空的。新章没有会话、没有正文，才是空章入口的起点。
+ */
+async function openEmptyChapter(page) {
+  const f = fixture();
+  const title = `空章 ${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const created = await page.request.post(`/api/works/${f.work.id}/chapters`, {
+    data: { title, outline: '' },
+  });
+  expect(created.ok()).toBeTruthy();
+  const chapter = await created.json();
+  createdChapters.push(chapter.id);
+  await page.goto(`/works/${f.work.id}`);
+  await expect(page.locator('.ct-chapter-title')).toBeVisible();
+  await page.locator('.ct-tree-label', { hasText: title }).first().click();
+  await expect(page.locator('.ct-chapter-title')).toHaveValue(title);
+  // 角色切到写手：上一轮用例可能停在别的角色上，而空章入口只对写手出现。
+  await page.locator('.ct-role-tab', { hasText: '写手' }).click();
+}
+
+const VIEWPORTS = [
+  { name: '1440', width: 1440, height: 900 },
+  { name: '1080', width: 1080, height: 1920 },
+];
+
+test.afterAll(async ({ request }) => {
+  for (const id of createdChapters.splice(0)) {
+    await request.delete(`/api/chapters/${id}`);
+  }
+});
+
+for (const vp of VIEWPORTS) {
+  test.describe(`空章入口与直接写入 @${vp.name}`, () => {
+    test.use({ viewport: { width: vp.width, height: vp.height } });
+
+    test.beforeEach(async ({ page }) => {
+      await openEmptyChapter(page);
+      await expect(page.locator('.ct-ai-empty-entry')).toBeVisible();
+    });
+
+    test('空章：一个输入框 + 一句引导，示例只填入不发送', async ({ page }) => {
+      const entry = page.locator('.ct-ai-empty-entry');
+      await expect(entry).toBeVisible();
+      // 引导语 ≤30 字，且不再是「问四个问题」的开工卡。
+      const guide = await entry.locator('.ct-ai-empty-text').innerText();
+      expect(guide.length).toBeLessThanOrEqual(30);
+      await expect(entry.locator('.ct-ai-empty-link')).toHaveText('我先写');
+      await expect(page.locator('.ct-kickoff')).toHaveCount(0);
+
+      const input = page.locator('textarea.ct-ai-textarea');
+      await expect(input).toHaveAttribute('placeholder', /这一章的要求或想法/);
+      // 空章不摆写手的默认建议（「接着上一段往下写」在这里不成立）。
+      await expect(page.locator('.ct-ai-suggestions')).toHaveCount(0);
+
+      const chips = page.locator('.ct-entry-chips .ct-chip');
+      await expect(chips).toHaveCount(2);
+      await expect(chips.first()).toHaveText('按现有人设写开篇');
+      await chips.first().click();
+      await expect(input).toHaveValue('按现有人设写开篇');
+      // 填入不发送：对话里仍然空着。
+      await expect(page.locator('.ct-msg')).toHaveCount(0);
+      // 主按钮在空章叫「开写」，有内容才可点。
+      const start = page.getByRole('button', { name: '开写' });
+      await expect(start).toBeEnabled();
+      await input.fill('');
+      await expect(start).toBeDisabled();
+      await shot(page, `empty-entry-${vp.name}.png`);
+    });
+
+    test('生成完直接写入：不点任何按钮，正文出现且无待定稿横条', async ({ page }) => {
+      await mockChat(page, CHAPTER_EVENTS);
+      await page.locator('textarea.ct-ai-textarea').fill('写一场雪夜追捕，别用回忆。');
+      await page.getByRole('button', { name: '开写' }).click();
+
+      // 正文自动出现：生成的每一段都在编辑器里。
+      await expect(page.locator('[data-block-id]')).toHaveCount(2);
+      const values = await page
+        .locator('textarea[placeholder="正文…"]')
+        .evaluateAll((nodes) => nodes.map((node) => node.value));
+      expect(values).toEqual(GENERATED.split('\n\n'));
+
+      // 正文里不再有待定稿横条 / 逐段待定稿标签。
+      await expect(page.locator('.ct-inline-bar')).toHaveCount(0);
+      await expect(page.locator('[data-draft-paragraph]')).toHaveCount(0);
+      await expect(page.locator('.ct-draft-line')).toHaveCount(0);
+
+      // 右栏只留一行结果（reason），不重复正文。
+      const right = page.locator('.ct-col-right');
+      await expect(right.locator('.ct-chapter-result')).toContainText('按这一章的要求写开篇');
+      await expect(right.locator('.ct-action-body')).toHaveCount(0);
+      await expect(page.locator('.ant-message').last()).toContainText('已写入正文');
+      await shot(page, `written-${vp.name}.png`);
+    });
+
+    test('⋯ 菜单撤销这次写入：正文回到生成前，刷新不重写', async ({ page }) => {
+      await mockChat(page, CHAPTER_EVENTS);
+      await page.locator('textarea.ct-ai-textarea').fill('写一场雪夜追捕。');
+      await page.getByRole('button', { name: '开写' }).click();
+      await expect(page.locator('[data-block-id]')).toHaveCount(2);
+
+      // 撤销入口只在这一次写入仍生效时出现。
+      await page.locator('button[aria-label="更多章节操作"]').click();
+      await page.locator('.ant-dropdown-menu-item:has-text("撤销这次写入")').click();
+
+      await expect(page.locator('[data-block-id]')).toHaveCount(0);
+      // 撤销之后菜单项消失：没有可撤销的写入了。
+      await page.locator('button[aria-label="更多章节操作"]').click();
+      await expect(
+        page.locator('.ant-dropdown-menu-item:has-text("撤销这次写入")')
+      ).toHaveCount(0);
+      await shot(page, `reverted-${vp.name}.png`);
+
+      // 刷新：正文保持生成前状态，不会再被自动写一遍。
+      // 刷新后页面会回到默认章节（章节选择不落 URL），点回这一章再断言。
+      const activeTitle = await page.locator('.ct-chapter-title').inputValue();
+      await page.reload();
+      await expect(page.locator('.ct-chapter-title')).toBeVisible();
+      await page.locator('.ct-tree-label', { hasText: activeTitle }).first().click();
+      await expect(page.locator('.ct-chapter-title')).toHaveValue(activeTitle);
+      await page.locator('.ct-role-tab', { hasText: '写手' }).click();
+      await expect(page.locator('[data-block-id]')).toHaveCount(0);
+      await expect(page.locator('.ct-inline-bar')).toHaveCount(0);
+      // 刷新后撤销项也不会再冒出来（写入记录是「已撤销」）。
+      await page.locator('button[aria-label="更多章节操作"]').click();
+      await expect(
+        page.locator('.ant-dropdown-menu-item:has-text("撤销这次写入")')
+      ).toHaveCount(0);
+    });
+  });
+}

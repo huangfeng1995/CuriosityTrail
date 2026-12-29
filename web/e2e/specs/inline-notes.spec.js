@@ -5,7 +5,7 @@
 // 覆盖四件事：
 //   ① 布局：1440 / 760 都没有横向溢出，批注气泡在文档流里、不遮正文；
 //      760 是移动单栏 + 底部抽屉。
-//   ② 结构：右栏只剩一行「本轮 N 条批注在正文」，不再铺整章卡片列表；
+//   ② 结构：批注只在正文里（折叠一行 + 展开气泡），右栏不再有计数行与卡片列表；
 //      批注标记落在正文对应段落上。
 //   ③ 失败路径：没有可用 provider 时点「接受这一处」，先出现 loading，
 //      再出错误提示与「重试」，正文与待定稿一个字符都不变。
@@ -26,6 +26,15 @@ const {
 } = require('../../server/test/fixtures/inlineNotesSeed');
 
 const PHONE = process.env.E2E_PHONE || '13700000000';
+
+/** 走查截图只留在任务工作区 / 共享目录，不进仓库。 */
+async function shot(page, name) {
+  const dir = process.env.E2E_SHOT_DIR || require('os').tmpdir();
+  const fs = require('fs');
+  fs.mkdirSync(dir, { recursive: true });
+  await page.screenshot({ path: require('path').join(dir, name), fullPage: false });
+}
+
 
 // 直写 / 改角色都要落到 webServer 用的那个临时库上，必须先设 DATA_DIR。
 process.env.DATA_DIR = path.join(__dirname, '..', '.tmp', 'data');
@@ -48,7 +57,19 @@ async function resetChapter(page) {
  */
 async function openWithNotes(page) {
   await resetChapter(page);
-  await page.goto(`/works/${fixture().work.id}`);
+  // 把这一章的会话指针直接指到造数会话：别的用例也会在这个作品下建会话，
+  // 依赖「最近一条会话」的兜底会让批注用例时有时无。
+  const f = fixture();
+  await page.addInitScript(
+    ({ workId, chapterId, conversationId }) => {
+      localStorage.setItem(
+        'ct.chat.chapter.v1',
+        JSON.stringify({ [workId]: { [chapterId]: { id: conversationId } } })
+      );
+    },
+    { workId: f.work.id, chapterId: f.chapter.id, conversationId: f.notesConversationId }
+  );
+  await page.goto(`/works/${f.work.id}`);
   await expect(page.locator('.ct-chapter-title')).toBeVisible();
   await expect(page.locator('[data-block-id]')).toHaveCount(3);
   // 正文批注条（窄屏下沟槽标记会隐藏，批注条始终在）。
@@ -188,15 +209,17 @@ test.describe('正文批注 @1440', () => {
   test('布局：无横向溢出，气泡不遮正文', async ({ page }) => {
     await expectNoHorizontalOverflow(page, '1440');
     const bubble = await openNoteBubble(page);
-    await expect(bubble).toContainText(SEED_ANCHOR_QUOTE);
+    // 气泡不再重复原句（句子就在上方一行），只放意见与改法。
+    await expect(bubble.locator('.ct-note-text')).toContainText('砸出');
+    await expect(bubble.locator('.ct-note-act', { hasText: '接受这一处' })).toBeVisible();
     await expectNoHorizontalOverflow(page, '1440（气泡展开）');
     await expectBubbleNotCoveringText(page);
   });
 
-  test('结构：右栏只有一行计数，正文有批注标记', async ({ page }) => {
-    // 右栏：一行「本轮 N 条批注在正文」+ 跳转，不再铺整章卡片列表。
+  test('结构：批注只在正文，右栏不再重复计数', async ({ page }) => {
+    // 右栏不再有「本轮 N 条批注在正文」指路行，也不铺整章卡片列表。
     const right = page.locator('.ct-col-right');
-    await expect(right.locator('.ct-notes-line')).toContainText('本轮 1 条批注在正文');
+    await expect(right.locator('.ct-notes-line')).toHaveCount(0);
     await expect(right.locator('.ct-finding-list')).toHaveCount(0);
     await expect(right.locator('.ct-finding')).toHaveCount(0);
     await expect(right.locator('.ct-note-card')).toHaveCount(0);
@@ -206,8 +229,13 @@ test.describe('正文批注 @1440', () => {
     await expect(target).toHaveClass(/has-findings/);
     await expect(page.locator('[data-block-id="blk-rain-1"]')).not.toHaveClass(/has-findings/);
     await expect(page.locator('[data-block-id="blk-rain-3"]')).not.toHaveClass(/has-findings/);
+    // 折叠行：严重度 + ≤40 字意见 + 展开箭头，其余信息展开后才出现。
+    const strip = page.locator('.ct-inline-notes .ct-inline-note-strip');
+    await expect(strip).toContainText('批注 1');
     const chip = page.locator('.ct-inline-notes .ct-note-chip').first();
-    await expect(chip.locator('.ct-note-chip-mark')).toHaveText('1');
+    await expect(chip.locator('.ct-note-sev')).toHaveText(/硬伤|建议/);
+    await expect(chip.locator('.ct-note-chip-arrow')).toBeVisible();
+    await expect(page.locator('.ct-inline-note-bubble')).toHaveCount(0);
 
     // 点沟槽标记：正文里画出这一句的区间高亮。
     await target.locator('.ct-block-finding-trigger').click();
@@ -237,7 +265,7 @@ test.describe('正文批注 @760', () => {
 
     // 气泡展开后仍在文档流里，不遮正文，也不撑出横向滚动。
     const bubble = await openNoteBubble(page);
-    await expect(bubble).toContainText(SEED_ANCHOR_QUOTE);
+    await expect(bubble.locator('.ct-note-text')).toContainText('砸出');
     await expectNoHorizontalOverflow(page, '760（气泡展开）');
     await expectBubbleNotCoveringText(page);
 
@@ -362,7 +390,10 @@ test.describe('接受这一处：成功路径', () => {
       // 已接受的那一处仍留在正文：左侧标记 + 「已改」气泡，点开有撤销入口。
       const targetBlock = page.locator('[data-block-id="blk-rain-2"]');
       await expect(targetBlock).toHaveClass(/has-findings/);
-      await expect(page.locator('.ct-inline-notes .ct-note-chip').first()).toContainText('已改');
+      // 折叠行不再写状态字：状态靠 is-accepted 与块上的「已按这处改过」表达。
+      await expect(page.locator('.ct-inline-notes .ct-note-chip').first()).toHaveClass(
+        /is-accepted/
+      );
       await targetBlock.locator('.ct-block-finding-trigger').hover();
       const acceptedPop = page.locator('.ant-popover').last();
       await expect(acceptedPop).toContainText('已按这处改过');
@@ -402,7 +433,7 @@ test.describe('接受这一处：成功路径', () => {
     }
   });
 
-  test('afterText 被手改：归档到左栏「已处理」并提示撤销用 ⌘Z', async ({ page }) => {
+  test('afterText 被手改：批注不静默丢，⋯ 里提示已失效', async ({ page }) => {
     const fake = await startFakeOllama(SEED_REPLACEMENT);
     try {
       await setAiConfig(page, {
@@ -418,11 +449,10 @@ test.describe('接受这一处：成功路径', () => {
 
       // 手改这一段，让 afterText 也对不上：批注不能静默消失。
       await target.fill('陈默把伞收了，这一段后来被作者手改过。');
-      await page.locator('.ct-panel-tab:has-text("标注")').click();
-      const archive = page.locator('.ct-annot-archive');
-      await expect(archive).toBeVisible();
-      await expect(archive).toContainText('已处理');
-      await expect(archive).toContainText('无法自动定位，撤销请用');
+      // v1.5 起左栏「标注」面板已移除：失效批注只在章节「⋯」里报一个数。
+      await page.locator('button[aria-label="更多章节操作"]').click();
+      const menu = page.locator('.ant-dropdown-menu').last();
+      await expect(menu).toContainText(/\d+ 条批注已失效/);
     } finally {
       await setAiConfig(page, {
         provider: 'deepseek',
@@ -463,3 +493,62 @@ test.describe('接受这一处：成功路径', () => {
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// 拒绝已改写的批注：先逐字还原原句，再标记不改（v1.5 批次 4）
+// ---------------------------------------------------------------------------
+
+for (const vp of [
+  { name: '1440', width: 1440, height: 900 },
+  { name: '1080', width: 1080, height: 1920 },
+]) {
+  test.describe(`拒绝已改写的批注 @${vp.name}`, () => {
+    test.use({ viewport: { width: vp.width, height: vp.height } });
+
+    test.beforeEach(async () => {
+      // 「拒绝」会把 verdict 落进 finding_reviews；两档视口共用同一条造数消息，
+      // 第一档跑完第二档就看不到这条待办批注了。每条用例开始前清掉服务端记录。
+      await db.ready;
+      await db.run('DELETE FROM finding_reviews WHERE message_id = ?', [
+        fixture().notesMessageId,
+      ]);
+    });
+
+    test('接受后再拒绝：原句逐字还原，三段都回到生成前', async ({ page }) => {
+      const fake = await startFakeOllama(SEED_REPLACEMENT);
+      try {
+        await setAiConfig(page, {
+          provider: 'ollama',
+          ollama: { baseUrl: fake.url, model: 'qwen2.5:7b' },
+        });
+
+        await openWithNotes(page);
+        const before = await blockTexts(page);
+
+        // 1) 接受这一处：只替换锚定句。
+        const bubble = await openNoteBubble(page);
+        await bubble.locator('button', { hasText: '接受这一处' }).click();
+        const target = page.locator('textarea[placeholder="正文…"]').nth(1);
+        await expect(target).toHaveValue('陈默把伞收了，' + SEED_REPLACEMENT + '。');
+        await shot(page, `notes-accepted-${vp.name}.png`);
+
+        // 2) 拒绝：正文里那一句要逐字回到原句，不是只打个标记。
+        const reopened = page.locator('.ct-inline-note-bubble');
+        await expect(reopened.locator('.ct-note-act', { hasText: '拒绝' })).toBeVisible();
+        await reopened.locator('.ct-note-act', { hasText: '拒绝' }).click();
+
+        await expect(target).toHaveValue('陈默把伞收了，' + SEED_ANCHOR_QUOTE + '。');
+        assert.deepStrictEqual(await blockTexts(page), before, '拒绝后正文必须逐字回到生成前');
+        // 批注被标为不改，折叠行随之收起。
+        await expect(page.locator('.ct-inline-notes .ct-note-chip')).toHaveCount(0);
+        await shot(page, `notes-rejected-${vp.name}.png`);
+      } finally {
+        await setAiConfig(page, {
+          provider: 'deepseek',
+          ollama: { baseUrl: 'http://127.0.0.1:1', model: 'qwen2.5:7b' },
+        });
+        await fake.close();
+      }
+    });
+  });
+}

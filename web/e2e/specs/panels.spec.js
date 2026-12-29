@@ -1,6 +1,6 @@
 'use strict';
 
-// 左栏面板：情节卡 / 版本历史 / 写作进度 / 一致性检查。
+// 左栏面板：情节卡 / 写作进度 / 一致性检查。
 
 const { test, expect } = require('@playwright/test');
 const { fixture, button, openTab, activePane } = require('../helpers');
@@ -37,18 +37,8 @@ test.describe('左栏面板', () => {
     expect(cards.some((c) => c.title === 'E2E 情节卡')).toBe(true);
   });
 
-  test('版本历史：手动存档出现在列表', async ({ page }) => {
-    // 历史版本收在章节头的「⋯」里
-    await page.locator('button[aria-label="更多章节操作"]').click();
-    await page.locator('.ant-dropdown-menu-item:has-text("历史版本")').click();
-    const drawer = page.locator('.ant-drawer').last();
-    await expect(drawer).toBeVisible();
-
-    await drawer.getByPlaceholder('给这一版起个名字，如「第三章结尾定稿」').fill('E2E 存档');
-    await button(drawer, '存档').click();
-    await expect(drawer.getByText('E2E 存档').first()).toBeVisible();
-    await expect(drawer.getByText('手动').first()).toBeVisible();
-  });
+  // 「历史版本」不再放在写作页的章节「⋯」里（v1.5 把低频入口撤出正文页），
+  // 所以这里不再有用例能点开那个抽屉；功能与接口都保留，入口留给后续的设置页。
 
   test('作品：在设置「作品」里设置目标字数', async ({ page }) => {
     const f = fixture();

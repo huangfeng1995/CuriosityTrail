@@ -1,8 +1,8 @@
 /**
- * 待定稿持久化契约：notes / version / chapterMode 与老草稿降级。
+ * 整章落笔契约：version / chapterMode 与老草稿降级。
  *
- * 刷新后回放不能把 overwrite 当 append 落笔，也不能因为老 staged 缺
- * notes 字段而抛错。
+ * 生成完直接写入正文之后，待定稿不再可编辑；这里只锁「写进正文」这一步的
+ * 口径：老数据缺 notes/version 不能抛错，overwrite 不能退化成 append。
  */
 
 import test from 'node:test';
@@ -12,10 +12,6 @@ import {
   DRAFT_SCHEMA_VERSION,
   createDraft,
   normalizeStaged,
-  setStagedNote,
-  clearStagedNote,
-  setStagedParagraphText,
-  stagedParagraphText,
   applyDraftToBlocks,
 } from '../src/components/Assistant/draftParagraphs.js';
 import { planDraftPlacement } from '../src/components/Editor/draftPlacement.js';
@@ -41,26 +37,6 @@ test('normalizeStaged：旧草稿缺 notes/version 时降级补齐', () => {
   assert.equal(normalizeStaged({ paragraphs: null }), null);
 });
 
-test('setStagedNote / clearStagedNote：只改本地状态，不改原对象', () => {
-  const draft = createDraft(TEXT);
-  const marked = setStagedNote(draft, 'a1:f1:0', { status: 'accepted', afterText: '改后' });
-  assert.equal(marked.notes['a1:f1:0'].status, 'accepted');
-  assert.deepEqual(draft.notes, {});
-
-  const cleared = clearStagedNote(marked, 'a1:f1:0');
-  assert.deepEqual(cleared.notes, {});
-});
-
-test('setStagedParagraphText：手动编辑原语保留其它字段', () => {
-  const draft = setStagedNote(createDraft(TEXT), 'n1', { status: 'failed' });
-  const next = setStagedParagraphText(draft, 'p1', '风停了。');
-  assert.equal(stagedParagraphText(next, 'p1'), '风停了。');
-  assert.equal(stagedParagraphText(draft, 'p1'), '风从门缝里钻进来。');
-  assert.equal(next.notes.n1.status, 'failed');
-  assert.equal(next.version, draft.version);
-  assert.equal(stagedParagraphText(next, '不存在'), null);
-});
-
 test('chapterMode 随 staged 保留：overwrite 不会退化成 append', () => {
   const draft = createDraft(TEXT, { chapterMode: 'overwrite' });
   const persisted = JSON.parse(JSON.stringify(normalizeStaged(draft)));
@@ -81,4 +57,15 @@ test('chapterMode 随 staged 保留：overwrite 不会退化成 append', () => {
   const plan = planDraftPlacement(oldBlocks, 'append', '', persisted.chapterMode);
   assert.equal(plan.overwrite, true);
   assert.deepEqual(plan.base, []);
+});
+
+test('落笔：写入不改动传进来的旧块数组（撤销快照逐字可信）', () => {
+  const oldBlocks = [
+    { id: 'b1', type: 'paragraph', content: '旧的正文。' },
+    { id: 'b2', type: 'paragraph', content: '旧的第二段。' },
+  ];
+  const snapshot = JSON.parse(JSON.stringify(oldBlocks));
+  const result = applyDraftToBlocks(oldBlocks, createDraft(TEXT), 'append', '');
+  assert.deepEqual(oldBlocks, snapshot);
+  assert.equal(result.blocks.length, 4);
 });

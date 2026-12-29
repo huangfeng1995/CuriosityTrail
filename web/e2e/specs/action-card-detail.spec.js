@@ -19,7 +19,9 @@ const META_EVENTS = [
   {
     type: 'action',
     content: '庙门半掩，主角在门槛外停了停。',
-    action: 'append',
+    // 用 comment 而不是 append：整章 append 现在生成完直接写进正文，
+    // 右栏只留一行 reason，不再有卡片头/详情入口可点。
+    action: 'comment',
     target: '',
     reason: '按节拍表写第二组',
     citations: [],
@@ -60,7 +62,7 @@ const PLAIN_EVENTS = [
   {
     type: 'action',
     content: '他推开门。',
-    action: 'append',
+    action: 'comment',
     target: '',
     reason: '',
     citations: [],
@@ -91,9 +93,10 @@ async function mockChat(page, events, captured) {
 
 async function openWorkspace(page) {
   const f = fixture();
-  // 和 writing.spec 一样，先把 fixture 章节重置成单个空段落块
+  // 和 writing.spec 一样，先把 fixture 章节重置成单个段落块。
+  // 必须有正文：空章会走「写下要求 → 开写」入口，发送按钮变成「开写」。
   await page.request.put(`/api/chapters/${f.chapter.id}`, {
-    data: { blocks: [{ id: 'blk-e2e', type: 'paragraph', content: '' }] },
+    data: { blocks: [{ id: 'blk-e2e', type: 'paragraph', content: '开头一句。' }] },
   });
   await page.goto(`/works/${f.work.id}`);
   await expect(page.locator('.ct-chapter-title')).toBeVisible();

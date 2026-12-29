@@ -134,67 +134,10 @@ export function normalizeStaged(staged) {
   };
 }
 
-/** 读一段的当前文本；段落不存在时返回 null。 */
-export function stagedParagraphText(staged, paragraphId) {
-  const list = staged && Array.isArray(staged.paragraphs) ? staged.paragraphs : [];
-  const hit = list.find((item) => item && item.id === paragraphId);
-  return hit ? String(hit.text || '') : null;
-}
-
-/** 改一段的文本（返回新的待定稿，不改原对象）。 */
-export function setStagedParagraphText(staged, paragraphId, nextText) {
-  const normalized = normalizeStaged(staged);
-  if (!normalized) return normalized;
-  return {
-    ...normalized,
-    paragraphs: normalized.paragraphs.map((item) =>
-      item && item.id === paragraphId ? { ...item, text: String(nextText ?? '') } : item
-    ),
-  };
-}
-
-/**
- * 记一条批注的本地状态。
- *
- * 优先级：本地 note > payload.handled > review.verdict > locate.status。
- * 这里只写本地这一层，合并规则在 inlineNotes 里。
- */
-export function setStagedNote(staged, noteId, patch) {
-  const normalized = normalizeStaged(staged);
-  if (!normalized || !noteId) return normalized;
-  const prev = normalized.notes[noteId] || {};
-  return {
-    ...normalized,
-    notes: { ...normalized.notes, [noteId]: { ...prev, ...(patch || {}) } },
-  };
-}
-
-/** 清掉一条批注的本地状态（撤销替换后回到未处理）。 */
-export function clearStagedNote(staged, noteId) {
-  const normalized = normalizeStaged(staged);
-  if (!normalized || !noteId) return normalized;
-  if (!Object.prototype.hasOwnProperty.call(normalized.notes, noteId)) return normalized;
-  const notes = { ...normalized.notes };
-  delete notes[noteId];
-  return { ...normalized, notes };
-}
-
-
 /** 被接受的段落。 */
 export function acceptedParagraphs(draft) {
   const list = draft && Array.isArray(draft.paragraphs) ? draft.paragraphs : [];
   return list.filter((item) => item && item.accepted && (item.text || item.type === 'scene_break'));
-}
-
-/** 待定稿统计：总段数、接受段数、接受部分的可读字数（不含空白）。 */
-export function draftStats(draft) {
-  const list = draft && Array.isArray(draft.paragraphs) ? draft.paragraphs : [];
-  const accepted = acceptedParagraphs(draft);
-  const chars = accepted.reduce(
-    (sum, item) => sum + String(item.text || '').replace(/\s/g, '').length,
-    0
-  );
-  return { total: list.length, accepted: accepted.length, chars };
 }
 
 /** 段落 → 块（保留类型与说话人）。 */
@@ -257,25 +200,5 @@ export function applyDraftToBlocks(blocks, draft, action, target, chapterMode = 
     insertedIds: newBlocks.map((block) => block.id),
     accepted: newBlocks.length,
     chars,
-  };
-}
-
-/** 勾选/取消一段（返回新的待定稿，不改原对象）。 */
-export function toggleParagraph(draft, paragraphId) {
-  if (!draft || !Array.isArray(draft.paragraphs)) return draft;
-  return {
-    ...draft,
-    paragraphs: draft.paragraphs.map((item) =>
-      item.id === paragraphId ? { ...item, accepted: !item.accepted } : item
-    ),
-  };
-}
-
-/** 全部接受 / 全部拒绝。 */
-export function setAllAccepted(draft, accepted) {
-  if (!draft || !Array.isArray(draft.paragraphs)) return draft;
-  return {
-    ...draft,
-    paragraphs: draft.paragraphs.map((item) => ({ ...item, accepted: Boolean(accepted) })),
   };
 }

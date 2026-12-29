@@ -16,6 +16,7 @@ import {
   autofillChapterTask,
   isTaskReady,
   summarizeTask,
+  taskFromPrompt,
   taskToMessage,
   taskPayload,
   DEFAULT_TARGET_WORDS,
@@ -117,4 +118,61 @@ test('提交字段：空值不提交，字数转成数字', () => {
   });
   assert.deepStrictEqual(payload, { what: '告别', targetWords: 2800, mustAvoid: '不要雨雪' });
   assert.strictEqual(taskPayload(emptyChapterTask()), null, '一项都没填就不带这个字段');
+});
+
+/* ---------- 空章入口：输入框那一句就是任务书的 what ---------- */
+
+test('空章入口：输入覆盖 what，先补齐目标字数与在场人', () => {
+  const task = taskFromPrompt({
+    task: emptyChapterTask(),
+    prompt: '  写一场雪夜追捕，别用回忆  ',
+    chapter: { id: 'c2', seq: 2, outline: '本章：杨平在司马府门前告别。' },
+    work,
+  });
+  // 作者刚写的要求优先于本章大纲：大纲只用来补空字段。
+  assert.strictEqual(task.what, '写一场雪夜追捕，别用回忆');
+  assert.strictEqual(task.targetWords, 3200);
+  assert.strictEqual(task.cast, '杨平、司马朗');
+});
+
+test('空章入口：不要求是正文，提示词原样进入 what', () => {
+  const task = taskFromPrompt({
+    task: emptyChapterTask(),
+    prompt: '按现有人设写开篇',
+    chapter: { id: 'c2', seq: 2 },
+    work: { ...work, outline: '' },
+  });
+  assert.strictEqual(task.what, '按现有人设写开篇');
+});
+
+test('空章入口：作者已填的其它字段保留', () => {
+  const filled = {
+    ...emptyChapterTask(),
+    cast: '杨平',
+    tone: '冷硬',
+    targetWords: '1500',
+    mustKeep: '抄本',
+  };
+  const task = taskFromPrompt({
+    task: filled,
+    prompt: '从屋顶翻出去',
+    chapter: { id: 'c2', seq: 2, outline: '本章：杨平在司马府门前告别。' },
+    work,
+  });
+  assert.strictEqual(task.what, '从屋顶翻出去');
+  assert.strictEqual(task.cast, '杨平');
+  assert.strictEqual(task.tone, '冷硬');
+  assert.strictEqual(task.targetWords, '1500');
+  assert.strictEqual(task.mustKeep, '抄本');
+});
+
+test('空章入口：开了任务书就能直接开写（what 非空即就绪）', () => {
+  const task = taskFromPrompt({
+    task: null,
+    prompt: '先来一段雪夜场景',
+    chapter: { id: 'c2', seq: 2 },
+    work,
+  });
+  assert.strictEqual(isTaskReady(task), true);
+  assert.ok(taskToMessage(task).includes('先来一段雪夜场景'));
 });

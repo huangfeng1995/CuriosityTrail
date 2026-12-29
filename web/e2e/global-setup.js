@@ -78,7 +78,7 @@ async function seedNotesConversation(work, chapter) {
     ]
   );
 
-  return { notesBlocks: SEED_BLOCKS };
+  return { notesBlocks: SEED_BLOCKS, conversationId, messageId };
 }
 
 async function main() {
@@ -156,6 +156,10 @@ async function main() {
         materialSnippet: '雨水顺着伞骨往下淌，在青石板上砸出一串细响',
         // 正文批注造数用的三个段落，inline-notes.spec 重置章节时要用。
         notesBlocks: notes.notesBlocks,
+        // 造数会话 id：inline-notes 直接把章节指针指到它，避免依赖
+        // 「最近一条会话」的兜底（别的用例也会在这个作品下建会话）。
+        notesConversationId: notes.conversationId,
+        notesMessageId: notes.messageId,
       },
       null,
       2

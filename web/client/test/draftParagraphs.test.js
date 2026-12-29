@@ -14,9 +14,6 @@ import {
   splitDraftParagraphs,
   classifyParagraph,
   applyDraftToBlocks,
-  toggleParagraph,
-  setAllAccepted,
-  draftStats,
 } from '../src/components/Assistant/draftParagraphs.js';
 
 const SAMPLE = [
@@ -73,13 +70,14 @@ test('落块：只写被接受的段落，块数 = 接受数', () => {
 });
 
 test('落块：拒绝的段落既不产生块，也不进正文', () => {
-  const draft = setAllAccepted({ paragraphs: splitDraftParagraphs(SAMPLE) }, false);
-  const kept = toggleParagraph(toggleParagraph(draft, 'p1'), 'p2');
-  const stats = draftStats(kept);
-  assert.strictEqual(stats.accepted, 2);
-
+  // 生成完直接写入：被拒绝的段落以 accepted=false 的形式留在草稿里，
+  // 落笔时跳过它们（块数 = 接受数）。
+  const paragraphs = splitDraftParagraphs(SAMPLE).map((item) =>
+    ['p3', 'p5'].includes(item.id) ? { ...item, accepted: false } : item
+  );
+  const kept = { paragraphs };
   const result = applyDraftToBlocks([], kept, 'append', '');
-  assert.strictEqual(result.blocks.length, 2);
+  assert.strictEqual(result.blocks.length, 3);
   const joined = result.blocks.map((block) => block.content).join('');
   assert.ok(joined.includes('雪落在库房外的青砖上'));
   assert.ok(joined.includes('谁在里头'));
@@ -88,7 +86,9 @@ test('落块：拒绝的段落既不产生块，也不进正文', () => {
 });
 
 test('落块：全部拒绝时返回 null，不写空章', () => {
-  const draft = setAllAccepted({ paragraphs: splitDraftParagraphs(SAMPLE) }, false);
+  const draft = {
+    paragraphs: splitDraftParagraphs(SAMPLE).map((item) => ({ ...item, accepted: false })),
+  };
   assert.strictEqual(applyDraftToBlocks([], draft, 'append', ''), null);
 });
 
@@ -169,14 +169,4 @@ test('落块：target 找不到时落到末尾，不丢内容', () => {
     '不存在的块'
   );
   assert.strictEqual(result.blocks[result.blocks.length - 1].content, '补一段。');
-});
-
-test('统计：接受段数与字数随勾选变化', () => {
-  const draft = { paragraphs: splitDraftParagraphs(SAMPLE) };
-  const before = draftStats(draft);
-  const after = draftStats(toggleParagraph(draft, 'p1'));
-  assert.strictEqual(after.accepted, before.accepted - 1);
-  assert.ok(after.chars < before.chars);
-  // 原对象不被修改：勾选返回新对象
-  assert.strictEqual(draft.paragraphs[0].accepted, true);
 });
