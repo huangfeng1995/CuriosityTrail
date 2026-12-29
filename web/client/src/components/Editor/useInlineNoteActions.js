@@ -30,7 +30,7 @@ import {
  *     找不到或有多处相同句子就失败、批注回到未处理；
  *   - 同一块同一时刻只允许一个在途请求，其他按钮禁用。
  */
-export default function useInlineNoteActions({ model, chapterDraft }) {
+export default function useInlineNoteActions({ model }) {
   const { blocks, messages, chapter, dispatch, replaceBlockWithHistory } = useWorkspace();
   const { message: toast } = AntApp.useApp();
   const [inFlight, setInFlight] = useState({});
@@ -262,7 +262,6 @@ export default function useInlineNoteActions({ model, chapterDraft }) {
                 afterText: payload.afterText,
               });
             }
-            chapterDraft?.clearNote?.(note.noteId);
             undoStackRef.current.push({
               noteId: note.noteId,
               reviewKey: note.reviewKey || '',
@@ -309,7 +308,6 @@ export default function useInlineNoteActions({ model, chapterDraft }) {
       blocks,
       chapter?.id,
       chapter?.work_id,
-      chapterDraft,
       clearBusy,
       currentTextOf,
       inFlight,
@@ -348,7 +346,6 @@ export default function useInlineNoteActions({ model, chapterDraft }) {
       });
     }
     // staged 上可能还压着上一次的失败状态，清掉才不会盖住「已改」。
-    if (current.noteId) chapterDraft?.clearNote?.(current.noteId);
 
     undoStackRef.current.push({
       noteId: current.noteId,
@@ -362,7 +359,7 @@ export default function useInlineNoteActions({ model, chapterDraft }) {
 
     setPreview(null);
     toast.success('已采用这一版');
-  }, [blocks, chapter?.id, chapterDraft, preview, recordAiChanges, replaceBlockWithHistory, toast]);
+  }, [blocks, chapter?.id, preview, recordAiChanges, replaceBlockWithHistory, toast]);
 
   const closePreview = useCallback(() => setPreview(null), []);
 
@@ -401,11 +398,10 @@ export default function useInlineNoteActions({ model, chapterDraft }) {
         text.slice(0, range.start) + beforeText + text.slice(range.end);
       replaceBlockWithHistory(item.blockId, { content: nextText });
       if (index >= 0) stack.splice(index, 1);
-      chapterDraft?.clearNote?.(note.noteId);
       restoreChapterReview(chapter?.id, note.reviewKey);
       toast.info('已还原这一处');
     },
-    [chapter?.id, chapterDraft, currentTextOf, itemOf, replaceBlockWithHistory, toast]
+    [chapter?.id, currentTextOf, itemOf, replaceBlockWithHistory, toast]
   );
 
   /**
@@ -495,11 +491,10 @@ export default function useInlineNoteActions({ model, chapterDraft }) {
       if (!note?.reviewKey) return false;
       if (note.status === 'accepted') return false;
       restoreChapterReview(chapter?.id, note.reviewKey);
-      chapterDraft?.clearNote?.(note.noteId);
       toast.info('已恢复为未处理');
       return true;
     },
-    [chapter?.id, chapterDraft, toast]
+    [chapter?.id, toast]
   );
 
   return {

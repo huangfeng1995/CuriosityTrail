@@ -3,8 +3,6 @@ import { Button, Spin } from 'antd';
 import { Bookmark, BookmarkCheck } from 'lucide-react';
 import ActionCard from './ActionCard';
 import CitationBadge from './CitationBadge';
-import { draftStats } from './draftParagraphs';
-import { isChapterReplyDiscarded } from './useChapterDraft';
 import MemoryPanel from './MemoryPanel';
 import { panelVisible, regenerateEnabled } from './memoryView';
 import PlanPauseCard from './PlanPauseCard';
@@ -74,16 +72,8 @@ export default function MessageList({
   sending,
   onApply,
   onRevert,
-  // 整章待定稿：勾选、全选、写入、撤销。
-  onToggleDraft,
-  onSetAllDraft,
-  onApplyDraft,
-  onRevertDraft,
-  onOpenFullDraft,
-  onRewriteDraftParagraph,
-  onDiscardDraft,
-  onOpenTaskSheet,
-  onHandoffDraftWriter,
+  // 整章回复写入失败时，这一条消息下的「重试写入」。
+  onRetryWrite,
   onExcludeMemory,
   onRegenerate,
   onRemember,
@@ -91,7 +81,6 @@ export default function MessageList({
   // inlineNotes 的按消息批注（右栏只显示一行计数与跳转）。
   notesByMessage,
   onOpenNote,
-  onOpenDraft,
   chapterSeq,
   currentChapterId,
   activeFindingKey,
@@ -249,29 +238,6 @@ export default function MessageList({
                 </div>
               )}
 
-              {/* 整章草稿的操作入口已收进正文折叠条：右栏只留一行指路，
-                  不再摆一排全接受/放弃/写入按钮。 */}
-              {msg.staged && (() => {
-                const stats = draftStats(msg.staged);
-                const applied = !!msg.draftApplied;
-                return (
-                  <div className={`ct-draft-line${applied ? ' is-applied' : ''}`}>
-                    <span className="ct-draft-line-text">
-                      {applied
-                        ? `整章已写入正文 · ${stats.total} 段`
-                        : `整章草稿在正文 · 接受 ${stats.accepted}/${stats.total} 段`}
-                    </span>
-                    <button
-                      type="button"
-                      className="ct-draft-line-link"
-                      onClick={() => onOpenDraft?.(msg)}
-                    >
-                      去看
-                    </button>
-                  </div>
-                );
-              })()}
-
               {msg.action && msg.action !== 'none' ? (
                 <>
                   {/* 会话跨章保留：旧章的卡片还在，但不能落进当前章。
@@ -286,15 +252,8 @@ export default function MessageList({
                     content={msg.content}
                     reason={msg.reason}
                     applied={msg.applied}
-                    // 已进入待定稿的回复不走 ActionCard 的直接应用：
-                    // 落笔入口只有一个，避免两条路径写出两份正文。
-                    // 已经写入或已放弃的整章回复也不再铺回右栏：
-                    // 正文在中间，右栏只留交互。
-                    staged={
-                      Boolean(msg.staged) ||
-                      isChapterReplyDiscarded(currentChapterId, msg) ||
-                      (isChapterScaleReply(msg) && Boolean(msg.applied))
-                    }
+                    // 整章回复不再走卡片的「应用到正文」：生成完已经直接写进正文。
+                    staged={Boolean(msg.staged) || isChapterScaleReply(msg)}
                     onApply={() => onApply?.(msg)}
                     onRevert={() => onRevert?.(msg)}
                     findings={findingsByMessage?.get(msg.id) || []}
@@ -330,6 +289,16 @@ export default function MessageList({
                     {(msg.content || '').trim()}
                   </div>
                 ) : null
+              )}
+              {/* 整章写入失败：只在这一条下面留一个文字入口，不额外摆按钮。 */}
+              {msg.writeError && (
+                <button
+                  type="button"
+                  className="ct-retry-write"
+                  onClick={() => onRetryWrite?.(msg)}
+                >
+                  重试写入
+                </button>
               )}
               <div className="ct-msg-foot">
                 <RememberButton msg={msg} onRemember={onRemember} />

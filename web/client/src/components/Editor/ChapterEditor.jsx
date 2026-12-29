@@ -10,6 +10,7 @@ import {
   FileTextOutlined,
   NodeIndexOutlined,
   DownOutlined,
+  RollbackOutlined,
 } from '@ant-design/icons';
 import { Maximize2, Minimize2 } from 'lucide-react';
 import { useWorkspace } from '../../store/workspace';
@@ -26,8 +27,6 @@ const MIN_OUTLINE_CHARS = 40;
 import Block from './Block';
 import BlockPalette from './BlockPalette';
 import BlockToolbar, { ACTIONS as INLINE_ACTIONS } from './BlockToolbar';
-import InlineDraftBar from './InlineDraftBar';
-import InlineDraftParagraph from './InlineDraftParagraph';
 import ParagraphNotes from './ParagraphNotes';
 import useInlineNotesModel from './useInlineNotesModel';
 import useInlineNoteActions from './useInlineNoteActions';
@@ -136,6 +135,7 @@ export default function ChapterEditor() {
     past,
     future,
     saveStatus,
+    sending,
     dispatch,
     setBlocks,
     renameChapter,
@@ -144,20 +144,17 @@ export default function ChapterEditor() {
 
   const autoPreparedRef = useRef(new Set());
 
-  // 本章待定稿：段落内联在正文里（不再固定铺在最上方），
-  // 勾选/写入/撤销与右栏共用同一份逻辑（useChapterDraft）。
+  // 整章写入已由 useChapterDraft 统一完成：这里只读「这次写入写过没有」，
+  // 决定章节菜单里是否给「撤销这次写入」。
   const chapterDraft = useChapterDraft();
-  const { draft: pendingDraft, applied: draftApplied } = chapterDraft;
-  // 正文批注的唯一数据源：真实块 + 待定稿合成的合并视图、状态与编号。
+  const { applied: draftApplied } = chapterDraft;
+  // 正文批注的唯一数据源：真实块的合并视图、状态与编号。
   // 正文气泡、左栏索引、右栏计数读的都是这一份，不各算一份。
   const { model: inlineModel } = useInlineNotesModel();
   const noteActions = useInlineNoteActions({
     model: inlineModel,
-    chapterDraft,
   });
   const [activeNoteId, setActiveNoteId] = useState('');
-  // 左栏「本章标注」点一条后，这里负责滚到对应段落并高亮一段时间。
-  const [locatedParagraphId, setLocatedParagraphId] = useState('');
   const locateTimerRef = useRef(null);
 
   useEffect(() => {
@@ -173,21 +170,11 @@ export default function ChapterEditor() {
         });
       }
       if (paragraphId) {
-        setLocatedParagraphId(paragraphId);
-        const draftId = paragraphId.startsWith('draft:')
-          ? paragraphId.slice('draft:'.length)
-          : paragraphId;
         window.requestAnimationFrame(() => {
-          const el =
-            document.querySelector(`[data-draft-paragraph="${draftId}"]`) ||
-            document.querySelector(`[data-block-id="${paragraphId}"]`);
-          el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+          document
+            .querySelector(`[data-block-id="${paragraphId}"]`)
+            ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
         });
-        clearTimeout(locateTimerRef.current);
-        locateTimerRef.current = window.setTimeout(
-          () => setLocatedParagraphId(''),
-          6000
-        );
         return;
       }
       if (blockId) {
@@ -434,9 +421,8 @@ export default function ChapterEditor() {
       if (first) scrollToNote(first.noteId);
     };
     const onFocusDraft = () => {
-      document
-        .querySelector('[data-draft-paragraph]')
-        ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      const first = inlineModel.notes.find((note) => note.paragraphId);
+      if (first) scrollToNote(first.noteId);
     };
     window.addEventListener('ct:focus-note', onFocusNote);
     window.addEventListener('ct:open-notes', onOpenNotes);
@@ -1015,6 +1001,12 @@ export default function ChapterEditor() {
   }
 
   const wordCount = countBlockWords(blocks);
+  // 定位不到原句的批注（含改后句子也找不到的）：只在「⋯」里报个数，
+  // 不铺列表——它们是回看用的，不是待办。
+  const invalidNoteCount =
+    (inlineModel.archives?.stale?.length || 0) +
+    (inlineModel.archives?.unlocated?.length || 0) +
+    (inlineModel.archives?.lost?.length || 0);
 
   return (
     <div className="ct-editor">
@@ -1117,6 +1109,27 @@ export default function ChapterEditor() {
               placement="bottomRight"
               menu={{
                 items: [
+                  // 生成完直接写入正文：撤销入口只在这里，且只在这次写入仍生效时出现。
+                  ...(draftApplied
+                    ? [
+                        {
+                          key: 'revert-write',
+                          icon: <RollbackOutlined />,
+                          label: '撤销这次写入',
+                          onClick: () => chapterDraft.revert(),
+                        },
+                      ]
+                    : []),
+                  // 定位不到的批注不静默丢：一行只读提示，不做列表。
+                  ...(invalidNoteCount > 0
+                    ? [
+                        {
+                          key: 'invalid-notes',
+                          label: `${invalidNoteCount} 条批注已失效`,
+                          disabled: true,
+                        },
+                      ]
+                    : []),
                   {
                     key: 'story-chain',
                     icon: <NodeIndexOutlined />,
@@ -1376,79 +1389,10 @@ export default function ChapterEditor() {
           最后一条被裁在半格中间，就成了一条时有时无、位置随内容浮动的横线。 */}
       <div ref={editorRef} className="ct-editor-scroll">
         <div className="ct-editor-body">
-          {/* 待定稿与批注都在正文这一层：折叠条占一行 34px，段落内联，
-              气泡只在本段下方展开，不再固定铺在正文上方。 */}
+          {/* 正文唯一主视图：块按段渲染，批注只在本段下方展开。 */}
           <div className="ct-editor-blocks ct-ruled">
-            {pendingDraft ? (
-              <InlineDraftBar
-                draft={pendingDraft}
-                applied={draftApplied}
-                disabled={chapterDraft.disabled || noteActions.accepting}
-                chapterLabel={chapter?.seq ? `第 ${chapter.seq} 章` : ''}
-                noteCount={inlineModel.counts.open}
-                onSetAll={chapterDraft.setAll}
-                onApply={chapterDraft.apply}
-                onRevert={chapterDraft.revert}
-                onDiscard={chapterDraft.discard}
-                onOpenTaskSheet={() =>
-                  window.dispatchEvent(new CustomEvent('ct:open-task-sheet'))
-                }
-                onOpenAnnotations={() =>
-                  window.dispatchEvent(new CustomEvent('ct:open-annotations'))
-                }
-                onOpenDraft={() =>
-                  document
-                    .querySelector('[data-draft-paragraph]')
-                    ?.scrollIntoView({ block: 'center', behavior: 'smooth' })
-                }
-              />
-            ) : null}
-
             {inlineModel.items.map((item, index) => {
               const notes = inlineModel.notesByParagraph.get(item.paragraphId) || [];
-              if (item.origin === 'draft') {
-                return (
-                  <React.Fragment key={item.id}>
-                    <InlineDraftParagraph
-                      paragraph={item.paragraph}
-                      disabled={chapterDraft.disabled}
-                      located={locatedParagraphId === item.paragraphId}
-                      onToggle={(accepted) =>
-                        chapterDraft.setAccepted?.(item.draftParagraphId, accepted)
-                      }
-                      onRewrite={(paragraph) =>
-                        window.dispatchEvent(
-                          new CustomEvent('ct:rewrite-draft-paragraph', {
-                            detail: {
-                              msgId: chapterDraft.draftMsg?.id,
-                              paragraphId: paragraph?.id,
-                            },
-                          })
-                        )
-                      }
-                      onEditText={(next) =>
-                        chapterDraft.editParagraphText?.(item.draftParagraphId, next)
-                      }
-                      onUndoEdit={() => chapterDraft.undoParagraphEdit?.()}
-                    />
-                    <ParagraphNotes
-                      notes={notes}
-                      activeId={activeNoteId}
-                      busyBlocks={noteActions.busyBlocks}
-                      acceptingId={noteActions.acceptingId}
-                      preview={noteActions.preview}
-                      disabled={chapterDraft.disabled}
-                      onOpen={setActiveNoteId}
-                      onAccept={noteActions.accept}
-                      onPreview={noteActions.previewNote}
-                      onAdopt={noteActions.adopt}
-                      onClosePreview={noteActions.closePreview}
-                      onUndo={noteActions.undo}
-                      onReview={noteActions.review}
-                    />
-                  </React.Fragment>
-                );
-              }
               return (
                 <React.Fragment key={item.id}>
                   <div className={item.archived ? 'ct-inline-archived' : 'ct-inline-block'}>
@@ -1481,7 +1425,7 @@ export default function ChapterEditor() {
                     busyBlocks={noteActions.busyBlocks}
                     acceptingId={noteActions.acceptingId}
                     preview={noteActions.preview}
-                    disabled={chapterDraft.disabled}
+                    disabled={Boolean(sending)}
                     onOpen={setActiveNoteId}
                     onAccept={noteActions.accept}
                     onPreview={noteActions.previewNote}

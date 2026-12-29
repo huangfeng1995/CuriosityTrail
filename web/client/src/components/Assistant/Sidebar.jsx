@@ -9,16 +9,9 @@ import { createBlock, chapterText } from '../Editor/blocks';
 import { assessRewrite } from '../Editor/writebackGuard';
 import { changesBetweenBlocks, recordAiChanges } from '../Editor/aiLedger';
 import { planApply } from './applyPlan';
-import {
-  createDraft,
-  toggleParagraph,
-  setAllAccepted,
-  applyDraftToBlocks,
-} from './draftParagraphs';
 import ChapterTaskSheet from './ChapterTaskSheet';
 import InspirationSuggestions from '../Sidebar/InspirationSuggestions';
 import { mapError } from '../Sidebar/memoryList';
-import DraftFullScreen from './DraftFullScreen';
 import GenerationResumeCard from './GenerationResumeCard';
 import ResearchPanel from './ResearchPanel';
 import {
@@ -27,7 +20,7 @@ import {
   insertionIndex,
 } from './researchItems';
 import { handoffDraft } from './handoff';
-import { forgetPendingDraft } from './useChapterDraft';
+import { markChapterWritePending, isChapterWriteMessage } from './useChapterDraft';
 import {
   emptyChapterTask,
   autofillChapterTask,
@@ -115,9 +108,6 @@ export default function AssistantSidebar() {
   const [taskSheetOpen, setTaskSheetOpen] = useState(false);
   // 这一章已有正文时，第二次整章生成先问覆盖还是续写。
   const [modePrompt, setModePrompt] = useState(null);
-  // 待定稿全屏预览：只记打开的是哪条消息（id），不复制一份待定稿进 state，
-  // 否则全屏和右栏卡片会各存一份勾选，写进正文时对不上。
-  const [draftFullFor, setDraftFullFor] = useState('');
   // 资料员现场查：一次查完的结果面板。null 表示没查过/已关闭。
   // 只存这一次的结果，切章或关闭即丢弃，不进对话历史。
   const [research, setResearch] = useState(null);
@@ -160,6 +150,9 @@ export default function AssistantSidebar() {
   const stopTimerRef = useRef(null);
   // 流式累加器：token 回调闭包里的 streaming 永远是旧值，必须用 ref 累
   const streamBufRef = useRef('');
+  // 这一轮是不是整章回复（写手 + 续写/插入/整章改写）：done 时要补服务端 id，
+  // 让「待写入」的记录在切章、刷新后仍能对上同一条消息。
+  const chapterWriteRef = useRef(null);
   // 工具过程累积器。事件回调闭包里的 msg 永远是旧快照，
   // 直接读 msg.toolTrace 会丢掉前面几次调用——必须用 ref 累。
   const toolTraceRef = useRef([]);
@@ -549,6 +542,7 @@ export default function AssistantSidebar() {
       abortRef.current = controller;
       streamBufRef.current = '';
       toolTraceRef.current = [];
+      chapterWriteRef.current = null;
       // 记下这一轮在给哪一章生成：作者切走后，别的章的历史该恢复就恢复，
       // 不用在空栏里干等到这一轮结束。
       sendingChapterIdRef.current = chapter?.id || '';
@@ -672,29 +666,36 @@ export default function AssistantSidebar() {
                 type: 'streaming/set',
                 streaming: '',
               });
-              // 整章起稿先落进「待定稿」：按段落拆开，默认全接受，
-              // 作者逐段取舍后才写进正文。改写（replace）仍是整块操作，
-              // 不在这里拆段——那是行内改写，不是一章正文。
-              const stagedDraft =
-                (event.action === 'append' || event.action === 'insert') &&
-                sendRoleKey === 'writer'
-                  ? createDraft(event.content, { chapterMode })
-                  : null;
+              // 整章回复生成完直接进正文：这里只记下「这一轮该写」，
+              // 落笔由 useChapterDraft 统一做（生成中切走也不会写错章）。
+              const writeMessage = {
+                id: assistantId,
+                role: 'assistant',
+                roleKey: sendRoleKey,
+                content: event.content,
+                action: event.action,
+                target: event.target || '',
+                chapterId: chapter?.id || '',
+              };
+              chapterWriteRef.current = isChapterWriteMessage(writeMessage)
+                ? {
+                    action: event.action,
+                    target: event.target || '',
+                    chapterMode,
+                  }
+                : null;
+              if (chapterWriteRef.current) {
+                markChapterWritePending(chapter?.id, {
+                  ...writeMessage,
+                  ...chapterWriteRef.current,
+                });
+              }
               dispatch({
                 type: 'message/update',
                 id: assistantId,
                 patch: {
                   content: event.content,
                   action: event.action,
-                  ...(stagedDraft
-                    ? {
-                        staged: stagedDraft,
-                        draftApplied: false,
-                        chapterMode,
-                        stagedAction: event.action,
-                        stagedTarget: event.target || '',
-                      }
-                    : {}),
                   // target 指向正文里的块 ID，写回时要靠它定位，
                   // 漏了就会写错段落
                   target: event.target,
@@ -842,6 +843,15 @@ export default function AssistantSidebar() {
                   type: 'message/update',
                   id: userBubbleId,
                   patch: { serverMessageId: event.userMessageId },
+                });
+              }
+              // 整章回复：把服务端 id 也记进「待写入 / 已写入」的那一笔，
+              // 切章回来或刷新后仍能认出是同一条，不会漏写或重写。
+              if (chapterWriteRef.current) {
+                markChapterWritePending(chapter?.id, {
+                  id: assistantId,
+                  serverMessageId: event.messageId || '',
+                  ...chapterWriteRef.current,
                 });
               }
               // 草稿提案由服务端在 done 之后异步识别落库，这里补两次刷新，
@@ -1541,208 +1551,17 @@ export default function AssistantSidebar() {
     [chapter?.id, dispatch, sending]
   );
 
-  // ---- 整章待定稿：逐段取舍后再落笔 ----
-
-  /** 勾选/取消一段。只动这条消息上的待定稿，不碰正文。 */
-  const toggleDraftParagraph = useCallback(
-    (msg, paragraphId) => {
-      dispatch({
-        type: 'message/update',
-        id: msg.id,
-        patch: { staged: toggleParagraph(msg.staged, paragraphId) },
-      });
-    },
-    [dispatch]
-  );
-
-  /** 全接受 / 全拒绝。 */
-  const setAllDraft = useCallback(
-    (msg, accepted) => {
-      dispatch({
-        type: 'message/update',
-        id: msg.id,
-        patch: { staged: setAllAccepted(msg.staged, accepted) },
-      });
-    },
-    [dispatch]
-  );
-
   /**
-   * 写入正文：只落被接受的段落，块类型按段落形态保留。
+   * 写入失败时的唯一补救入口：那条消息下的「重试写入」。
    *
-   * 整次写入只记一个撤销点（replaceBlocks），并把写入前的整章块存在消息上，
-   * 「撤销这次写入」据此逐字回到生成前。
+   * 落笔实现只有一份（useChapterDraft），这里只把事件递过去，
+   * 不在侧栏再写一遍落块逻辑。
    */
-  const applyDraft = useCallback(
-    (msg) => {
-      if (!msg.staged || msg.draftApplied) return;
-      if (msg.chapterId && chapter?.id && msg.chapterId !== chapter.id) {
-        toast.warning('这条回复属于另一章，切回那一章再写入');
-        return;
-      }
-
-      const result = applyDraftToBlocks(
-        blocks,
-        msg.staged,
-        msg.stagedAction || msg.action,
-        msg.stagedTarget || msg.target,
-        // 第二次整章生成时作者选过覆盖：整章以新块替换，不接在旧正文后面。
-        msg.chapterMode || ''
-      );
-      if (!result) {
-        toast.warning('至少接受一段再写入');
-        return;
-      }
-
-      const before = blocks;
-      replaceBlocks(result.blocks);
-      // 账本：整章写入按「哪几段变了」逐段记账。
-      // 基线带的是写入前的整章块——写入之后服务端手里已经是新正文了。
-      recordAiChanges({
-        chapterId: chapter?.id,
-        source: 'chapter',
-        baselineBlocks: before,
-        changes: changesBetweenBlocks(before, result.blocks).map((item) => ({
-          ...item,
-          reason: msg.reason || '',
-          instruction: '',
-        })),
-      });
-      dispatch({
-        type: 'message/update',
-        id: msg.id,
-        patch: {
-          applied: true,
-          draftApplied: true,
-          // 生成前的整章快照：撤销时逐字还原，不靠 diff 反推。
-          stagedSnapshot: before,
-          snapshot: null,
-        },
-      });
-      toast.success(`已写入 ${result.accepted} 段`);
-
-      // 卡片沉淀：只扫被接受的那部分，拒绝的段落不该产生人物/设定提案。
-      const acceptedText = result.blocks
-        .filter((block) => result.insertedIds.includes(block.id))
-        .map((block) => block.content)
-        .filter(Boolean)
-        .join('\n\n');
-      if (work?.id && chapter?.id && acceptedText) {
-        scanAdoptedBlock({
-          workId: work.id,
-          chapterId: chapter.id,
-          blockId: result.insertedIds[0],
-          text: acceptedText,
-          originRef: msg.id,
-        }).then((data) => {
-          if (data?.proposals?.length) {
-            window.dispatchEvent(new CustomEvent('ct:proposals-changed'));
-          }
-        });
-      }
-    },
-    [blocks, replaceBlocks, dispatch, toast, work, chapter]
-  );
-
-  /** 撤销这次写入：整章块回到生成前的那一份。 */
-  const revertDraft = useCallback(
-    (msg) => {
-      if (!msg.stagedSnapshot) return;
-      if (msg.chapterId && chapter?.id && msg.chapterId !== chapter.id) {
-        toast.warning('这条回复属于另一章，切回那一章再撤销');
-        return;
-      }
-      replaceBlocks(msg.stagedSnapshot);
-      dispatch({
-        type: 'message/update',
-        id: msg.id,
-        patch: { applied: false, draftApplied: false },
-      });
-      toast.info('已撤销，正文回到生成前');
-      if (msg.id) dismissProposalsFrom(msg.id);
-    },
-    [replaceBlocks, dispatch, toast, chapter]
-  );
-
-  /**
-   * 待定稿「重写这段」：只把这一段退回给写手，其余段落不动。
-   *
-   * 不直接改正文、也不重新生成整章：作者往往只对一两段不满意，
-   * 重写整章会把已经满意的部分一起冲掉。
-   */
-  const rewriteDraftParagraph = useCallback(
-    (msg, paragraph) => {
-      const body = String(paragraph?.text || '').trim();
-      if (!body) return;
-      if (sending) {
-        toast.info('这一轮生成结束后再重写');
-        return;
-      }
-      if (msg.chapterId && chapter?.id && msg.chapterId !== chapter.id) {
-        toast.warning('这条回复属于另一章，切回那一章再重写');
-        return;
-      }
-      send(`只重写这一段，其余段落保持不动：\n${body}`, { roleKey: 'writer' });
-    },
-    [send, sending, toast, chapter?.id]
-  );
-
-  // 中间预览层点「重写这段」：事件从编辑区过来，发送逻辑仍留在侧栏，
-  // 不把 send 再复制一份到编辑器里。
-  useEffect(() => {
-    const onRewriteDraftParagraph = (event) => {
-      const { msgId, paragraphId } = event?.detail || {};
-      const msg = messages.find((item) => item.id === msgId);
-      const paragraph = msg?.staged?.paragraphs?.find((item) => item.id === paragraphId);
-      if (msg && paragraph) rewriteDraftParagraph(msg, paragraph);
-    };
-    window.addEventListener('ct:rewrite-draft-paragraph', onRewriteDraftParagraph);
-    return () =>
-      window.removeEventListener('ct:rewrite-draft-paragraph', onRewriteDraftParagraph);
-  }, [messages, rewriteDraftParagraph]);
-
-  /** 待定稿「回生成前」：丢掉这一版待定稿，正文一个字都没动过。 */
-  const discardDraft = useCallback(
-    (msg) => {
-      if (msg.chapterId && chapter?.id && msg.chapterId !== chapter.id) {
-        toast.warning('这条回复属于另一章，切回那一章再操作');
-        return;
-      }
-      dispatch({
-        type: 'message/update',
-        id: msg.id,
-        patch: { staged: null, draftApplied: false },
-      });
-      // 右栏的「回生成前」也要清掉本地草稿，刷新后不能又冒出来。
-      forgetPendingDraft(chapter?.id, msg.serverMessageId || msg.id);
-      toast.info('已回到生成前，正文没有改动');
-    },
-    [dispatch, toast, chapter?.id]
-  );
-
-  /** 待定稿「交给写手」：切到写手并把修改要求放进输入框，不自动发送。 */
-  const handoffDraftToWriter = useCallback(
-    (msg) => {
-      if (sending) {
-        toast.info('这一轮生成结束后再交接');
-        return;
-      }
-      if (msg.chapterId && chapter?.id && msg.chapterId !== chapter.id) {
-        toast.warning('这条回复属于另一章，先切回那一章再交接');
-        return;
-      }
-      dispatch({ type: 'role/set', roleKey: 'writer' });
-      const draftText = `退回重写这一版待定稿：保留情节，把啰嗦的段落收紧，对白加上潜台词。`;
-      setInput((prev) => (prev.trim() ? `${prev.trim()}\n${draftText}` : draftText));
-      window.setTimeout(() => inputRef.current?.focus?.(), 0);
-      toast.success('已切到写手，要求已放进输入框');
-    },
-    [chapter?.id, dispatch, sending, toast]
-  );
-
-  /** 「改任务书再写」：只把任务书摊开，写不写由作者决定。 */
-  const openTaskSheet = useCallback(() => {
-    setTaskSheetOpen(true);
+  const retryChapterWrite = useCallback((msg) => {
+    if (!msg?.id) return;
+    window.dispatchEvent(
+      new CustomEvent('ct:retry-chapter-write', { detail: { messageId: msg.id } })
+    );
   }, []);
 
   /**
@@ -1881,12 +1700,6 @@ export default function AssistantSidebar() {
    */
   const revertAction = useCallback(
     (msg) => {
-      // 整章待定稿写入的撤销走整章快照：它的 snapshot 是整组块，
-      // 不能按单块更新处理（会把整章的块覆盖成一段）。
-      if (msg.staged && msg.draftApplied) {
-        revertDraft(msg);
-        return;
-      }
       if (!msg.snapshot) return;
       // 同采纳：撤销动的是块，块属于哪一章必须与消息一致，
       // 否则会在当前章里删掉/覆盖一个同 id 的无关块。
@@ -1917,7 +1730,7 @@ export default function AssistantSidebar() {
         dismissProposalsFrom(msg.id);
       }
     },
-    [updateBlock, removeBlock, dispatch, toast, chapter, revertDraft]
+    [updateBlock, removeBlock, dispatch, toast, chapter]
   );
 
   /**
@@ -2535,30 +2348,26 @@ export default function AssistantSidebar() {
    *
    * 一点就新建：作品、章节、当前角色都不动，只清掉这一栏的对话；
    * 旧对话仍在服务端历史里，可随时切回，不删除。
-   * 但有待定稿没写入、或输入框里还有没发出去的话时，先确认一次——
-   * 这两样东西一点就没了，不能静默丢掉。
+   * 只是输入框里还有没发出去的话时先确认一次——一点就没了，不能静默丢掉。
    */
   const requestNewConversation = useCallback(() => {
     if (sending) {
       toast.warning('正在生成回复，等这一轮结束再开新对话');
       return;
     }
-    const hasPendingDraft = messages.some((msg) => msg && msg.staged && !msg.draftApplied);
     const hasUnsent = Boolean(String(input || '').trim()) || pendingQueue.length > 0;
-    if (!hasPendingDraft && !hasUnsent) {
+    if (!hasUnsent) {
       startNewConversation();
       return;
     }
     modal.confirm({
       title: '开始新对话？',
-      content: hasPendingDraft
-        ? '当前还有没写入正文的待定稿，新对话不会带走它。旧对话可以去历史里切回。'
-        : '输入框里还有没发出去的内容，新对话不会带走它。',
+      content: '输入框里还有没发出去的内容，新对话不会带走它。',
       okText: '开始新对话',
       cancelText: '留在这里',
       onOk: startNewConversation,
     });
-  }, [messages, input, pendingQueue.length, sending, modal, startNewConversation, toast]);
+  }, [input, pendingQueue.length, sending, modal, startNewConversation, toast]);
 
   const stop = () => {
     // 连点两下没有意义：第一下已经中断了，第二下只会让状态闪一下。
@@ -2578,12 +2387,6 @@ export default function AssistantSidebar() {
 
   // 排队提示条的文案与按钮：跨章时只提示归属，同章时给「发送」出口。
   const queueInfo = summarize(pendingQueue, chapter?.id);
-
-  // 全屏预览取的是「当前这条消息」的最新状态：写入、撤销之后
-  // 全屏里的页脚也跟着变，不需要关掉重开。
-  const draftFullMsg = draftFullFor
-    ? messages.find((item) => item.id === draftFullFor && item.staged) || null
-    : null;
 
   if (!chapter) {
     return (
@@ -2724,15 +2527,7 @@ export default function AssistantSidebar() {
           sending={sending}
           onApply={applyAction}
           onRevert={revertAction}
-          onToggleDraft={toggleDraftParagraph}
-          onSetAllDraft={setAllDraft}
-          onApplyDraft={applyDraft}
-          onRevertDraft={revertDraft}
-          onOpenFullDraft={(msg) => setDraftFullFor(msg.id)}
-          onRewriteDraftParagraph={rewriteDraftParagraph}
-          onDiscardDraft={discardDraft}
-          onOpenTaskSheet={openTaskSheet}
-          onHandoffDraftWriter={handoffDraftToWriter}
+          onRetryWrite={retryChapterWrite}
           onExcludeMemory={excludeMemory}
           onRegenerate={regenerate}
           onRemember={rememberMessage}
@@ -3028,28 +2823,6 @@ export default function AssistantSidebar() {
           </Button>
         </div>
       </Modal>
-
-      {/* 待定稿全屏预览：勾选、写入、撤销都复用右栏卡片那一套回调，
-          落笔规则只有一份，不会出现「全屏写一遍、卡片再写一遍」。 */}
-      <DraftFullScreen
-        open={Boolean(draftFullMsg)}
-        draft={draftFullMsg?.staged}
-        reason={draftFullMsg?.reason || ''}
-        applied={Boolean(draftFullMsg?.draftApplied)}
-        disabled={
-          Boolean(sending) ||
-          Boolean(
-            draftFullMsg?.chapterId &&
-              chapter?.id &&
-              draftFullMsg.chapterId !== chapter.id
-          )
-        }
-        chapterLabel={chapter?.seq ? `第 ${chapter.seq} 章` : ''}
-        onClose={() => setDraftFullFor('')}
-        onToggle={(paragraphId) => toggleDraftParagraph(draftFullMsg, paragraphId)}
-        onApply={() => applyDraft(draftFullMsg)}
-        onRevert={() => revertDraft(draftFullMsg)}
-      />
     </div>
   );
 }
