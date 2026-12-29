@@ -94,25 +94,29 @@ export default function AnnotationPanel() {
 
   return (
     <div className="ct-annot">
+      {/* 面板头两行：一行塞四项时 240px 左栏只剩 0.1px 余量，字数一变就竖排。 */}
       <div className="ct-annot-head">
-        <span className="ct-annot-title">
-          <StickyNote size={13} /> 本章标注
-        </span>
-        <span className="ct-annot-count">{model.total} 条</span>
-        <span style={{ flex: 1 }} />
-        <span className="ct-annot-source">
-          {model.source === 'draft' ? '按待定稿' : '按正文'}
-        </span>
-        <Tooltip title="重新读取 AI 改动账本">
-          <button
-            type="button"
-            className="ct-annot-refresh"
-            onClick={() => setReloadKey((n) => n + 1)}
-            aria-label="刷新标注"
-          >
-            <RefreshCw size={12} />
-          </button>
-        </Tooltip>
+        <div className="ct-annot-head-row">
+          <span className="ct-annot-title">
+            <StickyNote size={13} /> 本章标注
+          </span>
+          <span className="ct-annot-count">{model.total} 条</span>
+        </div>
+        <div className="ct-annot-head-row">
+          <span className="ct-annot-source">
+            {model.source === 'draft' ? '按待定稿' : '按正文'}
+          </span>
+          <Tooltip title="重新读取 AI 改动账本">
+            <button
+              type="button"
+              className="ct-annot-refresh"
+              onClick={() => setReloadKey((n) => n + 1)}
+              aria-label="刷新标注"
+            >
+              <RefreshCw size={12} />
+            </button>
+          </Tooltip>
+        </div>
       </div>
 
       {model.total === 0 ? (

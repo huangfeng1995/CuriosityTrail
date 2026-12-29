@@ -860,7 +860,8 @@ body.ct-resizing * {
 .ct-divider {
   height: 1px;
   background: var(--border);
-  margin: 2px 0;
+  /* 目录树与页签之间留 8px 空白（中间一道 1px 细线），页签不再贴着目录。 */
+  margin: 8px 0 0;
   flex-shrink: 0;
 }
 
@@ -872,8 +873,9 @@ body.ct-resizing * {
 .ct-panel-nav {
   display: flex;
   gap: 2px;
-  /* 左右留白与 .ct-panel-body 对齐，tab / 分段控件 / 新建按钮同一条左缘 */
-  padding: 10px 12px 6px;
+  /* 左右留白与 .ct-panel-body 对齐，tab / 分段控件 / 新建按钮同一条左缘。
+     上边距归零：目录树与页签之间的 8px 空白由 .ct-divider 负责。 */
+  padding: 0 12px 6px;
   flex-shrink: 0;
 }
 /* 收起入口比面板 tab 窄：它不是面板，只占一个图标位。 */
@@ -1536,9 +1538,12 @@ body.ct-resizing * {
 
 /* ---------- 作品 / 章节导航树 ---------- */
 .ct-tree {
-  /* 目录区只占上半屏，自己滚；页签与面板始终留在首屏。 */
-  flex: 0 1 auto;
-  min-height: 0;
+  /* 目录区只占上半屏，自己滚；页签与面板始终留在首屏。
+     高度上下限：最高 min(40vh, 340px)，最低 160px（作品行 + 选中章 +
+     「新建章节」都得露出来）。flex-shrink 为 0：下方面板内容再多，
+     也不许把目录树挤扁——否则选中章节会被页签拦腰截断。 */
+  flex: 0 0 auto;
+  min-height: 160px;
   max-height: min(40vh, 340px);
   overflow-y: auto;
   overflow-x: hidden;
@@ -1981,6 +1986,7 @@ body.ct-resizing * {
 
 .ct-drawer-left .ct-tree {
   flex: 0 0 auto;
+  min-height: 0;
   max-height: none;
   overflow: visible;
 }
@@ -9833,11 +9839,21 @@ textarea.ant-input:-webkit-autofill {
   padding: 10px 12px 14px;
   min-width: 0;
 }
+/* 面板头固定两行：第一行「本章标注 + N 条」，第二行「按待定稿 + 刷新」。
+   左栏 240px 宽时四项排一行合计 191.9px，余量不足 1px，
+   字数一变（如 35 条）就折成竖排，所以不再靠一行硬塞。 */
 .ct-annot-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+.ct-annot-head-row {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  min-width: 0;
+  white-space: nowrap;
 }
 .ct-annot-title {
   display: inline-flex;
@@ -9845,6 +9861,7 @@ textarea.ant-input:-webkit-autofill {
   gap: 4px;
   font-weight: 600;
   color: var(--text-primary);
+  white-space: nowrap;
 }
 .ct-annot-count {
   display: inline-flex;
@@ -9855,10 +9872,12 @@ textarea.ant-input:-webkit-autofill {
   background: var(--amber-dim);
   color: var(--amber);
   font-size: 10.5px;
+  white-space: nowrap;
 }
 .ct-annot-source {
   font-size: 10.5px;
   color: var(--text-quaternary);
+  white-space: nowrap;
 }
 .ct-annot-refresh {
   display: inline-flex;
