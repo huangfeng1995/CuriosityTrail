@@ -26,8 +26,8 @@ import {
  *   - 台账（memories）：通用偏好与有来源的记忆，可删，删了落墓碑；
  *   - AI 自动记忆块（memory_chunks）：AI 真正召回的原文/事实块，看得到才能剔得掉。
  *
- * 「删除台账」≠「AI 不再引用」：台账删了，向量块还在，AI 照样会翻出来。
- * 要让 AI 彻底不用，必须到下面「AI 自动记忆」里剔除对应块。
+ * 「删除台账」会连带挡掉召回块里同一份内容：删掉的那条不会再进写手的记忆参考。
+ * 但块本身不删，仍可在下面「AI 自动记忆」里看到（标为已剔除）并撤销。
  * 剔除是永久且可撤销的；删除台账不可撤销。
  */
 
@@ -209,7 +209,7 @@ export default function MemoryManagePanel({ workId, chapters = [] }) {
         <div>
           {summary.text && <p>{summary.text}</p>}
           <p className="ct-hint" style={{ margin: 0 }}>
-            删除后同样的内容不会被 AI 重新抽取写回，但已抽取的 AI 自动记忆块仍可能被引用。
+            删除后同样的内容不会被 AI 重新抽取写回，也会同步从写手的记忆参考里移除。
           </p>
         </div>
       ),
@@ -221,11 +221,15 @@ export default function MemoryManagePanel({ workId, chapters = [] }) {
         try {
           const res = await api.post('/memories/delete', { ids: selected });
           const missing = Number(res.data?.missing || 0);
+          const blocked = Number(res.data?.blocked || 0);
           setSelected([]);
           if (missing > 0) {
             message.info(`有 ${missing} 条已不存在，已刷新列表`);
           } else {
-            message.success(`已删除 ${res.data?.removed ?? chosen.length} 条`);
+            message.success(
+              `已删除 ${res.data?.removed ?? chosen.length} 条` +
+                (blocked ? `，并同步移出 ${blocked} 个记忆参考块` : '')
+            );
           }
           await load();
           await loadChunks(chunkOffset);
@@ -465,7 +469,7 @@ export default function MemoryManagePanel({ workId, chapters = [] }) {
         </div>
 
         <p className="ct-hint ct-memory-notes-tip">
-          删台账 ≠ AI 不再引用：已抽取的自动记忆块仍在召回里，要到下方「AI 自动记忆」剔除。
+          删除台账会同步挡掉 AI 召回块里的同一份内容；块本身保留，可在下方「AI 自动记忆」查看或撤销。
         </p>
 
         {items.map((item) => {

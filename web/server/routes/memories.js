@@ -201,7 +201,13 @@ router.post('/delete', async (req, res) => {
 
   try {
     const result = await notes.remove({ userId: req.userId, ids });
-    res.json({ ok: true, removed: result.removed, missing: result.missing });
+    // blocked：同时挡掉的召回块数。前端可据此说明「已同步从记忆参考移除」。
+    res.json({
+      ok: true,
+      removed: result.removed,
+      missing: result.missing,
+      blocked: result.blocked || 0,
+    });
   } catch (err) {
     console.error(`批量删除记忆失败：${err.message || err}`);
     res.status(500).json({ error: '删除失败，请稍后重试', code: 'MEMORY_DELETE_FAILED' });
