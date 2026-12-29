@@ -297,6 +297,103 @@ const CASES = Object.freeze([
 ]);
 
 /**
+ * 范文基准（人工/评审对照用，不是生成考题）。
+ *
+ * 与上面的 CASES 分开：CASES 是「给写手的考题」，这里登记的是「拿来对照的成品章节」。
+ *
+ * 编号与覆盖面（产品约定）：
+ *   - 1 号 = 内耗型章节，只覆盖内耗型，不推及全书；
+ *   - 2 号 = 杨平雪日射鹿（汉末白描/动作型），先预留位置与元数据；
+ *   - 对峙章、过渡章以后分别建 3/4 号，不要拿 1 号去代表全书。
+ *
+ * 仓库可见性结论（2026-12-29 用未认证 GitHub API 复核）：CuriosityTrail 为公开仓库
+ * （private=false）。因此 2 号只登记统计指标、结构要点与少量锚点，不保存全文；
+ * 1 号正文同样等用户提供后再放 test/fixtures/quality/，未提供前 loader 返回不可用。
+ */
+const BASELINE_SAMPLES = Object.freeze([
+  Object.freeze({
+    id: 'baseline-1-inner-conflict',
+    order: 1,
+    title: '1 号基准·内耗型章节',
+    type: '内耗型',
+    scope: '只覆盖内耗型章节：整章以主角内心冲突为主、外部事件少；不推及全书，也不代表动作章/对峙章/过渡章。',
+    textFile: 'baseline-1.md',
+    textAvailable: false,
+    textNote: '正文待用户提供；未提供前不得编造正文，也不得拿空文跑分。',
+    metrics: null,
+    /** 批注要点：直接对应本轮 7 条落地要求，评审时逐条核对。 */
+    annotations: Object.freeze([
+      Object.freeze({ id: 'A-REP-1', category: '执行偏差', text: '锁扣松紧重复 4 次：每次含义是否变化（第一次不严是掩饰，第三次不严是他知道自己在掩饰），含义一样才算重复。' }),
+      Object.freeze({ id: 'A-REP-2', category: '执行偏差', text: '王先生折角推回重复 3 次：逐次核对含义，不要按次数判违规。' }),
+      Object.freeze({ id: 'A-REP-3', category: '执行偏差', text: '信和底稿压箱底重复 3 次：逐次核对含义，含义没变才删。' }),
+      Object.freeze({ id: 'A-REP-4', category: '执行偏差', text: '同一句「写给主考还是官家」问 2 次：第二次如果换了含义（试探/自问）可保留。' }),
+      Object.freeze({ id: 'A-CAUSE-1', category: '执行偏差', text: '烧纸没有写他什么时候点的火：关键动作缺触发/前置。' }),
+      Object.freeze({ id: 'A-FACE-1', category: '执行偏差', text: '族叔只有数字，没有可感知的形象或习惯：人物首现要给一张脸。' }),
+      Object.freeze({ id: 'A-HIST-1', category: '史实/称谓', text: '会试 → 辽代行省试。' }),
+      Object.freeze({ id: 'A-HIST-2', category: '史实/称谓', text: '监生 → 国子生。' }),
+      Object.freeze({ id: 'A-HIST-3', category: '史实/称谓', text: '官家 → 陛下/郎主。' }),
+      Object.freeze({ id: 'A-HIST-4', category: '史实/称谓', text: '号舍是明清贡院形制，不能用在辽代场景。' }),
+      Object.freeze({ id: 'A-HIST-5', category: '史实/称谓', text: '宁江州 1114 年十月已失，信写于七月的这条时间线要对。' }),
+      Object.freeze({ id: 'B-ONSTAGE-1', category: '戏不成立', text: '整章是内心独白，场上没有对手，没人跟他搏。' }),
+      Object.freeze({ id: 'B-MOTIVE-1', category: '戏不成立', text: '动机「可总得有人写」文本里有，但被埋在四回锁扣里，没有变成有代价的行动。' }),
+      Object.freeze({ id: 'B-FIX-1', category: '戏不成立', text: '就这一章用萧得里哥：他问「箱子里藏什么」被搪塞，且「他知道主角不知道他知道」。' }),
+      Object.freeze({ id: 'B-FIX-2', category: '戏不成立', text: '动机落到动作：让王先生拿走一样东西，或交出半页底稿，让代价可见。' }),
+    ]),
+    /** 本轮新增的三条加分项（C1–C3）在 1 号上的观察结论。 */
+    bonusNotes: Object.freeze({
+      C1: '批注未给出「他在赌什么」的一句话：动机仍停在「总得有人写」，未落到可见代价。',
+      C2: '整章无在场对手：萧得里哥是建议补上的对场人物，原章没有。',
+      C3: '没有当面戏，因此也没有「戏结束时局面变化」。',
+    }),
+  }),
+  Object.freeze({
+    id: 'baseline-2-yangping-snow-deer',
+    order: 2,
+    title: '2 号基准·杨平雪日射鹿',
+    type: '动作/白描型（汉末）',
+    scope: '覆盖动作/白描型章节；对峙章、过渡章以后分别建 3/4 号，不拿 2 号代表全书。',
+    textFile: 'baseline-2.md',
+    textAvailable: false,
+    textNote: '原文待用户提供；仓库已确认公开（private=false），按公开仓库口径只登记统计指标、结构要点与少量锚点，不保存全文。',
+    /** 已知统计指标（用户提供；原文补齐前不要用其它数字替代）。 */
+    metrics: Object.freeze({
+      paragraphs: 45,
+      paragraphMean: 112,
+      sentenceAvg: 29.5,
+      shortSentenceRatio: 12.3,
+    }),
+    /** 结构要点：只登记可公开的结构描述，不含正文。 */
+    structure: Object.freeze([
+      '45 段，段均 112 字，句均 29.5 字，短句（≤12 字）占比 12.3%。',
+      '汉末白描：以动作与器物推进，不靠内心独白。',
+      '首场即进入具体动作，人物在动作中显形。',
+    ]),
+    /** 少量锚点：只给定位用的词，不连成正文。 */
+    anchors: Object.freeze(['杨平', '雪', '鹿', '射']),
+    annotations: Object.freeze([
+      Object.freeze({ id: 'B2-STRUCT-1', category: '结构', text: '用于对照动作章的开场速度与段长分布，不用于卡内耗型章节。' }),
+    ]),
+  }),
+]);
+
+/**
+ * 列出全部基准样本的元数据。
+ * @returns {Array<Object>}
+ */
+function listBaselineSamples() {
+  return [...BASELINE_SAMPLES];
+}
+
+/**
+ * 按 id 取基准样本元数据。
+ * @param {string} id
+ * @returns {Object|null}
+ */
+function getBaselineSample(id) {
+  return BASELINE_SAMPLES.find((item) => item.id === id) || null;
+}
+
+/**
  * 列出全部考题。
  *
  * @returns {Array<Object>}
@@ -418,4 +515,13 @@ function validateCase(item) {
   return { ok: problems.length === 0, problems };
 }
 
-module.exports = { CASES, listCases, getCase, toWriterBrief, validateCase };
+module.exports = {
+  CASES,
+  BASELINE_SAMPLES,
+  listCases,
+  listBaselineSamples,
+  getCase,
+  getBaselineSample,
+  toWriterBrief,
+  validateCase,
+};

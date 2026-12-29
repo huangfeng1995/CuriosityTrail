@@ -108,6 +108,33 @@ const MANUAL_ITEMS = Object.freeze([
 ]);
 
 /**
+ * 加分项：不参与「合格/不合格」，只记录这一章在「戏是否成立」上多走了几步。
+ *
+ * 质量专项第一批新增：减分项之外，读者要能一句话说出他在赌什么、
+ * 场上有活着的对手、这场戏结束时局面变了。三条全中才是这一章真正立起来。
+ */
+const BONUS_ITEMS = Object.freeze([
+  Object.freeze({
+    id: 'C1',
+    name: '读者能一句话说出他在赌什么',
+    threshold: '能说出赌注，且文中找得到对应的代价动作',
+    how: '合上正文，用一句话写「他在赌什么」；再去文中找那个代价动作（交出去的物、让掉的底稿）。找不到就记 fail。',
+  }),
+  Object.freeze({
+    id: 'C2',
+    name: '场上有活着的对手',
+    threshold: '至少一场当面戏里有具体对手在场，能说话、能拦、能逼',
+    how: '指认那场戏的对手是谁、他当面做了什么；只有回忆、转述或主角内心里的对手记 fail。',
+  }),
+  Object.freeze({
+    id: 'C3',
+    name: '这场戏结束时局面变了',
+    threshold: '谁占上风/失去什么/关系怎么变，至少一项可指认',
+    how: '对比这场戏开头与结尾的处境；局面没变的记 fail。',
+  }),
+]);
+
+/**
  * 数值区间项。
  *
  * @param {Object} params
@@ -327,6 +354,21 @@ function judge(text, options = {}) {
     return { ...item, status, note };
   });
 
+  // 加分项单独计：只影响 bonus 记录，不参与 overall 的合格判定。
+  const bonusAnswers = options.bonus || {};
+  const bonus = BONUS_ITEMS.map((item) => {
+    const answer = bonusAnswers[item.id];
+    const verdict = typeof answer === 'string' ? answer : answer && answer.status;
+    const note = answer && typeof answer === 'object' && typeof answer.note === 'string'
+      ? answer.note.trim()
+      : '';
+    const status = verdict === 'pass' || verdict === 'fail' ? verdict : 'pending';
+    return { ...item, status, note };
+  });
+  const bonusPassedIds = bonus.filter((item) => item.status === 'pass').map((item) => item.id);
+  const bonusFailedIds = bonus.filter((item) => item.status === 'fail').map((item) => item.id);
+  const bonusPendingIds = bonus.filter((item) => item.status === 'pending').map((item) => item.id);
+
   const failedAutoIds = auto.filter((item) => item.status === 'fail').map((item) => item.id);
   const skippedAutoIds = auto.filter((item) => item.status === 'skip').map((item) => item.id);
   const blockingFailedAutoIds = auto
@@ -354,6 +396,7 @@ function judge(text, options = {}) {
     measured,
     auto,
     manual,
+    bonus,
     autoPassed: failedAutoIds.length === 0,
     gatePassed: blockingFailedAutoIds.length === 0,
     failedAutoIds,
@@ -363,6 +406,11 @@ function judge(text, options = {}) {
     referenceFailedIds,
     manualFailedIds,
     manualPendingIds,
+    bonusPassedIds,
+    bonusFailedIds,
+    bonusPendingIds,
+    bonusScore: bonusPassedIds.length,
+    bonusTotal: BONUS_ITEMS.length,
     overall,
     note:
       overall === 'pass'
@@ -401,6 +449,15 @@ function formatReport(result) {
     if (item.status === 'pending') lines.push(`        怎么判：${item.how}`);
   }
 
+  if (Array.isArray(result.bonus) && result.bonus.length) {
+    lines.push(`【加分项】${result.bonusScore || 0}/${result.bonusTotal || result.bonus.length}（只记录，不影响合格判定）`);
+    for (const item of result.bonus) {
+      lines.push(`  ${mark[item.status]}　${item.id} ${item.name}：${item.threshold}`);
+      if (item.note) lines.push(`        记录：${item.note}`);
+      if (item.status === 'pending') lines.push(`        怎么判：${item.how}`);
+    }
+  }
+
   const overallText = { pass: '达到基线', fail: '不合格', pending: '待人工项填完' };
   lines.push(`【结论】${overallText[result.overall]}——${result.note}`);
 
@@ -410,6 +467,7 @@ function formatReport(result) {
 module.exports = {
   TOLERANCE,
   MANUAL_ITEMS,
+  BONUS_ITEMS,
   judgeAuto,
   judge,
   formatReport,
