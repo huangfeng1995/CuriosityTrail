@@ -241,6 +241,51 @@ test('随请求提交：任务书进规划器与写手的提示词', async () =>
   assert.ok(String(writer.messages[0].content).includes('目标字数：约 3200 字'));
 });
 
+test('意图透传：message 与 what 同文时，规划器与写手的 system 都带上作者原话', async () => {
+  // 空章首屏把作者原话同时写进 message 与 chapterTask.what：
+  // 两处都必须真的到模型手里，否则「按我说的写」就只是界面上的一个输入框。
+  const now = new Date().toISOString();
+  await db.run(
+    `INSERT INTO chapters
+       (id, work_id, title, seq, volume, status, content, blocks, outline,
+        word_count, created_at, modified_at)
+     VALUES (?, ?, ?, 3, '', 'draft', '', '[]', ?, 0, ?, ?)`,
+    ['task-ch3', workId, '意图透传章', '主角在驿亭等到天亮。', now, now]
+  );
+
+  const text = '根据我现在设定的人物以及人物小传，帮我写第一章';
+  fakeModel.setQueue([jsonResponse(planJson()), ...writingQueue()]);
+  const before = fakeModel.calls.length;
+  const res = await server.request('/api/ai/chat', {
+    method: 'POST',
+    body: {
+      message: text,
+      roleKey: 'writer',
+      workId,
+      chapterId: 'task-ch3',
+      chapterTask: { what: text },
+    },
+  });
+  assert.strictEqual(res.status, 200);
+  await res.text();
+
+  const calls = fakeModel.calls.slice(before);
+  const planner = calls.find((body) =>
+    String(body?.messages?.[0]?.content || '').includes('你是章节节拍规划器')
+  );
+  const writer = calls.find((body) =>
+    String(body?.messages?.[0]?.content || '').includes('## 本章节拍表')
+  );
+
+  assert.ok(planner, '规划器必须被调用');
+  assert.ok(writer, '写手必须收到任务书');
+  assert.ok(
+    String(planner.messages[0].content).includes(text),
+    '规划器 system 必须含作者原话'
+  );
+  assert.ok(String(writer.messages[0].content).includes(text), '写手 system 必须含作者原话');
+});
+
 test('没有任务书时链路完全不变：提示词里不出现任务书段', async () => {
   // 换一章，避免复用上一轮已落库的拍表（复用轮次不会再调规划器）。
   const now = new Date().toISOString();
