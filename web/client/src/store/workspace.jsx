@@ -8,6 +8,7 @@ import React, {
   useMemo,
 } from 'react';
 import api from '../api/client';
+import { putKeepalive, putOnUnload } from './unloadSave';
 import { convertBlock as convertBlockData, splitBlockForMark } from '../components/Editor/blocks';
 import { resetScanBaseline, scheduleBlockScan } from '../components/Assistant/proposalScan';
 
@@ -339,6 +340,51 @@ export function WorkspaceProvider({ children }) {
     }
   }, []);
 
+  /**
+   * 立即把一组块写进库，不等 800ms 防抖。
+   *
+   * 「撤销这次写入」必须马上落盘：撤销后任意时刻刷新都不能复活旧正文；
+   * 只靠防抖的话，撤销后 0ms 刷新时服务端还是旧内容，页面会把它读回来。
+   */
+  const saveNow = useCallback(async (chapterId, blocks) => {
+    if (!chapterId || !Array.isArray(blocks)) return false;
+    clearTimeout(timerRef.current);
+    // 清掉防抖快照：这一份已由下面这次请求负责，不能再让 800ms 后的
+    // 定时器把同一份内容重发一遍（也可能盖掉作者之后的新输入）。
+    pendingRef.current = null;
+    dirtyRef.current = false;
+    dispatch({ type: 'save/status', status: 'saving' });
+
+    // 必须用 keepalive：撤销后作者可能在同一帧按 F5，
+    // 普通 XHR 会被导航取消，服务端还是旧正文，刷新就复活了。
+    const pending = putKeepalive(chapterId, blocks);
+    if (!pending) {
+      pendingRef.current = { chapterId, blocks };
+      dirtyRef.current = true;
+      dispatch({ type: 'notice/set', error: '立即保存失败：当前环境不支持 fetch' });
+      dispatch({ type: 'save/status', status: 'error' });
+      return false;
+    }
+    try {
+      const res = await pending;
+      if (res && res.ok === false) throw new Error(`HTTP ${res.status}`);
+      const data = res && typeof res.json === 'function' ? await res.json().catch(() => null) : null;
+      // 与常规保存一致：接口顺带带回交付门禁状态，章节头徽标据此刷新。
+      if (data?.quality) {
+        dispatch({ type: 'chapter/quality', chapterId, quality: data.quality });
+      }
+      dispatch({ type: 'save/status', status: 'saved' });
+      return true;
+    } catch (e) {
+      // 写失败就留着，下一次切章 / 关页还能再发一次，别静默丢掉这段输入
+      pendingRef.current = { chapterId, blocks };
+      dirtyRef.current = true;
+      dispatch({ type: 'notice/set', error: '立即保存失败：' + e.message });
+      dispatch({ type: 'save/status', status: 'error' });
+      return false;
+    }
+  }, []);
+
   useEffect(() => {
     if (!dirtyRef.current) return;
     const { chapter, blocks } = stateRef.current;
@@ -367,18 +413,18 @@ export function WorkspaceProvider({ children }) {
       if (!snapshot) return;
       pendingRef.current = null;
       dirtyRef.current = false;
-      const blob = new Blob(
-        [JSON.stringify({ blocks: snapshot.blocks })],
-        { type: 'application/json' }
-      );
-      // 同步请求走 keepalive，页面关闭时也能发出去
-      navigator.sendBeacon?.(
-        `/api/chapters/${snapshot.chapterId}`,
-        blob
-      );
+      // 用 keepalive 的 PUT，而不是 sendBeacon：保存接口只认 PUT，
+      // sendBeacon 只能发 POST（会 404），这条兜底以前一直是空转。
+      putOnUnload(snapshot.chapterId, snapshot.blocks);
     };
+    // pagehide 覆盖 iOS/Safari 的前进后退缓存场景，beforeunload 覆盖桌面刷新。
+    // 两者都挂不会重复发请求：第一次就把 pendingRef / dirtyRef 清掉了。
+    window.addEventListener('pagehide', flush);
     window.addEventListener('beforeunload', flush);
-    return () => window.removeEventListener('beforeunload', flush);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      window.removeEventListener('beforeunload', flush);
+    };
   }, []);
 
   // 上一次输入的归组信息：同一块 + 仍在 burst 窗口内 → 合并成一次撤销单元
@@ -664,6 +710,7 @@ export function WorkspaceProvider({ children }) {
       renameChapter,
       saveChapterOutline,
       dropPending,
+      saveNow,
     }),
     [
       state,
@@ -684,6 +731,7 @@ export function WorkspaceProvider({ children }) {
       renameChapter,
       saveChapterOutline,
       dropPending,
+      saveNow,
     ]
   );
 

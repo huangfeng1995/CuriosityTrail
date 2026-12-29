@@ -185,7 +185,7 @@ function migrateLegacyDraft(chapterId) {
 }
 
 export default function useChapterDraft() {
-  const { work, chapter, blocks, messages, dispatch, replaceBlocks } = useWorkspace();
+  const { work, chapter, blocks, messages, dispatch, replaceBlocks, saveNow } = useWorkspace();
   const { message: toast } = AntApp.useApp();
 
   // 落笔要用最新的块：effect 里的闭包可能是上一帧的。
@@ -439,6 +439,9 @@ export default function useChapterDraft() {
         entry.snapshot = msg.stagedSnapshot;
         saveChapterRecord(chapter.id, record);
       }
+      // 撤销立刻落盘：不等 800ms 防抖，也不指望关页兜底。
+      // 撤销后 0ms 刷新时，服务端若还是写入后的正文，页面会把它读回来。
+      saveNow(chapter.id, msg.stagedSnapshot);
       dispatch({
         type: 'message/update',
         id: msg.id,
@@ -446,7 +449,7 @@ export default function useChapterDraft() {
       });
       toast.info('已撤销，正文回到生成前');
     },
-    [chapter?.id, dispatch, latest, replaceBlocks, toast]
+    [chapter?.id, dispatch, latest, replaceBlocks, saveNow, toast]
   );
 
   return {

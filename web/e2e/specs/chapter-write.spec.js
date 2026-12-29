@@ -236,5 +236,98 @@ for (const vp of VIEWPORTS) {
         page.locator('.ant-dropdown-menu-item:has-text("撤销这次写入")')
       ).toHaveCount(0);
     });
+
+    // B8：撤销后不等保存状态、不等 800ms 防抖，立刻刷新。
+    // 旧实现用 navigator.sendBeacon 发 POST（接口只认 PUT → 404），
+    // 撤销结果根本没落盘，刷新就把两段正文读回来。
+    test('⋯ 撤销后立刻刷新（0ms）：正文不复活，且撤销本身已落盘', async ({ page }) => {
+      await mockChat(page, CHAPTER_EVENTS);
+      await page.locator('textarea.ct-ai-textarea').fill('写一场雪夜追捕。');
+      await page.getByRole('button', { name: '开写' }).click();
+      await expect(page.locator('[data-block-id]')).toHaveCount(2);
+
+      // 记下撤销这一刻真正发出去的 PUT（请求体里不能再有生成的句子）。
+      // 卸载时的 keepalive 请求会随导航离开当前文档，response 事件可能丢失，
+      // 所以状态码不在这里等，改为刷新后直接读服务端内容来判定「已落盘」。
+      const putBodies = [];
+      page.on('request', (req) => {
+        if (req.method() !== 'PUT' || !req.url().includes('/api/chapters/')) return;
+        putBodies.push(req.postData() || '');
+      });
+
+      const activeTitle = await page.locator('.ct-chapter-title').inputValue();
+      await page.locator('button[aria-label="更多章节操作"]').click();
+      await page.locator('.ant-dropdown-menu-item:has-text("撤销这次写入")').click();
+      // 关键：这一行之前不做任何等待——撤销后 0ms 刷新。
+      await page.reload();
+
+      const revertedPut = putBodies.some((body) => {
+        try {
+          const blocks = JSON.parse(body).blocks;
+          return (
+            Array.isArray(blocks) &&
+            !blocks.some((block) =>
+              String(block.content || '').includes('风从门缝里钻进来')
+            )
+          );
+        } catch (e) {
+          return false;
+        }
+      });
+      expect(revertedPut).toBe(true);
+
+      // 服务端已经是撤销后的内容：PUT 真的写进去了（404 的话这里还是两段）。
+      const chapterId = createdChapters[createdChapters.length - 1];
+      const stored = await page.request.get(`/api/chapters/${chapterId}`);
+      expect(stored.status()).toBe(200);
+      expect((await stored.json()).content).toBe('');
+
+      // 刷新后页面回到默认章节，点回这一章再断言。
+      await expect(page.locator('.ct-chapter-title')).toBeVisible();
+      await page.locator('.ct-tree-label', { hasText: activeTitle }).first().click();
+      await expect(page.locator('.ct-chapter-title')).toHaveValue(activeTitle);
+      await expect(page.locator('[data-block-id]')).toHaveCount(0);
+      await shot(page, `revert-reload-0ms-${vp.name}.png`);
+    });
+
+    // 同一条兜底路径：打完最后一句，在 800ms 防抖触发前刷新。
+    test('打字后 800ms 内刷新：最后一句不丢', async ({ page }) => {
+      await mockChat(page, CHAPTER_EVENTS);
+      await page.locator('textarea.ct-ai-textarea').fill('写一场雪夜追捕。');
+      await page.getByRole('button', { name: '开写' }).click();
+      await expect(page.locator('[data-block-id]')).toHaveCount(2);
+
+      const activeTitle = await page.locator('.ct-chapter-title').inputValue();
+      const first = page.locator('textarea[placeholder="正文…"]').first();
+      await first.fill('雪停了，他把门闩上。');
+      // 给 React 提交状态的时间，但远小于 800ms 防抖窗口。
+      await page.waitForTimeout(120);
+
+      // 刷新前真正发出去的那次保存：必须是 PUT（接口只认 PUT），
+      // 而且带着刚打的最后一句。sendBeacon 的 POST 会 404，这里会直接挂。
+      const chapterWrites = [];
+      page.on('request', (req) => {
+        if (req.url().includes('/api/chapters/') && req.method() !== 'GET') {
+          chapterWrites.push({ method: req.method(), body: req.postData() || '' });
+        }
+      });
+
+      // 卸载时的 keepalive PUT 会随导航一起离开当前文档，
+      // Playwright 有时收不到它的 response 事件；这里只看请求与最终结果。
+      await page.reload();
+
+      const flushed = chapterWrites.filter(
+        (call) => call.method === 'PUT' && call.body.includes('雪停了，他把门闩上。')
+      );
+      expect(flushed.length).toBeGreaterThan(0);
+      expect(chapterWrites.some((call) => call.method === 'POST')).toBe(false);
+
+      await expect(page.locator('.ct-chapter-title')).toBeVisible();
+      await page.locator('.ct-tree-label', { hasText: activeTitle }).first().click();
+      await expect(page.locator('.ct-chapter-title')).toHaveValue(activeTitle);
+      await expect(page.locator('textarea[placeholder="正文…"]').first()).toHaveValue(
+        '雪停了，他把门闩上。'
+      );
+    });
   });
 }
