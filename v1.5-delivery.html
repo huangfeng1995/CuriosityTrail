@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>寻迹 CuriosityTrail v1.5 交付说明</title>
+<style>
+  :root { --ink:#2f2b24; --muted:#6f685a; --line:#ddd6c8; --bg:#fbf9f4; --accent:#b0402f; --soft:#f3efe6; }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:16px 22px 24px; background:var(--bg); color:var(--ink);
+         font:11.8px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif; }
+  .page { max-width: 1040px; margin:0 auto; }
+  h1 { font-size:20px; margin:0 0 2px; letter-spacing:.5px; }
+  .sub { color:var(--muted); font-size:11.5px; margin-bottom:10px; }
+  h2 { font-size:13.5px; margin:13px 0 6px; padding-bottom:3px; border-bottom:1px solid var(--line); }
+  h3 { font-size:12px; margin:9px 0 4px; }
+  p { margin:4px 0; }
+  ul { margin:3px 0 3px 16px; padding:0; }
+  li { margin:1px 0; }
+  table { width:100%; border-collapse:collapse; margin:5px 0 3px; }
+  th, td { border:1px solid var(--line); padding:4px 6px; vertical-align:top; text-align:left; }
+  th { background:var(--soft); font-weight:600; white-space:nowrap; }
+  code { background:var(--soft); padding:0 3px; border-radius:3px; font-size:11.5px; }
+  .meta td:first-child { width:90px; background:var(--soft); font-weight:600; white-space:nowrap; }
+  .note { color:var(--muted); font-size:11.5px; }
+  .warn { color:var(--accent); font-weight:600; }
+  .tag { display:inline-block; padding:0 5px; border:1px solid var(--line); border-radius:99px; font-size:11px; color:var(--muted); margin-left:4px; }
+  .cols { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+  .box { border:1px solid var(--line); background:#fff; padding:8px 10px; border-radius:6px; }
+  .box h3 { margin-top:0; }
+  details { margin-top:6px; }
+  summary { cursor:pointer; color:var(--muted); font-size:11.5px; }
+  @media print { @page { size:A4; margin:6mm; } body { padding:0; background:#fff; font-size:7.6pt; line-height:1.35; } h1{font-size:13pt} h2 { margin-top:5px; font-size:9pt; } h3{font-size:8pt} th,td{padding:2.5px 4px;font-size:6.9pt} table { page-break-inside:avoid; } }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>寻迹 CuriosityTrail v1.5 交付说明</h1>
+  <div class="sub">空章入口改造 · 生成后直接写入 · 待定稿/批注瘦身 · 章节头精简 · 右栏一致性</div>
+
+  <table class="meta">
+    <tr><td>交付分支</td><td><code>release/assistant-entry-v1.5</code></td></tr>
+    <tr><td>HEAD</td><td><code>efd1b84</code>（13 个提交）</td></tr>
+    <tr><td>基线</td><td><code>1d0a5c8</code>（release/assistant-ux-v1.4）</td></tr>
+    <tr><td>状态</td><td>开发与测试完成，待用户验收。团队未合并 main、未部署；上线由用户安排。</td></tr>
+  </table>
+
+  <h2>1. 这批改了什么</h2>
+  <table>
+    <tr><th>分组</th><th>用户视角的一句话</th></tr>
+    <tr><td>主需求 · 空章启动</td><td>空章不再先答四道模板题，入口就是输入框：写一句要求/想法（不必是正文）即可开写；这段原话作为任务书真正送进写手，空章还会按原话挑人物卡，第一章点名不到时全量带入人物卡。</td></tr>
+    <tr><td>追加 A · 直接写入</td><td>写手整章生成完成就直接写进正文，不再让作者点一次「写入正文」；写入前的整章快照保留，撤销随时可用。</td></tr>
+    <tr><td>追加 B · 瘦身</td><td>正文成为唯一主视图：右栏不再铺整章草稿和计数，左栏不再重复批注列表；批注只贴在对应句子下，重写/已解决/忽略/申诉收进「更多」。</td></tr>
+    <tr><td>追加 C · 去横条</td><td>正文上方「待定稿 · 第 N 章 · 已写入 N 段」整条删除；「撤销这次写入」收进章节「⋯」菜单，写入后只留一句「已写入正文」提示。</td></tr>
+    <tr><td>章节头精简</td><td>章节头只留字数、保存态、撤销/重做、「⋯」和专注模式；交付质量徽标与改动账本不再常驻正文页。</td></tr>
+    <tr><td>右栏一致性</td><td>右栏收起条与左栏统一为同一套线性图标、尺寸、颜色与间距；右栏顶部固定「写作助手」，不再显示具体章名。</td></tr>
+  </table>
+  <details>
+    <summary>13 个提交索引</summary>
+    <ul>
+      <li>后端：238268c 意图透传测试；3bbffba 空章相关性 intent + 首章人物卡兜底</li>
+      <li>前端：aa6a87e 空章入口；23341be 直接写入；e53260d 正文层与左右栏瘦身；a79bcf2 拒绝即还原；9b3e25f 章节头精简 + 右栏一致；f75f263 测试；6222450 批注死样式；7dd3ea8 菜单/收起条断言；b8cab70 关页兜底 keepalive PUT + 撤销立即落盘；f326260 删重复「改这一拍」；efd1b84 评审未过恢复「回任务书」</li>
+    </ul>
+  </details>
+
+  <h2>2. 测试结果</h2>
+  <table>
+    <tr><th>检查</th><th>真实结果</th><th>复跑与说明</th></tr>
+    <tr><td>后端 <code>npm test</code></td><td><b>1113 tests / 1110 pass / 0 fail / 3 skipped</b></td><td>连跑两轮一致；无失败、无新增跳过。</td></tr>
+    <tr><td>客户端 <code>npm test</code></td><td><b>353 tests / 353 pass / 0 fail</b></td><td>连跑两轮一致。</td></tr>
+    <tr><td><code>npm run build</code></td><td><b>成功</b>（built in 10.15s）</td><td>仅有既有的 chunk &gt; 500kB 警告，不影响产物。</td></tr>
+    <tr><td>Playwright E2E</td><td><b>63 passed / 0 failed / 0 flaky</b></td><td>真实浏览器 + 真实服务，Chromium，4.6 分钟；模型固定指向不可用端口，不依赖真实模型。</td></tr>
+    <tr><td>独立验收 21 项</td><td><b>当前 0 项未通过</b></td><td>首轮 20 通过、1 不通过（B8「撤销后 0ms 刷新复活」）；b8cab70 修复后 B8 关闭、新增项通过，复验全过。</td></tr>
+  </table>
+  <p class="note">代码量：13 个提交，44 个文件，+2020 / −5127 行（净减 3107 行，主要是删除四问、待定稿卡片与重复列表）。</p>
+
+  <h2>3. 收进二级入口 / 删除清单</h2>
+  <h3>3.1 还在的能力，现在在哪</h3>
+  <table>
+    <tr><th>能力</th><th>现在的位置</th></tr>
+    <tr><td>撤销这次写入</td><td>章节头「⋯」菜单第一项，仅在这笔写入仍生效时出现；写入成功后的 toast 为「已写入正文」。撤销后立即落盘，刷新不复活。</td></tr>
+    <tr><td>批注重写 / 已解决 / 忽略 / 申诉</td><td>句下批注卡右下「更多」下拉；主行只留「接受这一处 / 撤销替换 / 拒绝」。</td></tr>
+    <tr><td>任务书</td><td>两处，打开同一张弹层：①写手输入区左侧「更多要求」；②计划评审未过的暂停卡「回任务书」。</td></tr>
+    <tr><td>写后质量自检 / 交付质量徽标</td><td>写后质量自检保留在右栏写手消息下方（一行结论，展开看证据）；章节头的交付质量徽标已删除，当前没有二级入口。</td></tr>
+    <tr><td>AI 改动账本</td><td class="warn">入口已从章节头删除，当前没有 UI 入口；数据仍照常记录（整章写入与行内改写都入账）。</td></tr>
+    <tr><td>本章事件链</td><td>计划暂停卡「改事件链」可打开弹窗；章节「⋯」菜单当前没有这一项。</td></tr>
+    <tr><td>历史版本</td><td class="warn">原计划收进章节「⋯」，但当前菜单项缺失，面板没有入口（见第 6 节）。</td></tr>
+  </table>
+
+  <h3>3.2 被删掉的东西</h3>
+  <ul>
+    <li><b>空章四问 / 开工卡</b>：kickoffQuestions.js（422 行）与对应测试整体删除；不再有「问题 1/4」「你定-跳过」「就按这个写」。</li>
+    <li><b>待定稿横条</b>：InlineDraftBar（115 行）整条删除，正文顶部不再占一行；「接受 x/y 段」「批注 N」「任务书」「定位草稿」随之消失。</li>
+    <li><b>逐段待定稿标签与按钮</b>：InlineDraftParagraph（138 行）删除，不再有每段「待定稿」标签和接受/放弃/退回重写/手动编辑。</li>
+    <li><b>左栏「标注」面板</b>：AnnotationPanel（340 行）删除，左栏 6 个面板变 5 个；批注只在正文句下处理。</li>
+    <li><b>生成完成自动切标注</b>：删除该副作用，正文不再被抢焦点。</li>
+    <li><b>全屏草稿预览 / 右栏整章草稿列表</b>：DraftFullScreen（155 行）、DraftReviewCard（154 行，已是死代码）与 draftPreview/draftSelection 一并删除。</li>
+    <li><b>右栏重复计数与徽标</b>：「整章草稿在正文 · 接受 x/y 段」「整章已写入正文 · N 段」「本轮 N 条批注在正文」「已写入」徽标、toast 里的段数全部删除。</li>
+    <li><b>重复的「改这一拍」</b>：评审未过暂停卡只留一个入口，恢复「回任务书」而不是把作者推回输入区找「更多要求」。</li>
+  </ul>
+
+  <h2>4. 已知限制（按交付记录原样保留）</h2>
+  <ol>
+    <li><b>无真实模型 key，全部机制用 mock</b>：能证明输入与人物卡被送进提示词，不能声称生成质量变好。</li>
+    <li><b>撤销是本地快照</b>（localStorage <code>ct:chapter-writes</code>），不支持跨设备 / 跨浏览器撤销。</li>
+    <li><b>行内 replace 带 target 仍走手动确认</b>，不自动写入正文。</li>
+    <li><b>规划器 planContext 未带 intent</b>，规划阶段人物卡仍按旧规则选取（生成阶段的写手上下文已带）。</li>
+    <li><b>批注被拒绝后整条从正文消失</b>，页面不显示「已拒绝」字样（有意简化）。</li>
+    <li><b>计划评审未过时暂停卡四个按钮</b>在窄宽度下折成三行（观察项，不计缺陷）。</li>
+    <li><b>旧的 <code>ct:chapter-draft</code> 本地数据</b>首次加载会迁移一次后清除。</li>
+  </ol>
+
+  <h2>5. 上线清单</h2>
+  <table>
+    <tr><td>分支 / sha</td><td><code>release/assistant-entry-v1.5</code> @ <code>efd1b84</code>；已推送远端；从 <code>1d0a5c8</code> 新建，13 个提交。</td></tr>
+    <tr><td>数据库</td><td><b>无 schema 变更</b>：没有迁移文件改动，v1.4 / v1.5 共用同一套表，回滚不需要回库。</td></tr>
+    <tr><td>配置</td><td><b>无新增环境变量</b>；<code>package-lock.json</code>、Dockerfile、docker-compose 均未改。</td></tr>
+    <tr><td>数据目录</td><td><b>未改 data/</b>；复现与测试都用独立临时 DATA_DIR，未写作者真实稿件。</td></tr>
+    <tr><td>合并 / 发布</td><td>团队未合并 main、未部署。是否合并、何时上线由用户决定；建议先走一次完整 CI 四道关，再构建镜像发布。</td></tr>
+    <tr><td>回滚</td><td>重新部署 <code>release/assistant-ux-v1.4</code>（<code>1d0a5c8</code>）即可；若已合并，用 <code>git revert -m 1 &lt;merge-sha&gt;</code>。无需回滚数据库；前端本地键可保留，必要时清 <code>ct:chapter-writes</code> / <code>ct:chapter-draft</code>。</td></tr>
+  </table>
+  <p><b>发布后冒烟（5 步）：</b>①登录进写作页；②空章输入一句要求，确认直接开写；③生成完成后正文出现、顶部无横条；④「⋯」→ 撤销这次写入，逐字回到生成前，刷新不复现；⑤批注接受一处后再拒绝，原句逐字还原。</p>
+
+  <h2>6. 未完成 / 未验证清单（与已完项分开）</h2>
+  <div class="cols">
+    <div class="box">
+      <h3>6.1 本批没做（代码/入口缺口）</h3>
+      <ul>
+        <li><b>历史版本没有入口</b>：章节「⋯」按钮 title 仍写「历史版本 / 保存 / 导出」，但菜单里没有「历史版本」项；VersionHistoryPanel 仍挂载、无打开入口。<span class="tag">建议下一批补 P2</span></li>
+        <li><b>本章事件链没有章节菜单入口</b>：代码注释说「侧栏与章节 ⋯ 都能打开」，实际只有计划暂停卡的「改事件链」。</li>
+        <li><b>AI 改动账本撤掉后没有二级入口</b>：抽屉与数据都在，作者当前看不到。</li>
+        <li><b>交付质量徽标撤掉后没有二级入口</b>：若产品仍需要查看交付质量，需要指定去处。</li>
+        <li><b>另有 4 项按范围不做</b>：跨设备撤销、行内 replace 自动写入、规划阶段 intent、批注「已拒绝」视觉，见第 4 节第 2–5 条。</li>
+        <li class="note">以上入口缺口不影响本批主路径；是否本批一并补，由你决定。</li>
+      </ul>
+    </div>
+    <div class="box">
+      <h3>6.2 无法验证</h3>
+      <ul>
+        <li><b>真实模型生成质量</b>：无真实 key，E2E 固定 <code>OLLAMA_BASE_URL=http://127.0.0.1:1</code>；只能证明提示词里带了输入与人物卡，不能证明「写得更好 / 不跑题 / 不 OOC」。</li>
+        <li><b>真实审稿人批注质量、计划评审结论、记忆召回</b>：依赖真实模型与记忆 sidecar（openviking + ARK_API_KEY），本次未接。</li>
+        <li><b>跨设备撤销</b>：功能不支持，无法验收。</li>
+        <li><b>线上与运行时</b>：真实短信、Caddy/HTTPS/SSE、Docker 构建、Node 20 未复跑（本机 Node v22.23.4 + Chromium）；Safari / Firefox / 手机窄屏未验证。</li>
+        <li><b>人工与压力</b>：21 项独立验收未逐项重跑（仅核对 B8 修复与单测）；10 万字级章节、频繁撤销重做的性能未压测。</li>
+      </ul>
+    </div>
+  </div>
+
+  <p class="note" style="margin-top:14px">核对方式：在 <code>efd1b84</code> 的独立工作树复跑后端与前端测试、构建与 Playwright；逐项核对 13 个提交、44 个文件差异，确认无 schema/迁移、无新增环境变量、未改 data/ 与 Docker/依赖锁文件。</p>
+</div>
+</body>
+</html>
