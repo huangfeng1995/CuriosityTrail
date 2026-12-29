@@ -23,6 +23,8 @@
 const config = require('../../config');
 const { all, get } = require('../../database');
 const client = require('./client');
+const exclusions = require('./exclusions');
+const sources = require('./sources');
 const uris = require('./uris');
 
 /**
@@ -103,6 +105,17 @@ const MAX_CHUNKS_PER_CHAPTER = 2;
  * 因为瓶颈在 embedding 调用与向量检索，不在结果条数。
  */
 const CANDIDATE_MULTIPLIER = 2;
+
+/**
+ * 候选池上下限。
+ *
+ * 排除项会吃掉候选池：被剔除的块照样会被 sidecar 找出来，只是被 Node 侧挡掉。
+ * 所以按排除条数把候选池放大一点（每条排除多取 2 个候选），
+ * 同时保底 32、封顶 64——候选太多会拖慢召回，收益也不成正比。
+ * 见需求 §4.3 步骤 2。
+ */
+const MIN_CANDIDATE_LIMIT = 32;
+const MAX_CANDIDATE_LIMIT = 64;
 
 /**
  * 计算加权分。
@@ -335,7 +348,113 @@ function applyBudget(refs, { maxRefs, maxChars }) {
 }
 
 /**
+ * 排除/台账校验失败时的统一出口。
+ *
+ * **fail-closed**：宁可不召回，也不能「过滤失效照常召回」。
+ * 作者点了剔除、结果旧记忆又回来了，比这次没有记忆更糟。
+ *
+ * @param {Error} error
+ * @returns {{refs: Array, degraded: boolean, reason: string, code: string}}
+ */
+function failClosed(error) {
+  // 只留一句诊断，不打印任何正文
+  console.error(`[memory] 排除或台账校验失败：${(error && error.message) || error}`);
+  return {
+    refs: [],
+    degraded: true,
+    reason: '排除或台账校验失败',
+    code: 'MEMORY_EXCLUDE_UNAVAILABLE',
+  };
+}
+
+/**
+ * 一次查出台账里候选块的行。
+ *
+ * 候选最多 64 条，逐条查会打出 64 次查询；按来源类型分组拼 OR 条件，
+ * 一组一次查询就够。查回来的 content_hash 是排除判断的权威值——
+ * 不能用 sidecar 回传的文本重算，重切块之后两边必然对不上。
+ *
+ * @param {object} params
+ * @param {string} params.userId
+ * @param {string} params.workId
+ * @param {Array<{sourceType: string, sourceId: string}>} params.refs
+ * @returns {Promise<Map<string, {contentHash: string, status: string}>>} 键 `类型:来源id:块号`
+ */
+async function loadLedgerRows({ userId, workId, refs }) {
+  const byType = new Map();
+  for (const ref of refs) {
+    if (!byType.has(ref.sourceType)) byType.set(ref.sourceType, new Set());
+    byType.get(ref.sourceType).add(ref.sourceId);
+  }
+
+  const conditions = [];
+  const params = [userId, workId];
+  for (const [type, ids] of byType) {
+    conditions.push(`(source_type = ? AND source_id IN (${[...ids].map(() => '?').join(',')}))`);
+    params.push(type, ...ids);
+  }
+
+  const rows = await all(
+    `SELECT source_type, source_id, chunk_no, content_hash, status
+     FROM memory_chunks
+     WHERE user_id = ? AND work_id = ? AND (${conditions.join(' OR ')})`,
+    params
+  );
+
+  const map = new Map();
+  for (const row of rows) {
+    map.set(`${row.source_type}:${row.source_id}:${row.chunk_no}`, {
+      contentHash: String(row.content_hash || ''),
+      status: String(row.status || ''),
+    });
+  }
+  return map;
+}
+
+/**
+ * 台账校验 + 来源存在性校验 + 排除过滤。
+ *
+ * @param {object} params
+ * @param {string} params.userId
+ * @param {string} params.workId
+ * @param {Array} params.parsed 已解析且过了请求级排除的候选
+ * @param {{sourceExcluded: Set<string>, chunkExcluded: Set<string>}} params.exclusionFilter
+ * @returns {Promise<Array>} 带上权威 contentHash 的候选
+ */
+async function filterVerified({ userId, workId, parsed, exclusionFilter }) {
+  const ledger = await loadLedgerRows({ userId, workId, refs: parsed });
+
+  const pending = [];
+  for (const ref of parsed) {
+    const row = ledger.get(`${ref.sourceType}:${ref.sourceId}:${ref.chunkNo}`);
+    // 台账没有 = sidecar 孤儿向量；没索引成功 = 不该被召回
+    if (!row || row.status !== 'indexed') continue;
+
+    const sourceKey = `${ref.sourceType}:${ref.sourceId}`;
+    if (exclusionFilter.sourceExcluded.has(sourceKey)) continue;
+    if (exclusionFilter.chunkExcluded.has(`${sourceKey}:${row.contentHash}`)) continue;
+
+    pending.push({ ...ref, contentHash: row.contentHash });
+  }
+  if (!pending.length) return [];
+
+  // 来源已删的块（历史孤儿）也要挡住：台账还在，正文已经没了
+  const existing = await sources.existingSourceKeys({ userId, workId, refs: pending });
+  return pending.filter((ref) => existing.has(`${ref.sourceType}:${ref.sourceId}`));
+}
+
+/**
  * 召回。
+ *
+ * 顺序固定（见需求 §4.3）：
+ *  1. 读排除表 → 来源粒度 / 块粒度两个集合；
+ *  2. 查 sidecar（候选池按排除条数放大，保底 32、封顶 64）；
+ *  3. 解析 URI，应用本次请求的 excludeRefIds / excludeSourceKeys / excludeChapterId；
+ *  4. **一次**台账校验：查不到行、或 status != 'indexed' 的候选跳过；
+ *  5. 来源存在性校验：来源已删的历史孤儿也跳过；
+ *  6. 排除过滤：来源粒度按 `类型:来源id`，块粒度按 `类型:来源id:contentHash`；
+ *  7. 加权、排序、去重、预算（保持原样）；
+ *  8. 任何一步查询异常 → `refs=[]` + `degraded=true` + `MEMORY_EXCLUDE_UNAVAILABLE`。
  *
  * @param {object} params
  * @param {string} params.userId
@@ -344,9 +463,10 @@ function applyBudget(refs, { maxRefs, maxChars }) {
  * @param {number} [params.limit] 召回数上限
  * @param {number} [params.minScore] 相似度阈值
  * @param {string} [params.excludeChapterId] 当前章 id——不召回它
- * @param {string[]} [params.excludeRefIds] 作者剔除的条目
+ * @param {string[]} [params.excludeRefIds] 作者剔除的条目（`类型:来源id:块号`）
  * @param {string[]} [params.excludeSourceKeys] 整来源剔除，格式 `类型:来源id`
  * @param {string} [params.scope] 'chat' | 'inline'
+ * @param {boolean} [params.includeExcluded] 调试接口专用：不过滤排除项
  * @returns {Promise<{refs: Array, degraded: boolean, reason: string, code: string}>}
  */
 async function retrieve(params) {
@@ -360,6 +480,7 @@ async function retrieve(params) {
     excludeRefIds = [],
     excludeSourceKeys = [],
     scope = 'chat',
+    includeExcluded = false,
   } = params;
 
   if (!client.isEnabled()) {
@@ -374,6 +495,16 @@ async function retrieve(params) {
   const excluded = new Set(excludeRefIds);
   const excludedSources = new Set(excludeSourceKeys);
 
+  // 1. 读排除表。读不到就 fail-closed，不能「过滤失效照常召回」。
+  let exclusionFilter;
+  try {
+    exclusionFilter = includeExcluded
+      ? { sourceExcluded: new Set(), chunkExcluded: new Set(), count: 0 }
+      : await exclusions.loadForRetrieve({ userId, workId });
+  } catch (e) {
+    return failClosed(e);
+  }
+
   // 基准门槛。分类型门槛是它的倍数，见 TYPE_THRESHOLD_FACTORS。
   const base = minScore === undefined ? config.memoryMinScore : minScore;
 
@@ -382,10 +513,17 @@ async function retrieve(params) {
   //
   // 候选要多取一些，因为粗筛放低了——等下按类型过滤会砍掉一批，
   // 只取 memoryTopK 条的话，过滤完可能什么都不剩。
+  // 被剔除的块照样会被找出来再挡掉，所以再按排除条数放大一点。
+  const baseLimit = limit || config.memoryTopK * CANDIDATE_MULTIPLIER;
+  const candidateLimit = Math.max(
+    MIN_CANDIDATE_LIMIT,
+    Math.min(MAX_CANDIDATE_LIMIT, baseLimit + exclusionFilter.count * 2)
+  );
+
   const result = await client.query({
     query,
     targetUri: uris.workRoot(userId, workId),
-    limit: limit || config.memoryTopK * CANDIDATE_MULTIPLIER,
+    limit: candidateLimit,
     minScore: coarseFloor(base),
   });
 
@@ -398,7 +536,7 @@ async function retrieve(params) {
     };
   }
 
-  // 解析 URI，过滤掉不认识来源与被作者剔除的条目
+  // 3. 解析 URI，过滤掉不认识来源、被作者剔除、当前章的条目
   const parsed = [];
   for (const item of result.results) {
     const info = uris.parseUri(item.uri);
@@ -440,10 +578,22 @@ async function retrieve(params) {
     });
   }
 
-  // 加权后重新排序
-  parsed.sort((a, b) => b.weighted - a.weighted);
+  if (!parsed.length) {
+    return { refs: [], degraded: false, reason: '', code: '' };
+  }
 
-  const labeled = await labelRefs(userId, parsed);
+  // 4~6. 台账校验 + 来源存在性 + 排除过滤
+  let verified;
+  try {
+    verified = await filterVerified({ userId, workId, parsed, exclusionFilter });
+  } catch (e) {
+    return failClosed(e);
+  }
+
+  // 7. 加权后重新排序
+  verified.sort((a, b) => b.weighted - a.weighted);
+
+  const labeled = await labelRefs(userId, verified);
   const deduped = dedupe(labeled);
 
   const maxRefs = scope === 'inline' ? 4 : config.memoryMaxRefs;

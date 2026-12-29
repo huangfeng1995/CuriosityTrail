@@ -6,6 +6,7 @@ import CitationBadge from './CitationBadge';
 import { draftStats } from './draftParagraphs';
 import { isChapterReplyDiscarded } from './useChapterDraft';
 import MemoryPanel from './MemoryPanel';
+import { panelVisible, regenerateEnabled } from './memoryView';
 import PlanPauseCard from './PlanPauseCard';
 import ToolPanel from './ToolPanel';
 import HandoffCard from './HandoffCard';
@@ -206,13 +207,16 @@ export default function MessageList({
               {msg.toolTrace?.length > 0 && <ToolPanel trace={msg.toolTrace} />}
 
               {/* 记忆面板在正文上方：作者先看到"AI 参考了什么"，
-                  再看答案——顺序反了就成了事后补注。 */}
-              {msg.memoryRefs?.length > 0 && (
+                  再看答案——顺序反了就成了事后补注。
+                  全部剔除后面板仍然保留：要显示「已剔除 N 条」，
+                  「重新生成」入口也不能跟着最后一条一起消失。 */}
+              {panelVisible(msg.memoryRefs, msg.excludedRefIds) && (
                 <MemoryPanel
                   refs={msg.memoryRefs}
-                  onExclude={(ref) => onExcludeMemory?.(msg, ref)}
+                  excludedIds={msg.excludedRefIds}
+                  onExclude={onExcludeMemory ? (ref) => onExcludeMemory(msg, ref) : null}
                   onRegenerate={
-                    msg.excludedRefIds?.length && onRegenerate
+                    onRegenerate && regenerateEnabled(msg)
                       ? () => onRegenerate(msg)
                       : null
                   }

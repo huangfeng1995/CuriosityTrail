@@ -16,7 +16,8 @@ const { setupTempEnv, startServer } = require('./helpers');
 const env = setupTempEnv();
 
 const app = require('../app');
-const { ready, get, run } = require('../database');
+const { ready, get, run, all } = require('../database');
+const worksRouter = require('../routes/works');
 
 let server;
 
@@ -177,4 +178,83 @@ test('删除失败：返回非 200，作品与关联数据完整保留', async (
     conversationId,
   ]);
   assert.strictEqual(messages.c, 1, '消息必须完整保留');
+});
+
+test('子表清单：所有带 work_id 的表都必须进 WORK_CHILD_TABLES', async () => {
+  assert.ok(Array.isArray(worksRouter.WORK_CHILD_TABLES), '清单要能从路由导出，测试才对得上');
+
+  // v1.5 之前就存在、且没有进清理清单的三张表（都没写 ON DELETE CASCADE）。
+  // 删作品后它们会留下孤儿行——这是既有缺口，修它会改变本版范围外的删除行为，
+  // 所以在这里显式登记，而不是悄悄放过：新增表如果漏进清单，下面的断言会立刻红。
+  const KNOWN_GAPS = ['ai_changes', 'work_decisions', 'finding_reviews'];
+
+  // chapters 由路由在子表之后单独删（上面的表还引用它），不算漏。
+  const SEPARATELY_DELETED = ['chapters'];
+
+  // 枚举 schema 里所有带 work_id 列的表。
+  const tables = await all(
+    `SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`
+  );
+  const withWorkId = [];
+  const cascaded = [];
+  for (const table of tables) {
+    const columns = await all(`PRAGMA table_info(${table.name})`);
+    if (!columns.some((column) => column.name === 'work_id')) continue;
+    withWorkId.push(table.name);
+    // 外键打开时由 ON DELETE CASCADE 兜底（升级库不总开，所以仍推荐进清单）
+    if (/work_id[^,]*REFERENCES\s+works\s*\(\s*id\s*\)\s*ON\s+DELETE\s+CASCADE/i.test(table.sql || '')) {
+      cascaded.push(table.name);
+    }
+  }
+
+  const unchecked = withWorkId.filter(
+    (name) =>
+      !worksRouter.WORK_CHILD_TABLES.includes(name) &&
+      !SEPARATELY_DELETED.includes(name) &&
+      !KNOWN_GAPS.includes(name) &&
+      !cascaded.includes(name)
+  );
+  assert.deepStrictEqual(
+    unchecked,
+    [],
+    `这些表带 work_id 却没进清理清单：${unchecked.join(', ')}`
+  );
+
+  assert.ok(withWorkId.includes('memory_exclusions'), '排除台账必须带 work_id');
+  assert.ok(withWorkId.includes('memory_provenance'), '记忆来源必须带 work_id');
+  assert.ok(worksRouter.WORK_CHILD_TABLES.includes('memory_exclusions'));
+  assert.ok(worksRouter.WORK_CHILD_TABLES.includes('memory_provenance'));
+});
+
+test('删作品：排除台账与记忆来源一起清空（不依赖外键开关）', async () => {
+  const work = await createWork('要删除排除记录的作品');
+  const now = new Date().toISOString();
+
+  await run(
+    `INSERT INTO memory_exclusions
+       (id, user_id, work_id, scope, source_type, source_id, chunk_no, content_hash,
+        reason, origin, created_at)
+     VALUES (?, ?, ?, 'chunk', 'chapter', 'chap-x', 0, 'hash-x', '', 'manual', ?)`,
+    [`excl-${work.id}`, work.user_id, work.id, now]
+  );
+  await run(
+    `INSERT INTO memory_provenance
+       (memory_id, user_id, work_id, source_kind, source_id, origin, created_at)
+     VALUES (?, ?, ?, 'message', 'msg-x', 'extract', ?)`,
+    [`mem-${work.id}`, work.user_id, work.id, now]
+  );
+
+  const del = await server.request(`/api/works/${work.id}`, { method: 'DELETE' });
+  assert.strictEqual(del.status, 200);
+
+  const exclusionsLeft = await get(
+    'SELECT COUNT(*) AS c FROM memory_exclusions WHERE work_id = ?',
+    [work.id]
+  );
+  const provenanceLeft = await get(
+    'SELECT COUNT(*) AS c FROM memory_provenance WHERE work_id = ?',
+    [work.id]
+  );
+  assert.strictEqual(exclusionsLeft.c, 0, '排除台账必须随作品删除清空');
+  assert.strictEqual(provenanceLeft.c, 0, '记忆来源必须随作品删除清空');
 });

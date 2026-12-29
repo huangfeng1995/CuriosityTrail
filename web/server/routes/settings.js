@@ -15,6 +15,7 @@ const crypto = require('crypto');
 const { all, get, run } = require('../database');
 const { ownedWork, ownedSetting } = require('../services/scope');
 const memory = require('../services/memory/indexer');
+const memoryExclusions = require('../services/memory/exclusions');
 
 const router = express.Router();
 const now = () => new Date().toISOString();
@@ -139,6 +140,13 @@ router.delete('/:id', async (req, res) => {
 
     // 设定没了，记忆里的旧规则也得消失
     memory.scheduleRemove({
+      userId: req.userId,
+      sourceType: 'setting',
+      sourceId: req.params.id,
+    });
+
+    // 这个来源的剔除记录一起清
+    await memoryExclusions.clearBySource({
       userId: req.userId,
       sourceType: 'setting',
       sourceId: req.params.id,

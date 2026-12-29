@@ -12,8 +12,11 @@
  * 否则 AI 召回的"林昭"和它看到的"林昭"会对不上。
  */
 
-const { get } = require('../../database');
+const { all, get } = require('../../database');
 const { formatCharacter, formatSetting, parseBlocks } = require('../context');
+
+/** 对话类来源：校验要经会话回到作品。 */
+const CONV_TYPES = new Set(['conv_raw', 'conv_fact', 'conv_manual']);
 
 /**
  * 章节正文：优先用 blocks 拼（它是权威数据），缺失时退回 content。
@@ -157,6 +160,102 @@ function findMessage(messageId, userId) {
   );
 }
 
+/**
+ * 批量校验来源是否还活着。
+ *
+ * 召回侧要挡两件事：sidecar 里的孤儿向量（台账没有这块），
+ * 以及台账里还在、但来源已经被删掉的块（历史孤儿）。
+ * 候选最多几十条，逐条查会打出几十次查询，所以这里按来源类型分组，
+ * 一组一次 IN 查询。体检脚本与孤儿清理复用同一套口径，
+ * 避免「召回认为活着、清理认为死了」这种两处判断不一致。
+ *
+ * @param {object} params
+ * @param {string} params.userId
+ * @param {string} [params.workId] 传了就同时校验作品归属
+ * @param {Array<{sourceType: string, sourceId: string}>} params.refs
+ * @returns {Promise<Set<string>>} 存在的 `类型:来源id` 键
+ */
+async function existingSourceKeys({ userId, workId = '', refs = [] }) {
+  const existing = new Set();
+  if (!userId) return existing;
+
+  const byType = new Map();
+  for (const ref of refs) {
+    const type = String((ref && ref.sourceType) || '');
+    const id = String((ref && ref.sourceId) || '');
+    if (!id) continue;
+    if (!byType.has(type)) byType.set(type, new Set());
+    byType.get(type).add(id);
+  }
+  if (!byType.size) return existing;
+
+  const placeholders = (ids) => ids.map(() => '?').join(',');
+  const workClause = workId ? ' AND work_id = ?' : '';
+  const baseParams = workId ? [userId, workId] : [userId];
+
+  const chapterIds = [...(byType.get('chapter') || [])];
+  if (chapterIds.length) {
+    const rows = await all(
+      `SELECT c.id FROM chapters c
+       JOIN works w ON w.id = c.work_id
+       WHERE w.user_id = ?${workClause ? ' AND c.work_id = ?' : ''}
+         AND COALESCE(TRIM(c.content), '') <> ''
+         AND c.id IN (${placeholders(chapterIds)})`,
+      [...baseParams, ...chapterIds]
+    );
+    for (const row of rows) existing.add(`chapter:${row.id}`);
+  }
+
+  const characterIds = [...(byType.get('character') || [])];
+  if (characterIds.length) {
+    const rows = await all(
+      `SELECT ch.id FROM characters ch
+       JOIN works w ON w.id = ch.work_id
+       WHERE w.user_id = ?${workClause ? ' AND ch.work_id = ?' : ''}
+         AND ch.id IN (${placeholders(characterIds)})`,
+      [...baseParams, ...characterIds]
+    );
+    for (const row of rows) existing.add(`character:${row.id}`);
+  }
+
+  const settingIds = [...(byType.get('setting') || [])];
+  if (settingIds.length) {
+    const rows = await all(
+      `SELECT s.id FROM settings s
+       JOIN works w ON w.id = s.work_id
+       WHERE w.user_id = ?${workClause ? ' AND s.work_id = ?' : ''}
+         AND s.id IN (${placeholders(settingIds)})`,
+      [...baseParams, ...settingIds]
+    );
+    for (const row of rows) existing.add(`setting:${row.id}`);
+  }
+
+  const messageIds = [];
+  const convTypes = [];
+  for (const type of byType.keys()) {
+    if (!CONV_TYPES.has(type)) continue;
+    convTypes.push(type);
+    for (const id of byType.get(type)) messageIds.push(id);
+  }
+  if (messageIds.length) {
+    const rows = await all(
+      `SELECT m.id FROM messages m
+       JOIN conversations c ON c.id = m.conversation_id
+       WHERE c.user_id = ?${workId ? ' AND c.work_id = ?' : ''}
+         AND m.id IN (${placeholders(messageIds)})`,
+      [...baseParams, ...messageIds]
+    );
+    const alive = new Set(rows.map((row) => row.id));
+    for (const type of convTypes) {
+      for (const id of byType.get(type)) {
+        if (alive.has(id)) existing.add(`${type}:${id}`);
+      }
+    }
+  }
+
+  return existing;
+}
+
 module.exports = {
   chapterText,
   chapterBlocks,
@@ -168,4 +267,5 @@ module.exports = {
   findCharacter,
   findSetting,
   findMessage,
+  existingSourceKeys,
 };

@@ -23,6 +23,7 @@ const { all, get, run } = require('../../database');
 const client = require('./client');
 const chunker = require('./chunker');
 const sources = require('./sources');
+const tx = require('./transaction');
 const uris = require('./uris');
 
 /** 连续保存章节的防抖窗口（毫秒）。 */
@@ -52,7 +53,7 @@ const idleWaiters = [];
 const rebuildPending = new Map();
 
 /**
- * 记忆索引自己的写事务队列。
+ * 写事务队列。
  *
  * 为什么不能直接用 database.transaction()：它无条件执行 BEGIN。
  * node-sqlite3 只有一条连接，后台队列默认并发 2（config.memoryIndexConcurrency），
@@ -60,76 +61,22 @@ const rebuildPending = new Map();
  * 事务里，就抛出 SQLITE_ERROR: cannot start a transaction within a transaction，
  * 而且失败那一方还会把前一个事务的状态搞乱。
  *
- * 这里统一用 SAVEPOINT：
- *   - 没有外层事务时，最外层 SAVEPOINT 自己开事务，RELEASE 即提交；
- *   - 外层已经有事务（别的模块开的，或本模块可重入进来的）时，SAVEPOINT 只做
- *     嵌套，不会再发一次 BEGIN；
- *   - 模块内再加一道串行队列，避免两个并发事务的 SAVEPOINT 交替出现、释放顺序错乱。
+ * 队列现在和剔除 / 批量删除接口共用（见 ./transaction.js）：
+ * 请求链路与后台索引会并发写同一个连接，各用各的队列照样会撞车
+ * （SAVEPOINT 被外层 RELEASE 顺手销毁 → no such savepoint）。
  */
-let txTail = Promise.resolve();
-
-/** SAVEPOINT 名字序号。 */
-let txSeq = 0;
-
-/**
- * 在事务里执行一段工作。可重入：已经有事务句柄时用嵌套 SAVEPOINT。
- *
- * @param {Function} work 收到事务句柄；内部要再开事务就把句柄传下去
- * @param {object} [parent] 已有事务句柄
- * @returns {Promise<any>}
- */
-async function inTransaction(work, parent = null) {
-  const name = `memory_idx_${++txSeq}`;
-
-  // 可重入：外层已经开着事务，只加一层 SAVEPOINT。
-  if (parent) {
-    await run(`SAVEPOINT ${name}`);
-    try {
-      const result = await work(parent);
-      await run(`RELEASE SAVEPOINT ${name}`);
-      return result;
-    } catch (err) {
-      await run(`ROLLBACK TO SAVEPOINT ${name}`).catch(() => {});
-      await run(`RELEASE SAVEPOINT ${name}`).catch(() => {});
-      throw err;
-    }
-  }
-
-  // 顶层事务：先排队，保证同一时刻只有一个逻辑事务占用连接。
-  const previous = txTail;
-  let release;
-  txTail = new Promise((resolve) => {
-    release = resolve;
-  });
-  await previous;
-
-  const tx = { name };
-  try {
-    await run(`SAVEPOINT ${name}`);
-    const result = await work(tx);
-    await run(`RELEASE SAVEPOINT ${name}`);
-    return result;
-  } catch (err) {
-    await run(`ROLLBACK TO SAVEPOINT ${name}`).catch(() => {});
-    await run(`RELEASE SAVEPOINT ${name}`).catch(() => {});
-    throw err;
-  } finally {
-    release();
-  }
-}
 
 /**
  * 在事务里执行一组语句。
  *
  * @param {Array<{sql: string, params?: any[]}>} statements
- * @param {object} [parent] 已有事务句柄（可重入时传入）
  */
-function writeTransaction(statements, parent) {
-  return inTransaction(async () => {
+function writeTransaction(statements) {
+  return tx.inTransaction(async () => {
     for (const stmt of statements) {
       await run(stmt.sql, stmt.params || []);
     }
-  }, parent);
+  });
 }
 
 /**
@@ -330,13 +277,17 @@ function scheduleIndex(params) {
  *
  * 删除不防抖——作者点了删除就该立刻消失，不能等 5 秒。
  *
+ * **记忆功能关着也要投递**：`removeSource` 里删台账是无条件的，
+ * 只有删向量才是尽力而为。关着记忆时直接 return，
+ * 台账里会留下一批「来源已删、块还在」的孤儿行，
+ * 重新打开记忆后它们又会被召回。
+ *
  * @param {object} params
  * @param {string} params.userId
  * @param {string} params.sourceType
  * @param {string} params.sourceId
  */
 function scheduleRemove({ userId, sourceType, sourceId }) {
-  if (!client.isEnabled()) return;
   enqueue({ kind: 'remove', userId, sourceType, sourceId });
 }
 
@@ -349,21 +300,23 @@ function scheduleRemove({ userId, sourceType, sourceId }) {
  * 所以 URI 必须在删除发生**之前**抓好：这里同步查一次台账，
  * 把要删的 URI 塞进任务里，队列跑的时候台账可能已经空了。
  *
+ * 与 scheduleRemove 同理：记忆关着也要投递，DB 清理不能省。
+ *
  * @param {object} params
  * @param {string} params.userId
  * @param {string} params.workId
  * @param {string[]} [params.uris] 已经抓好（在删除事务之前）的向量 URI；不传则现场查
  */
 async function scheduleRemoveWork({ userId, workId, uris: preloadedUris }) {
-  if (!client.isEnabled()) return;
-  const uris = Array.isArray(preloadedUris)
-    ? preloadedUris
-    : (
-        await all(
-          'SELECT viking_uri FROM memory_chunks WHERE user_id = ? AND work_id = ?',
-          [userId, workId]
-        )
-      ).map((row) => row.viking_uri);
+  let uris = Array.isArray(preloadedUris) ? preloadedUris : null;
+  if (!uris) {
+    uris = (
+      await all('SELECT viking_uri FROM memory_chunks WHERE user_id = ? AND work_id = ?', [
+        userId,
+        workId,
+      ])
+    ).map((row) => row.viking_uri);
+  }
   enqueue({ kind: 'removeWork', userId, workId, uris });
 }
 
@@ -581,18 +534,27 @@ function sleep(ms) {
  * 删不掉也要继续——台账必须清干净，否则作者重写了这一段，
  * 新旧两块同时存在，召回会拿到旧内容。
  *
+ * 记忆功能关着时直接跳过：client.remove 会抛「记忆功能已关闭」，
+ * 那条日志没有诊断价值。
+ *
  * @param {object} row 台账行
  */
 async function deleteChunkVector(row) {
+  if (!client.isEnabled()) return;
   try {
     await client.remove(row.viking_uri);
   } catch (e) {
-    console.error(`记忆向量删除失败：${row.viking_uri}`);
+    console.error(`记忆向量删除失败：${row.viking_uri} code=${client.codeOf(e)}`);
   }
 }
 
 /**
  * 删除一个来源的全部记忆。
+ *
+ * **先无条件删 DB（台账 + 排除行），再尽力删向量。**
+ * 两者解耦的原因：sidecar 挂着、记忆功能关着的时候，
+ * 如果先删向量、失败就返回，台账里会留下永远删不掉的孤儿块——
+ * 重新启用记忆后它们照样被召回。
  *
  * @param {object} params
  * @param {string} params.userId
@@ -605,9 +567,21 @@ async function removeSource({ userId, sourceType, sourceId }) {
      WHERE user_id = ? AND source_type = ? AND source_id = ?`,
     [userId, sourceType, sourceId]
   );
+
+  await run('DELETE FROM memory_chunks WHERE user_id = ? AND source_type = ? AND source_id = ?', [
+    userId,
+    sourceType,
+    sourceId,
+  ]);
+  // 来源没了，挂在它上面的排除行也没有可挡的块了
+  await run('DELETE FROM memory_exclusions WHERE user_id = ? AND source_type = ? AND source_id = ?', [
+    userId,
+    sourceType,
+    sourceId,
+  ]);
+
   for (const row of rows) {
     await deleteChunkVector(row);
-    await run('DELETE FROM memory_chunks WHERE id = ?', [row.id]);
   }
 }
 
@@ -616,6 +590,8 @@ async function removeSource({ userId, sourceType, sourceId }) {
  *
  * URI 列表由投递任务时抓好的（见 scheduleRemoveWork）——
  * 作品一删，外键级联就把台账清空了，到时候就找不到该删哪些向量。
+ *
+ * 同样先删 DB 再删向量：DB 清理是硬要求，向量删除是尽力而为。
  *
  * @param {object} params
  * @param {string} params.userId
@@ -631,14 +607,74 @@ async function removeWork({ userId, workId, uris: targetUris }) {
     ? targetUris
     : rows.map((row) => row.viking_uri);
 
+  await run('DELETE FROM memory_chunks WHERE user_id = ? AND work_id = ?', [userId, workId]);
+  await run('DELETE FROM memory_exclusions WHERE user_id = ? AND work_id = ?', [userId, workId]);
+
   for (const uri of list) {
+    if (!client.isEnabled()) break;
     try {
       await client.remove(uri);
     } catch (e) {
-      console.error(`记忆向量删除失败：${uri}`);
+      console.error(`记忆向量删除失败：${uri} code=${client.codeOf(e)}`);
     }
   }
-  await run('DELETE FROM memory_chunks WHERE user_id = ? AND work_id = ?', [userId, workId]);
+}
+
+/**
+ * 显式清理孤儿块。
+ *
+ * 孤儿 = 台账里还有这块，但来源（章节 / 人物 / 设定 / 消息）已经不存在。
+ * 来源已删本来会走 scheduleRemove，历史上漏掉的那些（v1.4 之前的删除、
+ * sidecar 故障期间删掉的内容）只能靠这个动作收尾。
+ *
+ * **不在启动时自动跑**：自动清理有误删风险——来源表临时读不到，
+ * 就会把好块一起删掉。这里只做作者二次确认后的一次性动作。
+ *
+ * @param {object} params
+ * @param {string} params.userId
+ * @param {string} params.workId
+ * @returns {Promise<{removed: number}>}
+ */
+async function cleanupOrphans({ userId, workId }) {
+  const rows = await all(
+    `SELECT id, source_type, source_id, viking_uri FROM memory_chunks
+     WHERE user_id = ? AND work_id = ?`,
+    [userId, workId]
+  );
+  if (!rows.length) return { removed: 0 };
+
+  const existing = await sources.existingSourceKeys({
+    userId,
+    workId,
+    refs: rows.map((row) => ({ sourceType: row.source_type, sourceId: row.source_id })),
+  });
+  const orphans = rows.filter(
+    (row) => !existing.has(`${row.source_type}:${row.source_id}`)
+  );
+  if (!orphans.length) return { removed: 0 };
+
+  const ids = orphans.map((row) => row.id);
+  await run(`DELETE FROM memory_chunks WHERE id IN (${ids.map(() => '?').join(',')})`, ids);
+
+  // 没有块可挡的排除行一起清掉，否则排除表只增不减
+  const byType = new Map();
+  for (const row of orphans) {
+    if (!byType.has(row.source_type)) byType.set(row.source_type, new Set());
+    byType.get(row.source_type).add(row.source_id);
+  }
+  for (const [type, set] of byType) {
+    const sourceIds = [...set];
+    await run(
+      `DELETE FROM memory_exclusions
+       WHERE user_id = ? AND source_type = ?
+         AND source_id IN (${sourceIds.map(() => '?').join(',')})`,
+      [userId, type, ...sourceIds]
+    );
+  }
+
+  for (const row of orphans) await deleteChunkVector(row);
+
+  return { removed: orphans.length };
 }
 
 /**
@@ -974,6 +1010,7 @@ module.exports = {
   scheduleRemoveWork,
   indexSource,
   removeSource,
+  cleanupOrphans,
   rebuild,
   rebuildAll,
   listRebuildTargets,
