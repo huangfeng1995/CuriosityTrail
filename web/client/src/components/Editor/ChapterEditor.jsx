@@ -1030,8 +1030,9 @@ export default function ChapterEditor() {
               />
             </Tooltip>
 
-            {/* 历史版本、保存、导出都是偶尔用一次的动作，收进「⋯」；
-                章节头只留「保存态」这行文字常驻，作者随时知道稿子落没落库。 */}
+            {/* 保存、导出是偶尔用一次的动作，收进「⋯」；
+                章节头只留「保存态」这行文字常驻，作者随时知道稿子落没落库。
+                历史版本与交付质量徽标已撤出正文页，菜单里不再有这两项。 */}
             <Dropdown
               trigger={['click']}
               placement="bottomRight"
@@ -1077,7 +1078,7 @@ export default function ChapterEditor() {
                 size="small"
                 type="text"
                 icon={<MoreOutlined />}
-                title="更多（历史版本 / 保存 / 导出）"
+                title="更多章节操作"
                 aria-label="更多章节操作"
               />
             </Dropdown>

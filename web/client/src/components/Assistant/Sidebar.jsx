@@ -1865,7 +1865,7 @@ export default function AssistantSidebar() {
         method: 'POST',
         credentials: 'include',
       }).catch(() => {});
-      toast.success('已用修订版替换正文，原稿已存入历史版本');
+      toast.success('已用修订版替换正文');
     },
     [blocks, chapter?.id, dispatch, setBlocks, toast]
   );

@@ -188,7 +188,10 @@ for (const vp of VIEWPORTS) {
       // 章节头只留高频：质量徽标、改动账本、事件链/历史版本都不再挂在这里。
       await expect(page.locator('.ct-editor-head .ct-quality')).toHaveCount(0);
       await expect(page.locator('.ct-ledger-chip')).toHaveCount(0);
-      await page.locator('button[aria-label="更多章节操作"]').click();
+      const moreBtn = page.locator('button[aria-label="更多章节操作"]');
+      // 悬浮提示不能再提已撤掉的「历史版本」。
+      await expect(moreBtn).toHaveAttribute('title', '更多章节操作');
+      await moreBtn.click();
       const menu = page.locator('.ant-dropdown-menu').last();
       await expect(menu.locator('.ant-dropdown-menu-item')).toContainText([
         '立即保存',

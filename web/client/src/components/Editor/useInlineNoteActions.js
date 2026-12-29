@@ -493,7 +493,7 @@ export default function useInlineNoteActions({ model }) {
             },
           });
         }
-        if (verdict === 'ignored') toast.success('已忽略，可在左栏「已处理」里回看');
+        if (verdict === 'ignored') toast.success('已忽略');
         else if (data.replyError) toast.warning(`申诉已记下：${data.replyError}`);
         else toast.success('申诉已提交，审稿人已回应');
         return { ok: true, review: reviewData };

@@ -528,7 +528,7 @@ export default function ActionCard({
 
           {repair && repair.applied && (
             <div className="ct-shape-repair-done">
-              已用修订版替换正文；原稿已存入历史版本，可随时回滚。
+              已用修订版替换正文。
             </div>
           )}
           {repair && repair.dismissed && (
