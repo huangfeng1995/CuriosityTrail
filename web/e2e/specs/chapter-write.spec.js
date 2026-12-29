@@ -133,6 +133,48 @@ for (const vp of VIEWPORTS) {
       await input.fill('');
       await expect(start).toBeDisabled();
       await shot(page, `empty-entry-${vp.name}.png`);
+
+      // 章节头只留高频：质量徽标、改动账本、事件链/历史版本都不再挂在这里。
+      await expect(page.locator('.ct-editor-head .ct-quality')).toHaveCount(0);
+      await expect(page.locator('.ct-ledger-chip')).toHaveCount(0);
+      await page.locator('button[aria-label="更多章节操作"]').click();
+      const menu = page.locator('.ant-dropdown-menu').last();
+      await expect(menu.locator('.ant-dropdown-menu-item')).toContainText([
+        '立即保存',
+        '导出…',
+      ]);
+      await expect(menu).not.toContainText('本章事件链');
+      await expect(menu).not.toContainText('历史版本');
+    });
+
+    test('右栏收起条与左栏同一套结构', async ({ page }) => {
+      await page.keyboard.press('Control+\\');
+      const rail = page.locator('.ct-left-rail.is-right');
+      await expect(rail).toBeVisible();
+      const box = await rail.boundingBox();
+      expect(Math.round(box.width)).toBe(44);
+      const style = await rail.evaluate((node) => {
+        const cs = getComputedStyle(node);
+        return {
+          paddingTop: cs.paddingTop,
+          gap: cs.rowGap,
+          borderLeft: cs.borderLeftWidth,
+          borderRight: cs.borderRightWidth,
+        };
+      });
+      expect(style).toEqual({
+        paddingTop: '10px',
+        gap: '4px',
+        borderLeft: '1px',
+        borderRight: '0px',
+      });
+      const btn = rail.locator('.ct-left-rail-btn');
+      await expect(btn).toHaveCount(1);
+      expect(Math.round((await btn.boundingBox()).width)).toBe(32);
+      await shot(page, `rail-collapsed-${vp.name}.png`);
+      // 点一下展开，回到三栏。
+      await btn.click();
+      await expect(page.locator('.ct-col-right')).toBeVisible();
     });
 
     test('生成完直接写入：不点任何按钮，正文出现且无待定稿横条', async ({ page }) => {
