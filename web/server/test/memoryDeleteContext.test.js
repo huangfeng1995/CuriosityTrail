@@ -51,6 +51,7 @@ function memoryTexts() {
   return {
     deleted: `全书统一用冷峻白描，不要现代词（${token}）。`,
     kept: `林昭的左眼是义眼，不要写成普通眼睛（${token}）。`,
+    special: `本章只写雨夜这一夜，不要切到白天（${token}）。`,
   };
 }
 
@@ -180,6 +181,16 @@ async function seedWork() {
     content: `作者：记住一些设定\nAI：${assistantText}`,
   });
 
+  // 手动记入的另一层：块正文就是这条消息本身。
+  await indexer.indexSource({
+    userId,
+    workId,
+    sourceType: 'conv_manual',
+    sourceId: messageId,
+    conversationId,
+    content: assistantText,
+  });
+
   // 真实写入路径：抽取/手动记入 → 台账 + 来源记录。
   await notes.recordItems({
     userId,
@@ -192,6 +203,17 @@ async function seedWork() {
     origin: 'manual',
     sourceMessageId: messageId,
   });
+
+  // 一条专用记忆（章节作用域），确认它同样会从写手上下文里消失。
+  const special = await notes.createManual({
+    userId,
+    workId,
+    scope: 'chapter',
+    sourceType: 'chapter',
+    sourceId: chapterId,
+    text: texts.special,
+  });
+  assert.deepStrictEqual(special, { ok: true });
 
   return { workId, chapterId, memoryChapterId, messageId, texts };
 }
@@ -263,71 +285,167 @@ test.after(async () => {
   env.cleanup();
 });
 
-test('三个入口：删除台账记忆后，记忆参考与模型请求都不再带上它', async () => {
-  for (const entry of ENTRIES) {
-    const { workId, chapterId, texts } = await seedWork();
-    const deletedId = await memoryIdOf(texts.deleted);
+/**
+ * 删「一条通用 + 一条专用」后，走一个入口，检查记忆事件 / system / 模型请求。
+ *
+ * @param {{label: string, body: object}} entry
+ */
+async function runEntry(entry) {
+  const { workId, chapterId, texts } = await seedWork();
+  const deletedId = await memoryIdOf(texts.deleted);
+  const specialId = await memoryIdOf(texts.special);
 
-    // 正控制：删除前必须真的召回这一块，否则「删除后没有」证明不了任何事。
-    modelRequests.length = 0;
-    const before = await chat({ ...entry.body, workId, chapterId });
-    const beforeMemory = before.find((e) => e.type === 'memory');
-    assert.ok(beforeMemory, `[${entry.label}] 应当下发 memory 事件`);
-    assert.strictEqual(beforeMemory.degraded, false, `[${entry.label}] 不能是降级结果`);
-    assert.ok(
-      beforeMemory.refs.some((ref) => String(ref.preview).includes(texts.deleted)),
-      `[${entry.label}] 删除前应当召回含该记忆的块`
-    );
+  // 正控制：删除前通用记忆要真的被召回，专用记忆要真的注入。
+  modelRequests.length = 0;
+  const before = await chat({ ...entry.body, workId, chapterId });
+  const beforeMemory = before.find((e) => e.type === 'memory');
+  assert.ok(beforeMemory, `[${entry.label}] 应当下发 memory 事件`);
+  assert.strictEqual(beforeMemory.degraded, false, `[${entry.label}] 不能是降级结果`);
+  assert.ok(
+    beforeMemory.refs.some((ref) => String(ref.preview).includes(texts.deleted)),
+    `[${entry.label}] 删除前应当召回含通用记忆的块`
+  );
+  const beforeModel = JSON.stringify(modelRequests);
+  assert.ok(beforeModel.includes(texts.deleted), `[${entry.label}] 删除前模型应看到通用记忆`);
+  assert.ok(beforeModel.includes(texts.special), `[${entry.label}] 删除前模型应看到专用记忆`);
 
-    const delRes = await server.request('/api/memories/delete', {
-      method: 'POST',
-      body: { ids: [deletedId] },
-    });
-    assert.strictEqual(delRes.status, 200, `[${entry.label}] 删除接口应当成功`);
-    const delBody = await delRes.json();
-    assert.strictEqual(delBody.removed, 1, `[${entry.label}] 应当删掉一条`);
-    assert.ok(delBody.blocked >= 1, `[${entry.label}] 应当同步挡掉召回块`);
+  // 真实删除流程：一次请求同时删掉一条通用 + 一条专用。
+  const delRes = await server.request('/api/memories/delete', {
+    method: 'POST',
+    body: { ids: [deletedId, specialId] },
+  });
+  assert.strictEqual(delRes.status, 200, `[${entry.label}] 删除接口应当成功`);
+  const delBody = await delRes.json();
+  assert.strictEqual(delBody.removed, 2, `[${entry.label}] 应当删掉两条`);
+  assert.ok(delBody.blocked >= 1, `[${entry.label}] 通用记忆应同步挡掉召回块`);
 
-    // 删除后：memory 事件、装配出的 system、模型请求体都不含这条。
-    modelRequests.length = 0;
-    const after = await chat({ ...entry.body, workId, chapterId });
-    const afterMemory = after.find((e) => e.type === 'memory');
-    assert.ok(afterMemory, `[${entry.label}] 仍然要下发 memory 事件`);
-    assert.strictEqual(afterMemory.degraded, false, `[${entry.label}] 不能靠降级让用例变绿`);
-    assert.ok(
-      !afterMemory.refs.some((ref) => String(ref.preview).includes(texts.deleted)),
-      `[${entry.label}] 删除后 memory 事件不能含该条`
-    );
-    assert.ok(
-      !afterMemory.refs.some((ref) => String(ref.preview).includes(texts.kept)),
-      `[${entry.label}] 同一块原文被整块挡掉，另一条不该从这块里漏出来`
-    );
+  // 删除后：memory 事件、装配出的 system、模型请求体都不含这两条。
+  modelRequests.length = 0;
+  const after = await chat({ ...entry.body, workId, chapterId });
+  const afterMemory = after.find((e) => e.type === 'memory');
+  assert.ok(afterMemory, `[${entry.label}] 仍然要下发 memory 事件`);
+  assert.strictEqual(afterMemory.degraded, false, `[${entry.label}] 不能靠降级让用例变绿`);
+  assert.ok(
+    !afterMemory.refs.some((ref) => String(ref.preview).includes(texts.deleted)),
+    `[${entry.label}] 删除后 memory 事件不能含通用记忆`
+  );
+  assert.ok(
+    !afterMemory.refs.some((ref) => String(ref.preview).includes(texts.kept)),
+    `[${entry.label}] 同一块原文被整块挡掉，另一条不该从这块里漏出来`
+  );
 
-    const context = await assembleContext({
-      workId,
-      chapterId,
-      roleKey: 'writer',
-      userId,
-      memoryRefs: afterMemory.refs,
-    });
-    const systemText = String(context.messages[0].content || '');
-    assert.ok(
-      !systemText.includes(texts.deleted),
-      `[${entry.label}] 写手 system 不能含已删除记忆`
-    );
+  const context = await assembleContext({
+    workId,
+    chapterId,
+    roleKey: 'writer',
+    userId,
+    memoryRefs: afterMemory.refs,
+  });
+  const systemText = String(context.messages[0].content || '');
+  assert.ok(!systemText.includes(texts.deleted), `[${entry.label}] 写手 system 不能含通用记忆`);
+  assert.ok(!systemText.includes(texts.special), `[${entry.label}] 写手 system 不能含专用记忆`);
 
-    assert.ok(modelRequests.length > 0, `[${entry.label}] 假模型应当收到请求`);
-    const modelText = JSON.stringify(modelRequests);
-    assert.ok(
-      !modelText.includes(texts.deleted),
-      `[${entry.label}] 模型实际收到的请求体不能含已删除记忆`
-    );
-    // 不误删：同一轮保留的那条仍要注入。它来自台账，不依赖被挡掉的召回块。
-    assert.ok(
-      modelText.includes(texts.kept),
-      `[${entry.label}] 同一轮保留的记忆仍然要注入`
+  assert.ok(modelRequests.length > 0, `[${entry.label}] 假模型应当收到请求`);
+  const modelText = JSON.stringify(modelRequests);
+  assert.ok(!modelText.includes(texts.deleted), `[${entry.label}] 模型请求不能含通用记忆`);
+  assert.ok(!modelText.includes(texts.special), `[${entry.label}] 模型请求不能含专用记忆`);
+  // 不误删：同一轮保留的那条仍要注入。它来自台账，不依赖被挡掉的召回块。
+  assert.ok(modelText.includes(texts.kept), `[${entry.label}] 同一轮保留的记忆仍然要注入`);
+}
+
+for (const entry of ENTRIES) {
+  test(`入口「${entry.label}」：删一条通用 + 一条专用后，写手上下文都不再带上`, async () => {
+    await runEntry(entry);
+  });
+}
+
+test('历史删除（只剩墓碑 hash、没有排除行）：写手记忆参考也不再带出', async () => {
+  const token = crypto.randomUUID().slice(0, 8);
+  const workId = crypto.randomUUID();
+  const chapterId = crypto.randomUUID();
+  const memoryChapterId = crypto.randomUUID();
+  const messageId = crypto.randomUUID();
+  const conversationId = crypto.randomUUID();
+  const now = new Date().toISOString();
+  const text = `升级前删掉的通用偏好：林昭的令牌要冷峻处理（${token}）。`;
+
+  await run(
+    'INSERT INTO works (id, user_id, title, created_at, modified_at) VALUES (?, ?, ?, ?, ?)',
+    [workId, userId, '历史删除回归', now, now]
+  );
+  for (const [id, seq, title, body] of [
+    [memoryChapterId, 1, '第一章', '林昭握着一枚青铜令牌，站在雨夜的巷口。'],
+    [chapterId, 2, '第二章', '林昭握着那枚青铜令牌，走向更深的雨夜。'],
+  ]) {
+    await run(
+      `INSERT INTO chapters (id, work_id, title, seq, content, blocks, created_at, modified_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [id, workId, title, seq, body, JSON.stringify([{ id: `b${seq}`, type: 'paragraph', content: body }]), now, now]
     );
   }
+  await run(
+    'INSERT INTO conversations (id, user_id, work_id, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+    [conversationId, userId, workId, '历史删除回归', now, now]
+  );
+  await run(
+    'INSERT INTO messages (id, conversation_id, role, content, created_at) VALUES (?, ?, ?, ?, ?)',
+    [messageId, conversationId, 'assistant', text, now]
+  );
+  // 手动记入的真实形态：块正文就是这条消息本身。
+  for (const sourceType of ['conv_raw', 'conv_manual']) {
+    await indexer.indexSource({
+      userId,
+      workId,
+      sourceType,
+      sourceId: messageId,
+      conversationId,
+      content: sourceType === 'conv_raw' ? `作者：记住这句\nAI：${text}` : text,
+    });
+  }
+  await notes.recordItems({
+    userId,
+    workId,
+    chapterId,
+    items: [{ text, scope: 'general' }],
+    origin: 'manual',
+    sourceMessageId: messageId,
+  });
+  const memoryId = await memoryIdOf(text);
+
+  // 正控制：删除前能召回。
+  const before = await chat({ message: '林昭接下来会怎么做', workId, chapterId });
+  const beforeMemory = before.find((e) => e.type === 'memory');
+  assert.ok(
+    beforeMemory.refs.some((ref) => String(ref.preview).includes(text)),
+    '历史删除前应当能召回这条'
+  );
+
+  // 模拟升级前的删除：只写墓碑、删行，没有 memory_exclusions。
+  await run('DELETE FROM memory_provenance WHERE user_id = ? AND memory_id = ?', [userId, memoryId]);
+  await run('DELETE FROM memories WHERE user_id = ? AND id = ?', [userId, memoryId]);
+  await run(
+    'INSERT OR IGNORE INTO memory_tombstones (user_id, content_hash, created_at) VALUES (?, ?, ?)',
+    [userId, notes.hashText(text), new Date().toISOString()]
+  );
+  const exclusions = await all(
+    `SELECT id FROM memory_exclusions WHERE user_id = ? AND source_id = ?`,
+    [userId, messageId]
+  );
+  assert.strictEqual(exclusions.length, 0, '历史删除路径不应有排除行');
+
+  modelRequests.length = 0;
+  const after = await chat({ message: '林昭接下来会怎么做', workId, chapterId });
+  const afterMemory = after.find((e) => e.type === 'memory');
+  assert.ok(afterMemory, '仍然要下发 memory 事件');
+  assert.strictEqual(afterMemory.degraded, false, '不能靠降级让用例变绿');
+  assert.ok(
+    !afterMemory.refs.some((ref) => String(ref.preview).includes(text)),
+    '只剩 hash 的历史条目也不能再进入记忆参考'
+  );
+  assert.ok(
+    !JSON.stringify(modelRequests).includes(text),
+    '只剩 hash 的历史条目也不能进模型请求'
+  );
 });
 
 test('不误删：删除一条记忆不影响章节正文的召回', async () => {

@@ -24,6 +24,7 @@ const config = require('../../config');
 const { all, get } = require('../../database');
 const client = require('./client');
 const exclusions = require('./exclusions');
+const notes = require('./notes');
 const sources = require('./sources');
 const uris = require('./uris');
 
@@ -395,7 +396,7 @@ async function loadLedgerRows({ userId, workId, refs }) {
   }
 
   const rows = await all(
-    `SELECT source_type, source_id, chunk_no, content_hash, status
+    `SELECT source_type, source_id, chunk_no, content_hash, status, content
      FROM memory_chunks
      WHERE user_id = ? AND work_id = ? AND (${conditions.join(' OR ')})`,
     params
@@ -406,6 +407,7 @@ async function loadLedgerRows({ userId, workId, refs }) {
     map.set(`${row.source_type}:${row.source_id}:${row.chunk_no}`, {
       contentHash: String(row.content_hash || ''),
       status: String(row.status || ''),
+      content: String(row.content || ''),
     });
   }
   return map;
@@ -419,9 +421,10 @@ async function loadLedgerRows({ userId, workId, refs }) {
  * @param {string} params.workId
  * @param {Array} params.parsed 已解析且过了请求级排除的候选
  * @param {{sourceExcluded: Set<string>, chunkExcluded: Set<string>}} params.exclusionFilter
+ * @param {Set<string>} params.tombstones 历史删除的墓碑 hash
  * @returns {Promise<Array>} 带上权威 contentHash 的候选
  */
-async function filterVerified({ userId, workId, parsed, exclusionFilter }) {
+async function filterVerified({ userId, workId, parsed, exclusionFilter, tombstones }) {
   const ledger = await loadLedgerRows({ userId, workId, refs: parsed });
 
   const pending = [];
@@ -433,6 +436,17 @@ async function filterVerified({ userId, workId, parsed, exclusionFilter }) {
     const sourceKey = `${ref.sourceType}:${ref.sourceId}`;
     if (exclusionFilter.sourceExcluded.has(sourceKey)) continue;
     if (exclusionFilter.chunkExcluded.has(`${sourceKey}:${row.contentHash}`)) continue;
+    // 历史删除：升级前的删除只留了墓碑 hash、没有排除行。
+    // 这里按块正文还原候选 hash 再比对，旧条目也不能再被写手引用。
+    if (
+      notes.chunkMatchesTombstone({
+        sourceType: ref.sourceType,
+        content: row.content,
+        hashes: tombstones,
+      })
+    ) {
+      continue;
+    }
 
     pending.push({ ...ref, contentHash: row.contentHash });
   }
@@ -495,12 +509,15 @@ async function retrieve(params) {
   const excluded = new Set(excludeRefIds);
   const excludedSources = new Set(excludeSourceKeys);
 
-  // 1. 读排除表。读不到就 fail-closed，不能「过滤失效照常召回」。
+  // 1. 读排除表与墓碑。读不到就 fail-closed，不能「过滤失效照常召回」。
+  //    墓碑是升级前删除留下的唯一线索：只有 hash，没有排除行。
   let exclusionFilter;
+  let tombstones;
   try {
     exclusionFilter = includeExcluded
       ? { sourceExcluded: new Set(), chunkExcluded: new Set(), count: 0 }
       : await exclusions.loadForRetrieve({ userId, workId });
+    tombstones = includeExcluded ? new Set() : await notes.tombstoneHashes({ userId });
   } catch (e) {
     return failClosed(e);
   }
@@ -585,7 +602,7 @@ async function retrieve(params) {
   // 4~6. 台账校验 + 来源存在性 + 排除过滤
   let verified;
   try {
-    verified = await filterVerified({ userId, workId, parsed, exclusionFilter });
+    verified = await filterVerified({ userId, workId, parsed, exclusionFilter, tombstones });
   } catch (e) {
     return failClosed(e);
   }

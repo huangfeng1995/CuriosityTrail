@@ -76,6 +76,79 @@ function hashText(text) {
   return crypto.createHash('sha1').update(normalizeText(text)).digest('hex');
 }
 
+/** 对话原文块里的说话人前缀。墓碑匹配要把它剥掉再比对。 */
+const SPEAKER_PREFIX_RE = /^(作者|AI|ai)[：:]\s*/;
+
+/**
+ * 读某用户全部墓碑 hash。
+ *
+ * 墓碑只存 hash、不存原文（隐私与体积考虑），所以历史条目不能直接拿文本比对。
+ *
+ * @param {object} params
+ * @param {string} params.userId
+ * @returns {Promise<Set<string>>}
+ */
+async function tombstoneHashes({ userId }) {
+  if (!userId) return new Set();
+  const rows = await all('SELECT content_hash FROM memory_tombstones WHERE user_id = ?', [userId]);
+  return new Set(rows.map((row) => String(row.content_hash || '')).filter(Boolean));
+}
+
+/**
+ * 从召回块正文重建「当年被删除的那条」的候选 hash。
+ *
+ * 为什么历史条目还能匹配：墓碑的 hash 是 normalizeText 后截 240 字，
+ * 而手动「记入记忆」的台账文本就是同一段正文的同一份规范化结果。
+ * 所以按块类型还原候选文本，再算同一个 hash，就能认出「这条块正是当年删掉的那条」。
+ *
+ * 局限（如实说明）：自动抽取的通用/专用记忆只落在台账、不进召回块，
+ * 删除它们本来就不会漏到召回里；这里覆盖的是手动记入后又被删除的历史内容。
+ *
+ * @param {object} params
+ * @param {string} params.sourceType
+ * @param {string} params.content
+ * @returns {Set<string>}
+ */
+function tombstoneCandidates({ sourceType, content }) {
+  const hashes = new Set();
+  const push = (text) => {
+    const clean = normalizeText(text);
+    if (clean) hashes.add(hashText(clean));
+  };
+
+  const raw = String(content || '');
+  if (sourceType === 'conv_manual') {
+    // 手动层：块正文就是点「记入记忆」时的那条消息全文。
+    push(raw);
+    return hashes;
+  }
+  if (sourceType === 'conv_raw' || sourceType === 'conv_fact') {
+    for (const line of raw.split(/\n+/)) {
+      push(line);
+      // 原文层每一行带「作者：/AI：」前缀，剥掉后才是当时存进台账的正文。
+      push(line.replace(SPEAKER_PREFIX_RE, ''));
+    }
+  }
+  return hashes;
+}
+
+/**
+ * 这个召回块是否命中历史墓碑。
+ *
+ * @param {object} params
+ * @param {string} params.sourceType
+ * @param {string} params.content 台账里的块正文（权威值，不用向量库回传的）
+ * @param {Set<string>} params.hashes 墓碑 hash 集合
+ * @returns {boolean}
+ */
+function chunkMatchesTombstone({ sourceType, content, hashes }) {
+  if (!hashes || !hashes.size) return false;
+  for (const hash of tombstoneCandidates({ sourceType, content })) {
+    if (hashes.has(hash)) return true;
+  }
+  return false;
+}
+
 /**
  * 规则分类：通用 / 作品 / 章节 / 一次性 / 无关。
  *
@@ -875,6 +948,9 @@ module.exports = {
   SCOPE_LABELS,
   normalizeText,
   hashText,
+  tombstoneHashes,
+  tombstoneCandidates,
+  chunkMatchesTombstone,
   classifyText,
   conservativeItems,
   resolveSource,
