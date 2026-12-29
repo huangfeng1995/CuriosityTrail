@@ -9667,18 +9667,6 @@ textarea.ant-input:-webkit-autofill {
 .ct-note-chip-arrow.is-open {
   transform: rotate(180deg);
 }
-.ct-note-chip-mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 14px;
-  height: 14px;
-  border-radius: 999px;
-  background: var(--gold-dim, var(--accent-dim));
-  color: var(--gold, var(--accent));
-  font-size: 9px;
-  font-variant-numeric: tabular-nums;
-}
 .ct-note-chip.is-accepted {
   border-color: var(--bamboo);
   color: var(--bamboo);
@@ -9686,10 +9674,6 @@ textarea.ant-input:-webkit-autofill {
 .ct-note-chip.is-failed,
 .ct-note-chip.is-stale {
   color: var(--text-quaternary);
-}
-.ct-note-chip-status {
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .ct-inline-note-bubble {
   /* 8 × 34px：高度取格线整数倍，超出在气泡内部滚动，不遮正文。 */
@@ -9729,12 +9713,6 @@ textarea.ant-input:-webkit-autofill {
   color: var(--gold);
   font-variant-numeric: tabular-nums;
 }
-.ct-note-status.is-accepted {
-  color: var(--bamboo);
-}
-.ct-note-status.is-failed {
-  color: var(--cinnabar);
-}
 .ct-note-close {
   padding: 0 4px;
   border: 0;
@@ -9760,14 +9738,6 @@ textarea.ant-input:-webkit-autofill {
 }
 .ct-note-suggestion.is-empty {
   color: var(--text-quaternary);
-}
-.ct-note-quote {
-  margin-top: 3px;
-  font-size: 11px;
-  color: var(--text-tertiary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .ct-note-error {
   margin-top: 3px;
@@ -9806,6 +9776,9 @@ textarea.ant-input:-webkit-autofill {
 .ct-note-act:disabled {
   color: var(--text-quaternary);
   cursor: default;
+}
+.ct-note-act.is-quiet {
+  color: var(--text-tertiary);
 }
 .ct-note-act.is-primary {
   color: var(--accent);
