@@ -247,3 +247,19 @@ export function buildChapterAnnotations({
     total: annotations.length,
   };
 }
+
+/**
+ * 只给左栏「质量提示 + AI 改动」：正文批注已统一由 Editor/inlineNotes 负责，
+ * 这里不再重复算一遍审稿意见，避免两处编号/状态各说各话。
+ *
+ * 参数与 buildChapterAnnotations 相同，只是 findings 固定为空。
+ */
+export function buildQualityAndChanges({ draft, blocks, changes, maxQuality = 8 } = {}) {
+  return buildChapterAnnotations({
+    draft,
+    blocks,
+    findings: [],
+    changes,
+    maxQuality,
+  });
+}

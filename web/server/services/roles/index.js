@@ -72,6 +72,9 @@ function withOverride(def, override) {
     model: override ? override.model || '' : def.model || '',
     // null 表示跟随全局
     thinking: override ? override.thinking ?? null : def.thinking ?? null,
+    // 角色自带输出预算：只有审稿人这类「思考 + 长正文」的角色需要显式给足，
+    // 其余为 undefined，由供应商设置里的默认值兜底。
+    maxTokens: def.maxTokens,
     suggestions: def.suggestions,
     systemPrompt: override?.systemPrompt ?? def.systemPrompt,
     overridden: Boolean(override),

@@ -87,3 +87,70 @@ export function assessRewrite(before, after, options = {}) {
 
   return { ok: true };
 }
+
+/** 本地改句允许的保留比例：低于 40% 或高于 300% 都视为改坏。 */
+export const LOCAL_MIN_RATIO = 0.4;
+export const LOCAL_MAX_RATIO = 3;
+
+/** 句级归一化：去掉空白与标点，只留字词，用来发现「原样复读」。 */
+export function normalizeEcho(text) {
+  return String(text || '')
+    .replace(/\s+/g, '')
+    .replace(/[，。！？；：、,.!?;:'"“”‘’「」『』（）()《》〈〉—–…⋯\-~～]/g, '');
+}
+
+/**
+ * 「接受一处批注」写回前的本地守卫。
+ *
+ * 与 assessRewrite 的区别：这里锚定的是一个句子，规则必须对短句同样生效，
+ * 而且只允许替换这一句——出现换行/多段本身就说明模型改错了范围。
+ *
+ * 空、长度 <40% 或 >300% 原句、含换行/多段、归一化后与原句相同 → 拒绝，
+ * 原文保留，批注回到未处理（failed），由作者手动决定。
+ *
+ * @returns {{ok: boolean, code?: string, reason?: string}}
+ */
+export function assessLocalRewrite(before, after) {
+  const prev = String(before || '');
+  const next = String(after || '');
+
+  if (!next.trim()) {
+    return { ok: false, code: 'LOCAL_EMPTY', reason: '改写结果为空，已保留原句' };
+  }
+
+  if (/\r|\n/.test(next.trim()) || paragraphCount(next) > 1) {
+    return {
+      ok: false,
+      code: 'LOCAL_MULTILINE',
+      reason: '改写结果包含换行或多段，已保留原句',
+    };
+  }
+
+  // 复读：模型原样返回（或只改了标点/空白）不算改过，不能记成「已处理」。
+  const beforeEcho = normalizeEcho(prev);
+  const afterEcho = normalizeEcho(next);
+  if (beforeEcho && beforeEcho === afterEcho) {
+    return { ok: false, code: 'LOCAL_ECHO', reason: '改写结果与原句相同，已保留原句' };
+  }
+
+  const prevLen = visibleLength(prev);
+  const nextLen = visibleLength(next);
+  if (prevLen > 0) {
+    if (nextLen < prevLen * LOCAL_MIN_RATIO) {
+      return {
+        ok: false,
+        code: 'LOCAL_SHRUNK',
+        reason: `新句只有原句的 ${Math.round((nextLen / prevLen) * 100)}%，已保留原句`,
+      };
+    }
+    if (nextLen > prevLen * LOCAL_MAX_RATIO) {
+      return {
+        ok: false,
+        code: 'LOCAL_EXPANDED',
+        reason: `新句是原句的 ${Math.round((nextLen / prevLen) * 100)}%，超出改句范围，已保留原句`,
+      };
+    }
+  }
+
+  return { ok: true };
+}

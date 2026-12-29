@@ -8,7 +8,7 @@ const { fixture, button, openTab, activePane } = require('../helpers');
 test.describe('左栏面板', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto(`/works/${fixture().work.id}`);
-    await expect(page.locator('.ant-input-borderless')).toBeVisible();
+    await expect(page.locator('.ct-chapter-title')).toBeVisible();
   });
 
   test('情节卡：新建卡片并切换状态', async ({ page }) => {
@@ -16,19 +16,22 @@ test.describe('左栏面板', () => {
     await openTab(page, '情节');
     const pane = activePane(page);
 
+    // 新建入口是面板内的表单（不再是 antd Modal）
     await button(pane, '新建情节卡').click();
-    const modal = page.locator('.ant-modal').last();
-    await modal.getByPlaceholder('例：陈默在档案室发现第三份验尸报告').fill('E2E 情节卡');
-    await button(modal, '保存').click();
-    await expect(modal).toBeHidden();
+    await pane
+      .getByPlaceholder('例：陈默在档案室发现第三份验尸报告')
+      .fill('E2E 情节卡');
+    await button(pane, '保存').click();
 
     // 卡片默认只带章节筛选，切到「全部」看得到
-    await pane.getByText('全部').click();
+    await pane.locator('.ct-scope-seg').getByText('全部').click();
     await expect(pane.getByText('E2E 情节卡').first()).toBeVisible();
 
-    // 状态 Tag 点击循环 todo -> doing
-    await pane.getByText('待写').first().click();
-    await expect(pane.getByText('进行中').first()).toBeVisible();
+    // 状态 pill 点击循环 todo -> doing
+    const pill = pane.locator('.ct-plot-item .ct-status-pill').first();
+    await expect(pill).toHaveText('待写');
+    await pill.click();
+    await expect(pill).toHaveText('进行中');
 
     const cards = await (await page.request.get(`/api/plot-cards/work/${f.work.id}`)).json();
     expect(cards.some((c) => c.title === 'E2E 情节卡')).toBe(true);
@@ -75,13 +78,11 @@ test.describe('左栏面板', () => {
     await expect(page.locator('.ct-col-right')).not.toHaveAttribute('data-hidden', 'true');
   });
 
-  test('一致性检查：规则检查可运行', async ({ page }) => {
+  test('一致性检查：规则检查改为后台静默跑，左栏不再有「检查」面板', async ({ page }) => {
     const f = fixture();
-    await openTab(page, '检查');
-    const pane = activePane(page);
-
-    await button(pane, '规则检查').click();
-    await expect(pane.getByText('没发现问题').first()).toBeVisible();
+    // 左栏「检查」面板已下线：规则检查在打开作品/保存后由后台跑，
+    // 有问题时只在章节行点一个小圆点，不再有可点开的检查面板。
+    await expect(page.locator('.ct-panel-tab', { hasText: '检查' })).toHaveCount(0);
 
     const res = await page.request.get(`/api/consistency/${f.work.id}`);
     expect(res.ok()).toBe(true);

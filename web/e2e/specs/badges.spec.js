@@ -6,6 +6,7 @@
 // 写进临时库，再从「历史对话」里打开，截图落在 test-results/hp8-badges/。
 
 const path = require('path');
+const os = require('os');
 const fs = require('fs');
 const { test, expect } = require('@playwright/test');
 const { fixture } = require('../helpers');
@@ -14,7 +15,9 @@ const { fixture } = require('../helpers');
 process.env.DATA_DIR = path.join(__dirname, '..', '.tmp', 'data');
 const db = require('../../server/database');
 
-const SHOT_DIR = path.join(__dirname, '..', 'test-results', 'hp8-badges');
+// 截图是验收产物，不进仓库：默认丢系统临时目录，可用 E2E_SHOT_DIR 指定。
+const SHOT_DIR =
+  process.env.E2E_SHOT_DIR || path.join(os.tmpdir(), 'ct-e2e-shots', 'hp8-badges');
 
 fs.mkdirSync(SHOT_DIR, { recursive: true });
 
@@ -100,14 +103,15 @@ async function seedConversation(item) {
 async function openSeededConversation(page, item) {
   const { work } = fixture();
   await page.goto(`/works/${work.id}`);
-  await expect(page.locator('.ant-input-borderless')).toBeVisible();
+  await expect(page.locator('.ct-chapter-title')).toBeVisible();
 
   // 历史对话与清空都收在输入区的「⋯」里
   await page.locator('button[aria-label="更多对话操作"]').click();
   await page.locator('.ant-dropdown-menu-item:has-text("历史对话")').click();
-  const drawer = page.locator('.ant-drawer').last();
-  await expect(drawer).toBeVisible();
-  await drawer.locator(`.ct-history-item:has-text("${item.title}")`).click();
+  // 桌面端（1440）历史对话是右栏左缘浮出的 flyout，不再是 antd Drawer
+  const flyout = page.locator('.ct-history-flyout').last();
+  await expect(flyout).toBeVisible();
+  await flyout.locator(`.ct-history-item:has-text("${item.title}")`).click();
   await expect(page.locator('.ct-action-card').last()).toBeVisible();
 }
 

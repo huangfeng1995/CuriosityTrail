@@ -11,6 +11,7 @@
  * 作品和章节是所有用例的公共起点，后面的用例往上面加内容。
  */
 
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { request } = require('@playwright/test');
@@ -24,6 +25,61 @@ const STATE_FILE = path.join(__dirname, '.tmp', 'storage-state.json');
 
 /** 公共测试数据，写到临时文件里给用例读 */
 const FIXTURE_FILE = path.join(__dirname, '.tmp', 'fixture.json');
+
+/** webServer 用的临时库目录：直写造数必须落在同一个文件上。 */
+const DATA_DIR = path.join(__dirname, '.tmp', 'data');
+
+// 造数形状与后端单测共用同一份常量（见 server/test/fixtures/inlineNotesSeed.js）。
+const {
+  SEED_BLOCKS,
+  SEED_MESSAGE,
+  buildSeedPayload,
+} = require('../server/test/fixtures/inlineNotesSeed');
+
+/**
+ * 正文批注造数：一条「含 findings 的 assistant 消息」。
+ *
+ * 不走模型、也不走 /api/ai/chat——critic 链路要真实跑一遍就得配 provider，
+ * E2E 服务刻意没有可用模型（失败路径要用）。这里用 sqlite3 直写临时库，
+ * 数据形状由 server/test/fixtures/inlineNotesSeed 统一，后端单测会断言
+ * 它与真 critic 链路的产出一致，避免「造的数据前端根本不认」的假绿。
+ */
+async function seedNotesConversation(work, chapter) {
+  // database 模块在 require 时就把 DATA_DIR 解析成绝对路径，必须先设环境变量。
+  process.env.DATA_DIR = DATA_DIR;
+  const db = require('../server/database');
+  await db.ready;
+
+  const user = await db.get('SELECT id FROM users WHERE phone = ?', [PHONE]);
+  if (!user) throw new Error('E2E 造数失败：登录用户不存在');
+
+  const conversationId = crypto.randomUUID();
+  const messageId = crypto.randomUUID();
+  const now = new Date().toISOString();
+
+  await db.run(
+    `INSERT INTO conversations (id, user_id, work_id, title, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+    [conversationId, user.id, work.id, '批注造数', now, now]
+  );
+  await db.run(
+    `INSERT INTO messages
+       (id, conversation_id, role, content, role_key, action, payload, citations, created_at, status)
+     VALUES (?, ?, ?, ?, ?, ?, ?, '[]', ?, 'complete')`,
+    [
+      messageId,
+      conversationId,
+      SEED_MESSAGE.role,
+      SEED_MESSAGE.content,
+      SEED_MESSAGE.roleKey,
+      SEED_MESSAGE.action,
+      JSON.stringify(buildSeedPayload()),
+      now,
+    ]
+  );
+
+  return { notesBlocks: SEED_BLOCKS };
+}
 
 async function main() {
   fs.mkdirSync(path.dirname(STATE_FILE), { recursive: true });
@@ -66,6 +122,16 @@ async function main() {
   }
   const chapter = await chapterRes.json();
 
+  // 3.1 正文批注造数：先把这一章换成锚定句所在的三个段落，再直写带 findings 的消息。
+  // 换块必须走公开接口，块结构与「内容快照」的联动由服务端负责，不能手改 columns。
+  const blocksRes = await ctx.put(`/api/chapters/${chapter.id}`, {
+    data: { blocks: SEED_BLOCKS },
+  });
+  if (!blocksRes.ok()) {
+    throw new Error(`写入批注造数正文失败（${blocksRes.status()}）：${await blocksRes.text()}`);
+  }
+  const notes = await seedNotesConversation(work, chapter);
+
   // 4. 一条素材，供"引用定位"用例查找原文
   const body =
     '雨夜的巷子很窄，两边的墙挤过来，只留一线天。' +
@@ -88,6 +154,8 @@ async function main() {
         material,
         // 素材正文里的一段，用来验证"定位到原文"能高亮到正确位置
         materialSnippet: '雨水顺着伞骨往下淌，在青石板上砸出一串细响',
+        // 正文批注造数用的三个段落，inline-notes.spec 重置章节时要用。
+        notesBlocks: notes.notesBlocks,
       },
       null,
       2

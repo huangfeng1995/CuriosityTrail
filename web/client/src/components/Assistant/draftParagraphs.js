@@ -11,6 +11,15 @@
  */
 
 import { createBlock, parseSpeaker } from '../Editor/blocks.js';
+import { planDraftPlacement } from '../Editor/draftPlacement.js';
+
+/** 待定稿结构版本：老草稿缺 notes/version 时按这一版降级补齐。 */
+export const DRAFT_SCHEMA_VERSION = 1;
+
+/** 段落 id → 合并视图里的合成块 id。 */
+export function draftBlockId(paragraphId) {
+  return `draft:${paragraphId}`;
+}
 
 /** 分场符：整段只有分隔符号（——、* * *、＊＊＊、……）。 */
 const SCENE_BREAK_RE = /^[\s\-—－–*＊·・.．…⋯]{1,16}$/;
@@ -92,11 +101,84 @@ export function splitDraftParagraphs(content) {
 }
 
 /** 一次生成结果的待定稿对象。 */
-export function createDraft(content) {
+export function createDraft(content, extra = {}) {
   const paragraphs = splitDraftParagraphs(content);
   if (!paragraphs.length) return null;
-  return { paragraphs };
+  const chapterMode = extra && extra.chapterMode ? String(extra.chapterMode) : '';
+  return {
+    paragraphs,
+    // 批注的本地处理状态：noteId → { status, beforeText, afterText, error }。
+    notes: {},
+    version: DRAFT_SCHEMA_VERSION,
+    ...(chapterMode ? { chapterMode } : {}),
+  };
 }
+
+/**
+ * 老待定稿降级：缺 notes / version 的草稿补成空对象与当前版本，不报错。
+ *
+ * 刷新、换设备、以及旧版本留在 localStorage 里的草稿都会走到这里；
+ * 直接读 `staged.notes[id]` 会在老数据上抛错。
+ */
+export function normalizeStaged(staged) {
+  if (!staged || !Array.isArray(staged.paragraphs)) return null;
+  return {
+    ...staged,
+    notes:
+      staged.notes && typeof staged.notes === 'object' && !Array.isArray(staged.notes)
+        ? staged.notes
+        : {},
+    version: Number.isFinite(Number(staged.version))
+      ? Number(staged.version)
+      : DRAFT_SCHEMA_VERSION,
+  };
+}
+
+/** 读一段的当前文本；段落不存在时返回 null。 */
+export function stagedParagraphText(staged, paragraphId) {
+  const list = staged && Array.isArray(staged.paragraphs) ? staged.paragraphs : [];
+  const hit = list.find((item) => item && item.id === paragraphId);
+  return hit ? String(hit.text || '') : null;
+}
+
+/** 改一段的文本（返回新的待定稿，不改原对象）。 */
+export function setStagedParagraphText(staged, paragraphId, nextText) {
+  const normalized = normalizeStaged(staged);
+  if (!normalized) return normalized;
+  return {
+    ...normalized,
+    paragraphs: normalized.paragraphs.map((item) =>
+      item && item.id === paragraphId ? { ...item, text: String(nextText ?? '') } : item
+    ),
+  };
+}
+
+/**
+ * 记一条批注的本地状态。
+ *
+ * 优先级：本地 note > payload.handled > review.verdict > locate.status。
+ * 这里只写本地这一层，合并规则在 inlineNotes 里。
+ */
+export function setStagedNote(staged, noteId, patch) {
+  const normalized = normalizeStaged(staged);
+  if (!normalized || !noteId) return normalized;
+  const prev = normalized.notes[noteId] || {};
+  return {
+    ...normalized,
+    notes: { ...normalized.notes, [noteId]: { ...prev, ...(patch || {}) } },
+  };
+}
+
+/** 清掉一条批注的本地状态（撤销替换后回到未处理）。 */
+export function clearStagedNote(staged, noteId) {
+  const normalized = normalizeStaged(staged);
+  if (!normalized || !noteId) return normalized;
+  if (!Object.prototype.hasOwnProperty.call(normalized.notes, noteId)) return normalized;
+  const notes = { ...normalized.notes };
+  delete notes[noteId];
+  return { ...normalized, notes };
+}
+
 
 /** 被接受的段落。 */
 export function acceptedParagraphs(draft) {
@@ -152,25 +234,12 @@ export function applyDraftToBlocks(blocks, draft, action, target, chapterMode = 
   const accepted = acceptedParagraphs(draft);
   if (!accepted.length) return null;
 
-  // 空章里通常有一个占位空段：整章起稿时它不该和新段落一起留在正文里，
-  // 否则「块数 = 接受数」永远差一段，作者还得手动删空行。
-  // 只清「空的普通正文段」：分场符（内容为空但有类型）不能被顺手删掉。
-  // 覆盖模式同理：作者已经确认要整章重写，旧块不再保留。
-  const base =
-    chapterMode === 'overwrite' ||
-    list.every((block) => block && block.type === 'paragraph' && !text(block.content))
-      ? []
-      : list;
+  // 落位规则与正文预览共用一份（Editor/draftPlacement）：
+  // 空占位清理、target 解析、overwrite 覆盖都在那里，避免两边算出不同位置。
+  const plan = planDraftPlacement(list, action, target, chapterMode);
+  const base = plan.base;
   const newBlocks = accepted.map(paragraphToBlock);
-  const at = (() => {
-    if (action !== 'insert') return base.length;
-    const raw = text(target);
-    if (!raw) return base.length;
-    const byId = base.findIndex((block) => block && block.id === raw);
-    if (byId >= 0) return byId + 1;
-    const byText = base.findIndex((block) => block && text(block.content).includes(raw));
-    return byText >= 0 ? byText + 1 : base.length;
-  })();
+  const at = plan.insertAt;
 
   const next = [
     ...base.slice(0, at),

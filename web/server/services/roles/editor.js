@@ -50,8 +50,24 @@ module.exports = {
   "target": "被操作内容的标识或原文片段",
   "content": "改写后的正文，或编辑意见正文",
   "reason": "一句话说明改动理由（10-30字）",
-  "citations": []
+  "citations": [],
+  "findings": [
+    {
+      "id": "f1",
+      "blockId": "段落索引里的块 ID（不确定就省略）",
+      "quote": "从当前正文原样抄录的片段，不少于 6 个字",
+      "text": "这一条意见",
+      "severity": "hard 或 advice",
+      "suggestion": "建议改法的方向（不超过 60 字）"
+    }
+  ]
 }
 
-默认使用 "comment"，content 里用「问题 → 改法」的结构说明；作者明确要求直接改写时才用 "replace"。`,
+默认使用 "comment"，content 里用「问题 → 改法」的结构说明；作者明确要求直接改写时才用 "replace"。
+
+findings 的规则（只在 action=comment 时填，其余动作给空数组）：
+- severity 只有 hard / advice 两个值。拿不准就填 advice。
+- quote 必须逐字来自正文，至少 6 个字，不能改写、合并或补标点。
+- suggestion 每一条都必须写，一句话说不超过 60 个字的**方向**（补一句铺垫 / 删掉重复的信息 / 把结论换成动作）。只给方向，**不要给成品替换句**。
+- 每条问题一个元素，最多 5 条；整章层面的结论写在 content 里，不要放进 findings。`,
 };

@@ -218,7 +218,7 @@ test('locateFindings: 空 findings / 空 blocks 不报错', () => {
 // 消息收集
 // ---------------------------------------------------------------------------
 
-test('collectCriticFindings: 只收 critic 的 comment，按正文出现顺序编号', () => {
+test('collectCriticFindings: 收 critic 与 editor 的 comment，按正文出现顺序编号', () => {
   const messages = [
     {
       id: 'a1',
@@ -254,18 +254,21 @@ test('collectCriticFindings: 只收 critic 的 comment，按正文出现顺序�
   ];
 
   const list = collectCriticFindings(messages, blocks);
-  assert.equal(list.length, 3);
-  // 未定位的不占号：只有两条落到正文的意见拿到 1、2
-  assert.deepEqual(list.map((f) => f.marker), [1, 2, 0]);
-  // 按块序：b1（a1 的第一条）→ b2（a2 的第一条）→ 未定位（a1 的第二条）
+  // editor 的 comment 也收（批注式改稿里编辑同样给改法），replace 的不收。
+  assert.equal(list.length, 4);
+  // 未定位/失效不占号：三条落到正文的意见拿到 1、2、3
+  assert.deepEqual(list.map((f) => f.marker), [1, 2, 3, 0]);
+  // 按块序：b1（a1 f1）→ b1（a3 f4，同一起点按消息顺序）→ b2 → 未定位
   assert.equal(list[0].messageId, 'a1');
   assert.equal(list[0].status, 'located');
   assert.equal(list[0].blockId, 'b1');
-  assert.equal(list[1].messageId, 'a2');
+  assert.equal(list[1].messageId, 'a3');
   assert.equal(list[1].status, 'located');
-  assert.equal(list[1].blockId, 'b2');
-  assert.equal(list[2].messageId, 'a1');
-  assert.equal(list[2].status, 'stale');
+  assert.equal(list[2].messageId, 'a2');
+  assert.equal(list[2].status, 'located');
+  assert.equal(list[2].blockId, 'b2');
+  assert.equal(list[3].messageId, 'a1');
+  assert.equal(list[3].status, 'stale');
 });
 
 test('collectCriticFindings: 同一段多条意见拿到相邻号码，不重号不跳号', () => {

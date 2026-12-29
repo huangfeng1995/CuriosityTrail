@@ -73,6 +73,15 @@ module.exports = defineConfig({
       JWT_SECRET: 'e2e-jwt-secret-for-ci-only',
       ALLOW_MULTI_INSTANCE: '1',
       BACKUP_HOUR: '-1',
+      // 一整套 E2E 会打出上千次请求，默认额度（全局 300 次 / 15 分钟）跑一半就耗光，
+      // 后面所有用例成片 429。限流仍生效，只是把额度调大。
+      RATE_LIMIT_SCALE: '50',
+      // 全局前置已发过一次验证码，auth.spec 再发一次会撞「发送太频繁」的冷却。
+      SMS_RESEND_SECONDS: '0',
+      // 刻意指到一个没人监听的端口：E2E 不依赖真实模型。
+      // 「接受这一处」的失败路径要求「没有可用 provider」，固定成连不上，
+      // 不随跑测试的机器上有没有本地 Ollama 而变化。
+      OLLAMA_BASE_URL: 'http://127.0.0.1:1',
     },
   },
 });
